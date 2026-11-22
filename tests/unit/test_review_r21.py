@@ -110,3 +110,67 @@ class RegistryEditsAreLocked(SettingsCase):
         self.assertNotIn(".tmp", suffixes)
         text = registry.dump({"p": {"root": "/x", "odd key": "v", 'q"k': "w"}})
         self.assertEqual(tomllib.loads(text)["project"]["p"], {"root": "/x", "odd key": "v", 'q"k': "w"})
+
+
+class HandEditedTypes(SettingsCase):
+    """#22: a hand-edited value of the wrong type was a traceback (`extra_domains = [1]` gave AttributeError)
+    or stored as-is (`data_ro = "x"`). Now an AgentboxError that names the key."""
+
+    def test_registry_values_of_the_wrong_type_are_refused_by_name(self):
+        cases = {"extra_domains": [1], "swap": "x", "data_ro": "/x", "data_rw": [1], "root": 5,
+                 "build_memory": True, "deploy_binds": "/srv", "reviews": 3, "lan_addr": 1}
+        for key, value in cases.items():
+            with self.subTest(key=key):
+                with self.assertRaises(AgentboxError) as cm:
+                    projectkeys.validate_value(key, "project t", value)
+                self.assertIn(key, str(cm.exception))
+        self.assertEqual(projectkeys.validate_value("build_memory", "project t", 3 << 30), 3 << 30)
+        self.assertEqual(projectkeys.validate_value("data_ro", "project t", ["/x"]), ["/x"])
+
+    def test_a_bad_registry_entry_is_an_ab_error(self):
+        self.project("p1", extra_domains=[1])
+        code, out = self.ab("project", "show", "p1")
+        self.assertEqual(code, 2, out)
+        self.assertIn("extra_domains", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_config_values_of_the_wrong_type_are_refused_by_name(self):
+        for line, key in (('host_addrs = "192.0.2.1"', "host_addrs"), ("labels = [1]", "labels"),
+                          ('backup_keep = "5"', "backup_keep"), ("keys_dir = 5", "keys_dir"),
+                          ("image_playwright = 1", "image_playwright"), ("host_addrs = [1]", "host_addrs")):
+            with self.subTest(line=line):
+                with open(os.path.join(self.cfg, "agentbox.toml"), "w") as f:
+                    f.write(line + "\n")
+                from agentbox import config
+                with self.assertRaises(AgentboxError) as cm:
+                    config.load()
+                self.assertIn(key, str(cm.exception))
+
+    def test_numbers_where_a_size_or_count_is_meant_still_load(self):
+        from agentbox import config
+        with open(os.path.join(self.cfg, "agentbox.toml"), "w") as f:
+            f.write("agent_cpus = 3\nagent_memory = 4294967296\nready_timeout = 2.5\nslice_warn_fraction = 1\n")
+        s = config.load()
+        self.assertEqual((s.agent_cpus, s.ready_timeout), (3, 2.5))
+
+
+class KeyNamesThatShareAnEnvVar(SettingsCase):
+    """#22: `my-llm` and `my_llm` are both AB_KEY_MY_LLM; one key silently replaced the other in a session."""
+
+    def test_set_refuses_a_name_whose_variable_is_taken(self):
+        keys.set_key(self.settings, "my-llm", read=lambda _p: "k1", out=open(os.devnull, "w"))
+        with self.assertRaises(AgentboxError) as cm:
+            keys.set_key(self.settings, "my_llm", read=lambda _p: "k2", out=open(os.devnull, "w"))
+        self.assertIn("my-llm", str(cm.exception))
+        self.assertIn("AB_KEY_MY_LLM", str(cm.exception))
+        keys.set_key(self.settings, "my-llm", read=lambda _p: "k3", out=open(os.devnull, "w"))  # replacing is fine
+
+    def test_loading_refuses_two_files_for_one_variable(self):
+        keys.set_key(self.settings, "my-llm", read=lambda _p: "k1", out=open(os.devnull, "w"))
+        d = keys.keys_dir(self.settings)
+        fd = os.open(os.path.join(d, "my_llm"), os.O_WRONLY | os.O_CREAT, 0o600)
+        os.write(fd, b"k2\n")
+        os.close(fd)
+        with self.assertRaises(AgentboxError) as cm:
+            keys.present(self.settings)
+        self.assertIn("AB_KEY_MY_LLM", str(cm.exception))

@@ -64,6 +64,9 @@ def present(settings):
         if not PROVIDER.fullmatch(fn):
             raise AgentboxError(f"{os.path.join(d, fn)}: not a provider name; remove it or rename it")
         out[fn] = check_token_file(os.path.join(d, fn))
+    for var, names in _clash(out).items():
+        raise AgentboxError(f"{d}: {' and '.join(names)} are both {var} in sessions; remove one "
+                            f"(`ab keys rm {names[-1]}`)")
     return out
 
 
@@ -73,9 +76,23 @@ WARNING = (
     "The agent can read this key inside its sandbox (there is no key gateway yet).")
 
 
+def _clash(names):
+    """{env var: [names]} for the provider names that map to one variable (`my-llm`, `my_llm`): in a session
+    one key would silently replace the other (22 Nov 2026, review #22)."""
+    by_var = {}
+    for n in names:
+        by_var.setdefault(env_name(n), []).append(n)
+    return {v: sorted(ns) for v, ns in by_var.items() if len(ns) > 1}
+
+
 def set_key(settings, provider, read=getpass.getpass, out=None):
     out = out or sys.stderr
     path = key_file(settings, provider)
+    taken = [p for p in present(settings) if p != provider and env_name(p) == env_name(provider)]
+    if taken:
+        raise AgentboxError(f"provider {provider!r} would be {env_name(provider)} in sessions, which is already "
+                            f"{taken[0]!r}'s key; use that name (`ab keys set {taken[0]}`), or "
+                            f"`ab keys rm {taken[0]}` first")
     print(f"Set the API key for provider {provider!r}.\n\n{WARNING}\n", file=out)
     key = read("key (input is hidden): ").strip()
     if not key or any(c.isspace() for c in key):

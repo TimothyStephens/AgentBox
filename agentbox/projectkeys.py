@@ -667,8 +667,30 @@ VALIDATORS = {
 }
 
 
+def _shape(key, where, value):
+    """The value's TOML type against the key's arity, before its validator sees it: a hand edit of the wrong
+    type (`extra_domains = [1]`, `data_ro = "/x"`) was a traceback or stored as-is (22 Nov 2026, review #22).
+    `bool` keys and the fingerprint (a string or a list) are typed by their own validators."""
+    num = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    if key.arity == "bool" or key.validate == "fingerprint":
+        return
+    if key.validate == "size":
+        ok, want = isinstance(value, str) or num(value), "a size such as \"2g\" or a byte count"
+    elif key.arity == "list":
+        each = num if key.validate == "ports" else (lambda v: isinstance(v, str))
+        ok = isinstance(value, list) and all(each(v) for v in value)
+        want = "a list of " + ("port numbers" if key.validate == "ports" else "strings")
+    elif key.arity == "map":
+        ok, want = isinstance(value, dict), "a table ({ key = value, ... })"
+    else:
+        ok, want = isinstance(value, str), "a string"
+    if not ok:
+        raise AgentboxError(f"{where}: {key.name} = {value!r} has the wrong type: it must be {want}")
+
+
 def validate_value(name, where, value, *, settings=None):
     """Validate one stored value against its key's own validator, returning the normalised value."""
+    _shape(BY_NAME[name], where, value)
     return VALIDATORS[BY_NAME[name].validate](name, where, value, settings=settings)
 
 
