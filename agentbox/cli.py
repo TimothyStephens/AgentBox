@@ -73,11 +73,11 @@ def parser(settings=None):
 
     p = argparse.ArgumentParser(
         prog="ab", formatter_class=raw,
-        description="agentbox: coding agents (Claude Code, OMP) in hardened rootless podman sandboxes, one "
+        description="agentbox: coding agents (Claude Code, OMP, Pi) in hardened rootless podman sandboxes, one "
                     "project per session.",
         epilog="Two nouns: `ab project` is the saved configuration (init, add, set, ...), `ab session` is the "
                "live run (start, attach, kill, ...). `ab screen` opens the tmux workspace. The advanced "
-               "commands below are host setup and rare repairs. Full reference: docs/USAGE.md.\n\n"
+               "commands listed above are host setup and rare repairs. Full reference: docs/USAGE.md.\n\n"
                + ex("ab project init pod web              scaffold and register a new project",
                     "ab session start claude web          start a session",
                     "ab session ls                     list running sessions",

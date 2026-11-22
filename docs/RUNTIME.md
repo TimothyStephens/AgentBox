@@ -7,7 +7,7 @@ executable is host-mounted (only config/state are — see `PERSONALIZATION.md`).
 
 ## The image chain
 
-`node:26-bookworm-slim` → **`agentbox-base`** → **`agentbox-{claude,omp}`** → optionally **your own layer**.
+`node:26-bookworm-slim` → **`agentbox-base`** → **`agentbox-{claude,omp,pi}`** → optionally **your own layer**.
 `ab session start` uses the agent image's `:latest` tag, or your layer when one is built for that exact image
 (`ab image build <agent>`; see `PERSONALIZATION.md`).
 
@@ -16,6 +16,7 @@ executable is host-mounted (only config/state are — see `PERSONALIZATION.md`).
 | `localhost/agentbox-base:latest` | `make base-image` → `images/base/Containerfile` | `docker.io/library/node:26-bookworm-slim`, digest-pinnable with `OS_BASE_DIGEST` |
 | `localhost/agentbox-claude:latest` | `make claude-image` → `images/claude/Containerfile` | `agentbox-base` |
 | `localhost/agentbox-omp:latest` | `make omp-image` → `images/omp/Containerfile` | `agentbox-base` |
+| `localhost/agentbox-pi:latest` | `make pi-image` → `images/pi/Containerfile` | `agentbox-base` |
 | `localhost/agentbox-<agent>-user:<key>` | `ab image build <agent>` → `<profile>/Containerfile` | the agent image above |
 
 `agentbox-base` comes in two variants from one Containerfile: stage `core` always, and stage `playwright`
@@ -39,7 +40,8 @@ node checksum of ours to keep current.
 | Executable | In-session path | Origin | Pinned where |
 |---|---|---|---|
 | `claude` (Claude Code CLI) | npm global prefix, on PATH | `npm install -g` in `images/claude/Containerfile` | `CLAUDE_VERSION` in the `Makefile` — **2.1.318** |
-| `omp` (OMP CLI) | npm global prefix, on PATH | `npm install -g @oh-my-pi/pi-coding-agent` in `images/omp/Containerfile` | `OMP_VERSION` in the `Makefile` — **18.13.3** |
+| `omp` (OMP CLI) | npm global prefix, on PATH | `npm install -g --ignore-scripts @oh-my-pi/pi-coding-agent` in `images/omp/Containerfile` | `OMP_VERSION` in the `Makefile` — **18.13.3** |
+| `pi` (Pi coding agent CLI) | npm global prefix, on PATH | `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` in `images/pi/Containerfile` | `PI_VERSION` in the `Makefile` — **1.5.2** (runs on the base's node alone: no Bun, no Chromium) |
 | `bun` (OMP's extension runtime) | `/root/.bun/bin/bun`, first on PATH | `ADD --checksum` from the GitHub release, unzipped | `BUN_VERSION` + `BUN_SHA256` in the `Makefile` — **1.4.4** (OMP 18.13.3 declares `engines.bun >= 1.4.4`) |
 | `node`, `npm` | base image PATH | `node:26-bookworm-slim` | the OS base's digest (`OS_BASE_DIGEST`) |
 | `podman` (podman-remote, static) | `/usr/local/bin/podman`, ahead of `/usr/bin` on PATH (so it shadows a Debian podman; Bun's directory is prepended in front of both in the OMP image) | `ADD --checksum` from GitHub in `images/base/Containerfile` | `PODMAN_REMOTE_VERSION` + `PODMAN_REMOTE_SHA256` — **5.7.0** (matches the host podman service major) |

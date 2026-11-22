@@ -9,7 +9,7 @@ How to install the `ab` launcher on this host, and exactly where everything it u
   `rsync --link-dest` snapshot of its read-write grants before starting (the session's only undo), so
   without it `ab session start` refuses. It is also needed to run agentbox's own test suite.
 - **No other image is needed.** agentbox builds its own chain — `agentbox-base` →
-  `agentbox-{claude,omp}` → optionally your own layer — from `node:26-bookworm-slim` upward, and installs
+  `agentbox-{claude,omp,pi}` → optionally your own layer — from `node:26-bookworm-slim` upward, and installs
   each agent CLI at a pin named in the Makefile. It no longer layers on `localhost/claudecode` or
   `localhost/omp-env`; see `docs/RUNTIME.md` for what each image contains and how the pin is enforced.
 
@@ -74,12 +74,12 @@ Run these yourself; each touches your own config, `~/.local/bin`, or your user s
    a local page through it in a real session. To turn it off, set `image_playwright = false` and rebuild.
 
 3. **The agent images**, which install each agent CLI at the pin the Makefile names (`CLAUDE_VERSION`,
-   `OMP_VERSION`, plus `BUN_VERSION` for OMP's extension runtime):
+   `OMP_VERSION`, plus `BUN_VERSION` for OMP's extension runtime, and `PI_VERSION`):
    ```bash
-   make claude-image omp-image
+   make claude-image omp-image pi-image
    ```
-   Produces `localhost/agentbox-claude:latest` and `localhost/agentbox-omp:latest` (each also tagged
-   `:<date>`). Each build **asserts** that the installed binary reports its pin, and the version goes on the
+   Produces `localhost/agentbox-claude:latest`, `localhost/agentbox-omp:latest` and
+   `localhost/agentbox-pi:latest` (each also tagged `:<date>`). Each build **asserts** that the installed binary reports its pin, and the version goes on the
    `agentbox.cli-version` label that `ab project selftest` reports — so an image cannot ship a version its label
    denies. Fails loudly if `agentbox-base` is missing, and warns if it is older than `BASE_WARN_DAYS`.
 
