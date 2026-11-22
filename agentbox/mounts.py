@@ -252,6 +252,14 @@ def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None):
         full = os.path.normpath(os.path.join(root, rel))
         if not inside(full, grant) or full == grant:
             continue
+        # `inside` is lexical: through a symlinked parent (`link -> ../outside`) the path is somewhere else, and
+        # creating it made a directory outside the grant (review 21 Nov, #27c). Not masked: what it reaches
+        # is not mounted from here, and the real path, if it is in a grant, can be masked by that name.
+        real_parent = os.path.realpath(os.path.dirname(full))
+        if not inside(real_parent, os.path.realpath(grant)):
+            notes.append(f"mask {rel}: {os.path.dirname(full)} is a symlink to {real_parent}, outside the grant; "
+                         "not masked and nothing created (mask the real path instead)")
+            continue
         if os.path.islink(full):
             notes.append(f"{full} is a symlink; the mask covers this path, not what it points to")
             out.append(Mount("mask", full))
@@ -326,11 +334,12 @@ def _gitfile_target(path):
     return os.path.realpath(os.path.join(os.path.dirname(path), target))
 
 
-def find_git_dirs(grant, skip_rel=(), tree=None):
+def find_git_dirs(grant, skip_rel=(), tree=None, work_trees=None):
     """Every git directory reachable from the grant: .git dirs of nested repos, the targets of .git files
     (worktrees, submodule checkouts, --separate-git-dir), bare repos, and submodule git dirs under modules/,
     plus each one's commondir. Returns (set of real paths, [(checkout, target outside this grant)]).
-    `tree`: the start's shared listings (Tree), or a fresh one."""
+    `tree`: the start's shared listings (Tree), or a fresh one. `work_trees`, when given, is filled with
+    {git dir: the checkout whose `.git` file names it}, for `_git_work_tree` (review 21 Nov, #4)."""
     tree = tree if tree is not None else Tree()
     found, outside = set(), []
     skip_abs = {os.path.normpath(os.path.join(grant, s)) for s in skip_rel}
@@ -359,6 +368,8 @@ def find_git_dirs(grant, skip_rel=(), tree=None):
         elif ".git" in filenames and ".git" not in links:
             target = _gitfile_target(dot)
             if target:
+                if work_trees is not None:
+                    work_trees.setdefault(os.path.realpath(target), dirpath)
                 add(target)
                 if not inside(target, grant):
                     outside.append((dirpath, target))
@@ -417,15 +428,29 @@ def git_config_paths(cfg, work):
     return out
 
 
-def _git_work_tree(g):
-    """Where a git dir's hooks run: the checkout for a `.git` directory, the git dir itself for a bare repo."""
-    return os.path.dirname(g) if os.path.basename(g) == ".git" else g
+def _git_work_tree(g, work_trees=None):
+    """Where a git dir's hooks run, and so what a relative `core.hooksPath` is relative to: the checkout for a
+    `.git` directory; the checkout whose `.git` file names it for a separate git dir or a submodule's under
+    `.git/modules` (`work_trees`, from find_git_dirs); a linked worktree's own dir from its `gitdir` file; the
+    git dir itself for a bare repo. A git dir not named `.git` was taken for a bare one, so the cover went on
+    `<gitdir>/.husky` while git ran `<worktree>/.husky/pre-commit` (review 21 Nov, #4)."""
+    if os.path.basename(g) == ".git":
+        return os.path.dirname(g)
+    if work_trees and g in work_trees:
+        return work_trees[g]
+    if _is_worktree_git_dir(g):
+        try:
+            with open(os.path.join(g, "gitdir")) as f:
+                return os.path.dirname(os.path.join(g, f.read().strip()))
+        except OSError:
+            pass
+    return g
 
 
-def git_config_targets(g):
+def git_config_targets(g, work_trees=None):
     """Every path the covered configs of one git dir point at, following includes that lie inside the git
     dir's own tree of config files: [(config file, key, target)]. Raises when a config cannot be read."""
-    work = _git_work_tree(g)
+    work = _git_work_tree(g, work_trees)
     todo = [os.path.join(g, n) for n in ("config", "config.worktree")]
     seen, out = set(), []
     while todo and len(seen) < CONFIG_DEPTH * 2:
@@ -440,7 +465,7 @@ def git_config_targets(g):
     return out
 
 
-def git_overlays(git_dirs, grants, ro_git_dirs=()):
+def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
     """Read-only hooks/, config and config.worktree for every git dir that sits inside a writable grant,
     plus whatever those configs point at inside a grant: a `core.hooksPath` (husky's `.husky`, a repo's
     `.githooks`) is where the OWNER's git runs hooks from, and an `include.path` is config the owner's git
@@ -459,9 +484,12 @@ def git_overlays(git_dirs, grants, ro_git_dirs=()):
     todo = [(g, False) for g in sorted(git_dirs)] + [(g, True) for g in sorted(ro_git_dirs)]
     for g, in_ro in todo:
         if in_ro:
-            if not grants or any(inside(g, gr) for gr in grants):
-                continue                     # nothing writable to name, or covered as one of the writable ones
-            targets = git_config_targets(g)  # raises on an unreadable config: refused, as in a writable grant
+            # nothing writable to name, or covered as one of the writable ones. `g in git_dirs`, not "inside a
+            # writable grant": a repo in a data_ro grant nested in the root is not walked as the root's any more
+            # (review 21 Nov, #7), and its config can still name a path in the root.
+            if not grants or g in git_dirs:
+                continue
+            targets = git_config_targets(g, work_trees)  # raises on an unreadable config: refused, as in a writable grant
         else:
             if not any(inside(g, gr) for gr in grants):
                 continue
@@ -478,7 +506,7 @@ def git_overlays(git_dirs, grants, ro_git_dirs=()):
                     # git reads it once it exists: made empty and covered, or the session could create it
                     create_files.append(cfg)
                     mounts.append(Mount("bind", cfg, cfg, ro=True))
-            targets = git_config_targets(g)
+            targets = git_config_targets(g, work_trees)
         for _cfg, key, target in targets:
             if not any(inside(target, gr) for gr in grants) or target in grants or os.path.islink(target):
                 continue                     # grantcheck's to report, not ours to cover
@@ -521,9 +549,19 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
         mounts.append(Mount("bind", g, g))
     for g in data_ro[1 if ro_root else 0:]:
         mounts.append(Mount("bind", g, g, ro=True))
-    git_dirs = set()
+    def skips(g):
+        """mask_skip under g, and, for a writable grant, every read-only grant nested in it: walked as part of
+        the root, a data_ro grant inside it got the root's dev swap (a writable `.env`, created on the host in
+        the read-only grant) and its hooks covers. It keeps its own masks from its own read-only walk
+        (decisions.md, 19 Nov; review 21 Nov, #7)."""
+        out = _rel_skips(root, g, mask_skip)
+        if g in rw_grants:
+            out += [os.path.relpath(d, g) for d in data_ro if d != g and inside(d, g)]
+        return out
+
+    git_dirs, work_trees = set(), {}
     for g in rw_grants:
-        found, outside = find_git_dirs(g, _rel_skips(root, g, mask_skip), tree)
+        found, outside = find_git_dirs(g, skips(g), tree, work_trees)
         git_dirs |= found
         # a .git file in one grant may point into another grant: protected there; otherwise not mounted
         for checkout, target in outside:
@@ -533,24 +571,24 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     ro_git_dirs = set()
     for g in data_ro:                            # their configs may name a path in a writable grant
         try:
-            ro_git_dirs |= find_git_dirs(g, _rel_skips(root, g, mask_skip), tree)[0]
+            ro_git_dirs |= find_git_dirs(g, skips(g), tree, work_trees)[0]
         except AgentboxError as e:               # read-only: it did not refuse the plan before either
             notes.append(f"{e}; a hooks path its repository names in a writable grant is not covered")
-    m, d, f = git_overlays(git_dirs, rw_grants, ro_git_dirs)
+    m, d, f = git_overlays(git_dirs, rw_grants, ro_git_dirs, work_trees)
     mounts += m
     dirs += d
     files += f
     if compose == "ro" and not ro_root:          # a read-only cover in a read-only root adds nothing
-        mounts += compose_overlays(root, _rel_skips(root, root, mask_skip), tree)
+        mounts += compose_overlays(root, skips(root), tree)
     for g in rw_grants + list(data_ro):          # secret masks apply; only data_env lifts the root's env files
-        m, c = secret_mounts(g, ro=g in data_ro, skip_rel=_rel_skips(root, g, mask_skip), swap=swap, notes=notes,
+        m, c = secret_mounts(g, ro=g in data_ro, skip_rel=skips(g), swap=swap, notes=notes,
                              real_env=data_env and g == root, tree=tree)
         mounts += m
         files += c
     # The project's own masks come AFTER the secret masks and the swap: one mount per destination and the
     # later entry wins, so a masked path that is also a swap target ends up masked, never substituted.
     for g in rw_grants + list(data_ro):
-        m, d = user_masks(g, root=root, mask=mask, skip_rel=_rel_skips(root, g, mask_skip), notes=notes, tree=tree)
+        m, d = user_masks(g, root=root, mask=mask, skip_rel=skips(g), notes=notes, tree=tree)
         mounts += m
         dirs += d
 
