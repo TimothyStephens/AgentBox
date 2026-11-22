@@ -249,10 +249,19 @@ def _check_unique(entries):
     the second would delete the first's checkout after it was added)."""
     seen = set()
     dirs = {}
+    catalogs = {}
     for e in entries:
         if (e.kind, e.label) in seen:
             _refuse(f"{e.kind} {e.label}", "is listed twice")
         seen.add((e.kind, e.label))
+        if e.kind == "plugin":
+            # Two plugins from one catalog share one clone, so one source at one commit: otherwise the
+            # second entry silently changes what the first loads (22 Nov 2026, review #24).
+            first = catalogs.setdefault(e.marketplace, e)
+            if (first.source, first.ref) != (e.source, e.ref):
+                _refuse(f"plugin {e.label}", f"marketplace {e.marketplace!r} is declared at two different "
+                                             f"refs or sources ({first.source}@{first.ref[:12]} for {first.label}, "
+                                             f"{e.source}@{e.ref[:12]}); one catalog has one source and commit")
         name = e.marketplace if e.kind == "plugin" else e.name if e.kind == "repo" else None
         if name is None:
             continue

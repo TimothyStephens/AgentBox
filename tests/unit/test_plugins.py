@@ -229,6 +229,15 @@ class RefusesRepos(unittest.TestCase):
             with self.subTest(name=bad):
                 refuses(self, REPO.replace('"pi-session-stats"', f'"{bad}"'))
 
+    def test_one_marketplace_has_one_ref_and_one_source(self):
+        """21 Nov review #24: two [[plugin]] entries on one marketplace at different refs (or sources) were
+        allowed; the second clone replaced the first's catalog."""
+        two = PLUGIN + PLUGIN.replace('"egm@egm"', '"other@egm"').replace(SHA, OTHER_SHA)
+        refuses(self, two, "egm", "two different")
+        two = PLUGIN + PLUGIN.replace('"egm@egm"', '"other@egm"').replace("google/elephant-goldfish-model",
+                                                                          "someone/else")
+        refuses(self, two, "egm", "two different")
+
     def test_a_name_that_is_also_a_marketplace_is_refused(self):
         """Both are cloned to `.agentbox/sources/<name>`; the second clone's `rm -rf` would take the first."""
         msg = refuses(self, PLUGIN + REPO.replace('"pi-session-stats"', '"egm"'), "egm", ".agentbox/sources/egm")

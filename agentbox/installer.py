@@ -182,15 +182,20 @@ def _script(entries, *, tree=C_TREE):
              # `omp plugin list --json` is the only reliable report (install prints human text), so the
              # run ends by writing it where the host can read it.
              ]
+    added = set()
     for e in entries:
         if e.kind == "plugin":
             path = f"{src}/{e.marketplace}"
-            lines += [f"rm -rf {q(path)}",
-                      f"git clone --quiet {q(clone_url(e.source))} {q(path)}",
-                      f"git -C {q(path)} checkout --quiet {q(e.ref)}",
-                      f"git -C {q(path)} rev-parse HEAD | grep -Fxq {q(e.ref)}",
-                      f"omp plugin marketplace add {q(path)}",
-                      f"omp plugin install {q(e.id)}"]
+            # One clone and one `marketplace add` per catalog: plugins.py refuses two entries on one
+            # marketplace at different refs or sources (22 Nov 2026, review #24).
+            if e.marketplace not in added:
+                added.add(e.marketplace)
+                lines += [f"rm -rf {q(path)}",
+                          f"git clone --quiet {q(clone_url(e.source))} {q(path)}",
+                          f"git -C {q(path)} checkout --quiet {q(e.ref)}",
+                          f"git -C {q(path)} rev-parse HEAD | grep -Fxq {q(e.ref)}",
+                          f"omp plugin marketplace add {q(path)}"]
+            lines.append(f"omp plugin install {q(e.id)}")
         elif e.kind == "npm":
             lines.append(f"omp plugin install {q(e.name + '@' + e.version)}")
         else:
@@ -643,7 +648,9 @@ def resolve(settings, agent, *, podman=None, warn=lambda m: None):
     if not entries:
         raise AgentboxError(f"{os.path.join(src, 'plugins.toml')} declares no plugins; nothing to resolve")
     job = Install(settings, agent, podman=podman, warn=warn)
-    job.name = f"{settings.name_prefix}resolve-{agent}"          # never the same containers as an install
+    # never the same containers as an install, and a fresh suffix per run as an install has (d3ec7fc; 22 Nov
+    # 2026, review #24: a fixed name brought back the stale-DNS failure for --resolve)
+    job.name = f"{settings.name_prefix}resolve-{agent}-{secrets.token_hex(3)}"
     job.run_dir = os.path.join(settings.run_dir, "installs", job.name)
     warn(f"agentbox: asking the sources of {plugins.summary(entries)} for their current versions")
     try:
