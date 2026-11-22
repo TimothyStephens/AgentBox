@@ -470,3 +470,99 @@ class MaskedNameMatcherIsOneRegex(unittest.TestCase):
         import inspect
         from agentbox import gate
         self.assertIn("_m._masked(fn)", inspect.getsource(gate.Gate.unmasked_secret_under))
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null",
+                    *args], check=True, capture_output=True)
+
+
+class HooksPathOfAGitDirNotNamedDotGit(TempCase):
+    """Review 21 Nov, #4: a relative `core.hooksPath` runs from the WORK TREE, but a git dir not named `.git` (a
+    separate git dir, a submodule's under `.git/modules`) was taken for a bare repo, so the cover went on
+    `<gitdir>/.husky` while the owner's git ran `<worktree>/.husky/pre-commit`."""
+
+    def test_a_separate_git_dir(self):
+        root = self.mkdir("proj")
+        work, gd = os.path.join(root, "w"), os.path.join(self.mkdir("proj", "gd"), "repo.git")
+        subprocess.run(["git", "init", "-q", "--separate-git-dir", gd, work], check=True, capture_output=True)
+        _git(work, "config", "core.hooksPath", ".husky")
+        self.mkdir("proj", "w", ".husky")
+        p = mounts.plan(root=root)
+        m = {x.dst: x for x in p.mounts}
+        self.assertTrue(m[os.path.join(work, ".husky")].ro, sorted(m))
+        self.assertNotIn(os.path.join(gd, ".husky"), m)
+        self.assertNotIn(os.path.join(gd, ".husky"), p.create_dirs)
+
+    def test_a_submodule(self):
+        src, root = self.mkdir("subsrc"), self.mkdir("proj")
+        _git(src, "init", "-q")
+        self.write("subsrc/a", "a")
+        _git(src, "add", "a")
+        _git(src, "commit", "-qm", "a")
+        _git(root, "init", "-q")
+        _git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", src, "s")
+        sub = os.path.join(root, "s")
+        _git(sub, "config", "core.hooksPath", ".husky")
+        self.mkdir("proj", "s", ".husky")
+        p = mounts.plan(root=root)
+        m = {x.dst: x for x in p.mounts}
+        self.assertTrue(m[os.path.join(sub, ".husky")].ro, sorted(m))
+        self.assertNotIn(os.path.join(root, ".git", "modules", "s", ".husky"), m)
+
+
+class NestedReadOnlyGrant(TempCase):
+    """Review 21 Nov, #7: a data_ro grant inside the read-write root was walked as part of the root too, so the
+    root's dev swap gave it a writable `.env` and created that file on the host, inside the read-only grant. A
+    nested data grant keeps its own masks (decisions.md, 19 Nov), from its own read-only walk."""
+
+    def test_nothing_writable_or_created_inside_it_and_its_masks_stay(self):
+        root = self.mkdir("proj")
+        ref = self.mkdir("proj", "ref")
+        self.write("proj/ref/.env.dev", "K=v\n")
+        self.write("proj/ref/sub/.env", "SECRET=1\n")
+        self.write("proj/ref/id.pem", "KEY\n")
+        self.write("proj/.env.dev", "K=v\n")
+        p = mounts.plan(root=root, data_ro=[ref], swap=mounts.effective_swap(None))
+        inside_ref = [m for m in p.mounts if mounts.inside(m.dst, ref)]
+        self.assertTrue(all(m.ro or m.kind == "mask" for m in inside_ref), inside_ref)
+        self.assertFalse([f for f in p.create_files + p.create_dirs if mounts.inside(f, ref)], p)
+        kinds = {os.path.relpath(m.dst, ref): m.kind for m in inside_ref}
+        self.assertEqual(kinds.get("sub/.env"), "mask")
+        self.assertEqual(kinds.get("id.pem"), "mask")
+        # the root's own swap is untouched
+        self.assertIn(os.path.join(root, ".env"), [m.dst for m in p.mounts])
+
+    def test_a_repo_inside_it_still_gets_its_hooks_path_in_the_root_covered(self):
+        root = self.mkdir("proj")
+        ref = self.mkdir("proj", "ref")
+        subprocess.run(["git", "init", "-q", ref], check=True)
+        hooks = os.path.join(root, ".githooks")
+        _git(ref, "config", "core.hooksPath", hooks)
+        p = mounts.plan(root=root, data_ro=[ref])
+        m = {x.dst: x for x in p.mounts}
+        self.assertTrue(m[hooks].ro, sorted(m))
+        self.assertNotIn(os.path.join(ref, ".git", "hooks"), p.create_dirs)
+
+
+class MaskUnderASymlinkedParent(TempCase):
+    """Review 21 Nov, #27c: a mask PATH is checked against the grant lexically, so `link/sub` with `link ->
+    ../outside` created `outside/sub` on the host."""
+
+    def test_it_is_not_created_outside_the_grant(self):
+        root, outside = self.mkdir("proj"), self.mkdir("outside")
+        os.symlink("../outside", os.path.join(root, "link"))
+        p = mounts.plan(root=root, mask=["link/sub"])
+        notes = p.notes
+        self.assertFalse([d for d in p.create_dirs if "link" in d], p.create_dirs)
+        self.assertNotIn(os.path.join(root, "link", "sub"), [m.dst for m in p.mounts])
+        self.assertTrue(any("link/sub" in n and "symlink" in n for n in notes), notes)
+        mounts.prepare(p)
+        self.assertFalse(os.path.exists(os.path.join(outside, "sub")))
+
+    def test_a_symlink_that_stays_in_the_grant_still_masks(self):
+        root = self.mkdir("proj")
+        self.mkdir("proj", "real")
+        os.symlink("real", os.path.join(root, "link"))
+        p = mounts.plan(root=root, mask=["link/sub"])
+        self.assertIn(os.path.join(root, "link", "sub"), p.create_dirs)

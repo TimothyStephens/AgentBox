@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 
 from . import adapters, backup, cgroup, egress, grantcheck, hardening, mounts, profile, tokens
@@ -276,6 +277,24 @@ class Session:
         return self.steps.step(key, label, self.warn)
 
     def prepare(self, *, do_backup=True):
+        """Everything before the agent container: checks, the run dir, the backup, the infra's config. A
+        SIGTERM or SIGHUP (the terminal closed) during it raises KeyboardInterrupt, as Ctrl-C does, so the
+        teardown below runs: without this the default action killed the launcher mid-prepare and left the
+        run dir and anything started for `ab session gc` (review 21 Nov, #27d). `_guarded` takes over for
+        the run itself."""
+        def stop(signum, frame):
+            raise KeyboardInterrupt
+        main = threading.current_thread() is threading.main_thread()      # signal.signal works only there
+        old = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)} if main else {}
+        try:
+            for sig in old:
+                signal.signal(sig, stop)
+            self._prepare(do_backup)
+        finally:
+            for sig, h in old.items():
+                signal.signal(sig, h)
+
+    def _prepare(self, do_backup):
         cgroup.check(self.settings, self.warn)
         if self.token_file:
             tokens.check_token_file(self.token_file)
@@ -1174,7 +1193,7 @@ class Session:
             "env_visible": [os.path.realpath(self.project.root)] if self.project.data_env == "on" else [],
             "subnets": self.int_subnets,
             "cgroup_parent": s.cgroup_parent or "", "slice": s.cgroup_parent or "",
-            "memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096,
+            **hardening.GATE_LIMITS,
             "build_memory": int(self.project.build_memory),
             "holder": self.holder_name, "registries": list(sockguard.REGISTRIES),
             "images": list(self.project.dev_images), "spool": os.path.join(service_tmp(s, self.name), "gate"),

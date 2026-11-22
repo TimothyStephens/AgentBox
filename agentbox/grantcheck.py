@@ -53,12 +53,23 @@ def _git_credential_urls(git_dir):
             yield p
 
 
-def _git_config_escapes(git_dir, grants):
+def _git_config_escapes(git_dir, grants, work_trees=None):
     """Config paths of one git dir that the session's covers do not reach (mounts.git_overlays covers the
     rest): a hooksPath or include outside every grant, one that is a symlink (the agent could retarget it),
-    or a config git cannot read. Each is (text, sig)."""
+    a config file that is itself a symlink, or a config git cannot read. Each is (text, sig). `work_trees`:
+    find_git_dirs' {git dir: checkout}, so a relative hooksPath resolves as the plan resolves it."""
+    for name in ("config", "config.worktree"):
+        cfg = os.path.join(git_dir, name)
+        if os.path.islink(cfg):
+            # Review 21 Nov, #5: the read-only cover binds a regular config only (a bind would follow the link
+            # to wherever it points, and the agent could retarget it), and git_config_targets does not read
+            # one, so a symlinked config was neither covered, nor read, nor reported. The sig is the real
+            # file: a read-only repo's config linked into a writable grant refuses like any other escape.
+            real = os.path.realpath(cfg)
+            yield (f"git config file is a symlink, so it is neither covered read-only nor checked: {cfg} -> "
+                   f"{real}; replace the link with the file itself"), f"gitcfg:{real}"
     try:
-        targets = mounts.git_config_targets(git_dir)
+        targets = mounts.git_config_targets(git_dir, work_trees)
     except AgentboxError as e:
         yield f"git config cannot be read, so its hooks path is not covered: {e}", f"gitcfg:{git_dir}"
         return
@@ -226,16 +237,6 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
             if has_git and os.path.isdir(gd):
                 for c in _git_credential_urls(gd):
                     found[f"git credentials in a remote URL: {c}"] = f"gitcred:{c}"
-                for text, sig in _git_config_escapes(gd, all_grants):
-                    if (found is ro_found or found is readable) and rw_grants and (
-                            sig == f"gitcfg:{gd}" or any(inside(sig_path(sig), g) for g in rw_grants)):
-                        # a read-only repo naming an uncoverable path in a WRITABLE grant: the owner's git
-                        # in that repo runs what the session writes there, so this refuses like any escape
-                        # (read-only root proposal, section 3). A config it cannot read may name one, so it
-                        # refuses too (decision 19 Nov 2026; mounts.plan refuses it first).
-                        blocking[f"{text} (a repository in a read-only grant: {gd})"] = sig
-                    else:
-                        found[text] = sig
             in_secrets = any(part in mounts.MASK_DIRS for part in rel.split(os.sep))
             for fn in filenames:
                 p = os.path.join(dirpath, fn)
@@ -267,14 +268,45 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
                                 sig = f"compose:{b}"
                             found[f"compose data bind: {b} (bound by {cf})"] = sig
 
+    # The config escape check runs over every git dir the plan's covers consider (mounts.find_git_dirs): bare
+    # repos, separate git dirs and `.git/modules/*` too, which git_overlays leaves to this scan. Only `<dir>/.git`
+    # was checked here before (review 21 Nov, #6). find_git_dirs reads the same Tree, so no directory is listed
+    # twice. Each git dir is checked once, by the grant it lies in.
+    work_trees = {}
+    git_dirs = {}
+    for g in all_grants:
+        try:
+            git_dirs[g] = mounts.find_git_dirs(g, tree=tree, work_trees=work_trees)[0]
+        except AgentboxError as e:       # an unreadable `.git` file: mounts.plan refuses a writable grant first
+            warn.add(f"{e}; its git config was not checked")
+
+    def config_escapes(grant, found):
+        real_grant = os.path.realpath(grant)
+        for gd in sorted(git_dirs.get(real_grant, ())):
+            if not inside(gd, real_grant):
+                continue
+            for text, sig in _git_config_escapes(gd, all_grants, work_trees):
+                if (found is ro_found or found is readable) and rw_grants and (
+                        sig == f"gitcfg:{gd}" or any(inside(sig_path(sig), g) for g in rw_grants)):
+                    # a read-only repo naming an uncoverable path in a WRITABLE grant: the owner's git in that
+                    # repo runs what the session writes there, so this refuses like any escape (read-only root
+                    # proposal, section 3). A config it cannot read may name one, so it refuses too (decision
+                    # 19 Nov 2026; mounts.plan refuses it first).
+                    blocking[f"{text} (a repository in a read-only grant: {gd})"] = sig
+                else:
+                    found[text] = sig
+
     for grant in grants:
         walk(grant, found)
+        config_escapes(grant, found)
     for grant in warn_grants:
         walk(grant, ro_found)
+        config_escapes(grant, ro_found)
     for text in ro_found:
         warn.add(f"in a read-only data grant (allowed, since read-only, but worth knowing): {text}")
     for grant in readable_grants:
         walk(grant, readable)
+        config_escapes(grant, readable)
     for text, sig in readable.items():
         if text.startswith(READABLE_REFUSED):
             found[text] = sig            # readable is enough to leak it

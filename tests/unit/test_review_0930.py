@@ -209,3 +209,28 @@ class OrphansAndSignals(SettingsCase):
             s._guarded(body_that_gets_sigterm, agent_owns_ctrl_c=False)
         self.assertFalse(os.path.exists(self.settings.session_run_dir(s.name)), "torn down")
         self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_DFL, "handlers restored")
+
+    def test_sigterm_or_sighup_during_prepare_tears_down(self):
+        """Review 21 Nov, #27d: a closed terminal during prepare (the history read, the backup) took the default
+        action and killed the launcher before any teardown; prepare now turns it into KeyboardInterrupt, as
+        `_guarded` does for the run, so the reserved run dir is removed."""
+        import signal
+        from unittest import mock
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig):
+                s = session.make_session(self.settings, "claude", session.load_project(self.settings, "p1"),
+                                         warn=lambda m: None)
+                real = s._prepare_reserved
+
+                def reserved_then_signal(do_backup):
+                    real(do_backup)
+                    # a default handler here would end the TEST run, so it is a failure, not a kill
+                    self.assertNotEqual(signal.getsignal(sig), signal.SIG_DFL, "no handler during prepare")
+                    os.kill(os.getpid(), sig)
+                    raise AssertionError("the signal did not interrupt prepare")
+                with mock.patch.object(s, "_prepare_reserved", side_effect=reserved_then_signal), \
+                        self.assertRaises(KeyboardInterrupt):
+                    s.prepare()
+                self.assertTrue(s.name)
+                self.assertFalse(os.path.exists(self.settings.session_run_dir(s.name)), "torn down")
+                self.assertEqual(signal.getsignal(sig), signal.SIG_DFL, "handlers restored")

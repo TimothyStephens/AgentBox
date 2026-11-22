@@ -69,6 +69,54 @@ class Scan(TempCase):
         self.assertTrue(any("secret scan failed" in s for s in summary), summary)
         self.assertIn("secret scan failed", text)
 
+    def test_a_form_feed_does_not_split_an_added_line(self):
+        """Review 21 Nov, #27a: `splitlines` also splits on \\f, \\v, \\x1c-\\x1e, \\x85 and \\u2028/9, so the
+        part of an added line after one of them lost its `+` and was not scanned."""
+        for sep in ("\f", "\v", "\x1c", "\x85", "\u2028"):
+            with self.subTest(sep=repr(sep)):
+                self.write("proj/app.py", f'x = 1 {sep} API_KEY = "{FAKE_KEY}"\n')
+                git(self.repo, "add", "-A")
+                git(self.repo, "commit", "-qm", "odd separator")
+                summary, text = self.report()
+                self.assertTrue(any("possible secret" in s for s in summary), (summary, text))
+                self.state = scan.snapshot([self.repo])
+
+    def test_a_start_ref_pruned_in_the_session_does_not_silence_the_scan(self):
+        """Review 21 Nov, #8: a branch that existed at the start, deleted and gc'd in the session (rewriting
+        history to remove a secret does exactly that), made `rev-list` fail on the missing `^<sha>`; its return
+        code was ignored and the scan said "0 commits" while a new commit carried a key."""
+        git(self.repo, "checkout", "-qb", "scratch")
+        self.write("proj/scratch.txt", "x\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "scratch")
+        git(self.repo, "checkout", "-q", "-")
+        self.state = scan.snapshot([self.repo])
+        git(self.repo, "branch", "-qD", "scratch")
+        git(self.repo, "reflog", "expire", "--expire=now", "--all")
+        git(self.repo, "gc", "-q", "--prune=now")
+        self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "add key")
+        summary, text = self.report()
+        self.assertTrue(any("possible secret" in s for s in summary), (summary, text))
+        self.assertIn("commits added this session: 1", text)
+
+    def test_a_failing_rev_list_is_reported_not_zero_commits(self):
+        """Review 21 Nov, #8: if git fails anyway, the report says the commits were not scanned."""
+        self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "add key")
+        real = scan.git
+
+        def failing(work, *args, **kw):
+            if args[:1] == ("rev-list",):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: bad object deadbeef")
+            return real(work, *args, **kw)
+        with mock.patch.object(scan, "git", side_effect=failing):
+            summary, text = self.report()
+        self.assertTrue(any("commits not scanned" in s and "bad object" in s for s in summary), summary)
+        self.assertNotIn("commits added this session: 0", text)
+
     def test_an_added_line_starting_with_plus_plus_is_not_a_file_header(self):
         """Item 45: a content line `++ Makefile` shows in the patch as `+++ Makefile`, which the parser took for
         a header: later secrets were attributed to "Makefile" and Makefile was reported as changed."""

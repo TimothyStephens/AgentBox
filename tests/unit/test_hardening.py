@@ -95,13 +95,67 @@ class HardeningTest(unittest.TestCase):
             audit(base(["--network=podman"]))
 
 
+class RequiredFlagsWin(unittest.TestCase):
+    """Review 21 Nov, #16: the audit used to check that each required flag was PRESENT, not that it won. podman
+    takes the last value of a repeated flag, so a second, weaker value after the fixed ones undid them."""
+
+    def test_a_second_weaker_value_of_a_required_flag_is_refused(self):
+        for bad in ("--read-only=false", "--read-only=true", "--pids-limit=-1", "--pids-limit=0",
+                    "--pids-limit=lots", "--cap-drop=NONE", "--cap-drop=NET_RAW", "--memory-swap=-1",
+                    "--memory-swap=8g", "--memory=64g", "--oom-score-adj=-1000", "--oom-score-adj=x",
+                    "--http-proxy=true", "--http-proxy", "--read-only-tmpfs=true", "--read-only-tmpfs",
+                    "--userns=keep-id:uid=0", "--security-opt=no-new-privileges=false"):
+            with self.subTest(bad=bad), self.assertRaises(AgentboxError):
+                audit(base([bad]))
+
+    def test_options_that_undo_the_posture_are_refused(self):
+        for bad in ("--user=root", "--user", "-u", "-u=0", "--oom-kill-disable", "--oom-kill-disable=true",
+                    "--runtime=runc", "--runtime", "--cgroups=disabled", "--cgroups=no-conmon",
+                    "--annotation=run.oci.keep_original_groups=1", "--annotation=run.oci.systemd.subgroup=x",
+                    "--systemd=always", "--systemd=true", "--cap-add=ALL", "-ePATH=/x"):
+            with self.subTest(bad=bad), self.assertRaises(AgentboxError):
+                audit(base([bad]))
+
+    def test_every_required_flag_is_required(self):
+        """Each entry of the required lists has a test that bites if it is dropped from the list."""
+        for drop in ("--memory-swap=4g", "--read-only-tmpfs=false", "--cap-drop=ALL", "--read-only",
+                     "--security-opt=no-new-privileges", "--userns=keep-id", "--http-proxy=false",
+                     "--memory=4g", "--pids-limit=4096", "--oom-score-adj=500"):
+            argv = [a for a in base() if a != drop]
+            self.assertEqual(len(argv), len(base()) - 1, drop)
+            with self.subTest(drop=drop), self.assertRaises(AgentboxError):
+                audit(argv)
+
+    def test_the_fixed_flags_themselves_pass(self):
+        self.assertTrue(audit(base()))
+        self.assertTrue(audit(base(["--label=a=b", "--interactive", "--tty", "--init", "--workdir=/proj",
+                                    "--annotation=org.example=1", "--entrypoint=/bin/sh"])))
+
+
+class ImagePosition(unittest.TestCase):
+    """Review 21 Nov, #17: the audit stopped at the first argument without a dash and took it for the image, so
+    `--label x --privileged img` hid `--privileged` after a bare value. The image is the last element now, and
+    everything before it must be an `--option[=value]`."""
+
+    def test_a_flag_after_a_bare_value_is_refused(self):
+        for argv in (["--label", "x", "--privileged"], ["--label", "x"], ["--name", "n", "--user=root"]):
+            with self.subTest(argv=argv), self.assertRaises(AgentboxError):
+                audit(hardening.fixed_flags(S, cgroup_parent="") + argv + ["img"])
+
+    def test_the_image_must_not_look_like_an_option(self):
+        with self.assertRaises(AgentboxError):
+            audit(hardening.fixed_flags(S, cgroup_parent="") + ["--init"])
+        with self.assertRaises(AgentboxError):
+            audit([])
+
+
 class MaskFile(unittest.TestCase):
     """Step 5: masks are read-only binds of one empty file (a /dev/null character device in the tree broke
     rootless builds of the project directory). A writable mount of that file is refused."""
 
     def argv(self, mount):
         return ["--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--userns=keep-id",
-                "--http-proxy=false",
+                "--http-proxy=false", "--read-only-tmpfs=false",
                 "--pids-limit=1", "--memory=1g", "--memory-swap=1g", "--oom-score-adj=1", mount, "img"]
 
     def test_mask_must_be_read_only(self):

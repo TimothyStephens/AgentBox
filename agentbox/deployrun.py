@@ -317,7 +317,7 @@ class Deploy:
             "lan_addr": self.lan_addr, "ports": self.ports, "stage": self.stage, "deploy_binds": self.binds,
             # adopted volumes go the external way: used by exact name, never created or removed by the gate
             "external_ok": sorted(set(p.deploy_external) | set(p.deploy_adopted)),
-            "memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096,
+            **hardening.GATE_LIMITS,
             "build_memory": int(p.build_memory), "slice": "", "cgroup_parent": "", "proxy_env": {},
             "bind_roots": [], "holder": self.holder_name, "registries": list(sockguard.REGISTRIES),
             "images": [], "spool": os.path.join(service_tmp(s, self.name), "gate"),

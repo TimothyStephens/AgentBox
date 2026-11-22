@@ -533,6 +533,44 @@ class GitConfigEscapes(TempCase):
         self.assertIn(os.path.join(ref, ".git", "config"), "\n".join(texts(findings)))
         self.assertFalse(any("git config cannot be read" in w for w in warnings), warnings)
 
+    def test_a_symlinked_config_is_a_finding(self):
+        """Review 21 Nov, #5: a `.git/config` that is a symlink got no read-only cover (the bind would follow
+        it), was not read, and was not a finding: the session could rewrite the owner's config."""
+        cfg = os.path.join(self.root, ".git", "config")
+        os.rename(cfg, os.path.join(self.root, "cfg"))
+        os.symlink("../cfg", cfg)
+        findings, _ = grantcheck.scan(self.root, [self.root])
+        joined = "\n".join(texts(findings))
+        self.assertIn(f"git config file is a symlink", joined)
+        self.assertIn(cfg, joined)
+
+    def test_a_bare_repo_and_a_submodule_git_dir_are_checked(self):
+        """Review 21 Nov, #6: only `<dir>/.git` was checked; `mounts.git_overlays` leaves bare repos and
+        `.git/modules/*` to grantcheck, which did not look at them."""
+        subprocess.run(["git", "init", "-q", "--bare", os.path.join(self.root, "b.git")], check=True)
+        subprocess.run(["git", "-C", os.path.join(self.root, "b.git"), "config", "core.hooksPath", self.root],
+                       check=True)
+        mod = os.path.join(self.root, ".git", "modules", "m")
+        subprocess.run(["git", "init", "-q", "--bare", mod], check=True)
+        outside = self.mkdir("elsewhere")
+        subprocess.run(["git", "-C", mod, "config", "core.hooksPath", outside], check=True)
+        findings, _ = grantcheck.scan(self.root, [self.root])
+        joined = "\n".join(texts(findings))
+        self.assertIn(f"points at a grant's root, which cannot be covered read-only without covering the whole "
+                      f"grant: {self.root} (set in {os.path.join(self.root, 'b.git', 'config')})", joined)
+        self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}", joined)
+
+    def test_a_relative_hooks_path_of_a_separate_git_dir_is_resolved_against_its_work_tree(self):
+        """Review 21 Nov, #4, the grantcheck half: the same helper as the plan. `../../hk` from the work tree
+        `proj/w` is outside the grant; from the git dir `proj/gd/repo.git` it would be `proj/hk`, inside."""
+        other = self.mkdir("other")
+        work, gd = os.path.join(other, "w"), os.path.join(self.mkdir("other", "gd"), "repo.git")
+        subprocess.run(["git", "init", "-q", "--separate-git-dir", gd, work], check=True, capture_output=True)
+        subprocess.run(["git", "-C", work, "config", "core.hooksPath", "../../hk"], check=True)
+        findings, _ = grantcheck.scan(other, [other])
+        self.assertIn(f"points outside the grant, so it is not covered read-only: {os.path.join(self.tmp, 'hk')}",
+                      "\n".join(texts(findings)))
+
     def test_an_unparseable_config_is_a_finding(self):
         with open(os.path.join(self.root, ".git", "config"), "a") as f:
             f.write("[core\n")

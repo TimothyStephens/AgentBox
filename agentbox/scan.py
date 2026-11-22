@@ -443,17 +443,30 @@ def _movement(work, before, base_branch, regex):
 def _new_commits(work, start_refs, regex):
     """(commit count, [(path, redacted match)], {paths touched}) for commits reachable from any ref now and
     from none at the start."""
+    # Review 21 Nov, #8: a start ref whose object is gone (a branch deleted and gc'd in the session, as rewriting
+    # history to remove a secret does) made rev-list fail on its `^<sha>`, and the ignored return code read as
+    # "0 commits". Such a ref cannot exclude anything any more, so it is dropped; a failure after that is an
+    # error the report names, not an empty scan.
+    start_refs = [r for r in start_refs if git(work, "cat-file", "-e", f"{r}^{{commit}}").returncode == 0]
     neg = "".join(f"^{r}\n" for r in start_refs)
-    commits = git(work, "rev-list", "--all", "--stdin", input=neg, timeout=300).stdout.split()
+    rl = git(work, "rev-list", "--all", "--stdin", input=neg, timeout=300)
+    if rl.returncode != 0:
+        raise subprocess.SubprocessError(f"git rev-list failed: {rl.stderr.strip()[:200]}")
+    commits = rl.stdout.split()
     if not commits:
         return 0, [], set()
     log = git(work, "log", "-p", "-U0", "--no-color", "--no-textconv", "--no-ext-diff", "--no-show-signature",
-              "--diff-merges=first-parent", "--format=%x00%H", "--all", "--stdin", input=neg, timeout=600).stdout
+              "--diff-merges=first-parent", "--format=%x00%H", "--all", "--stdin", input=neg, timeout=600)
+    if log.returncode != 0:
+        raise subprocess.SubprocessError(f"git log failed: {log.stderr.strip()[:200]}")
+    log = log.stdout
     # `--- a/x` / `+++ b/x` are headers only between a `diff --git` line and its first hunk (`@@`): inside a
     # hunk an added line `++ x` prints as `+++ x`, and a removed `-- x` as `--- x`, and both read as headers
     # before (a secret was then attributed to the wrong path, and that path reported as changed; 16 Nov).
     current, added, touched, in_header = None, [], set(), False
-    for line in log.splitlines():
+    # split("\n"), not splitlines(): that also splits on \f, \v, \x1c-\x1e, \x85 and \u2028/9, and the rest of
+    # an added line after one of them lost its `+` and went unscanned (review 21 Nov, #27a)
+    for line in log.split("\n"):
         if line.startswith("diff --git ") or line.startswith("\0"):
             in_header, current = True, None
         elif line.startswith("@@"):
@@ -505,10 +518,11 @@ def report(state, grants, regex=None, skip=None, base_branch=None):
             section.append(str(e))
             summary.append(f"{work}: {e}")
         except (OSError, subprocess.SubprocessError) as e:
-            n, hits, touched = 0, [], set()
+            n, hits, touched = None, [], set()
             section.append(f"could not read the commits: {e}")
             summary.append(f"{work}: commits not scanned ({e})")
-        section.append(f"commits added this session: {n}")
+        if n is not None:
+            section.append(f"commits added this session: {n}")
         if hits:
             section.append(f"POSSIBLE SECRETS in added lines ({len(hits)}), by the host hook's pattern ({source}):")
             section += [f"  {f}: {m}" for f, m in hits]

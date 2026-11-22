@@ -153,6 +153,9 @@ class Settings(RunCase):
         code, out = self.deploy()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.gate_cfgs[-1]["lan_addr"], LAN)
+        # the same limits as a session's dev tier, from one constant (review 21 Nov, #29)
+        self.assertEqual({k: self.gate_cfgs[-1][k] for k in ("memory", "pids", "memory_max", "pids_max")},
+                         {"memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096})
         self.assertEqual(self.gate_cfgs[-1]["ports"], [8095])
 
 
@@ -696,3 +699,46 @@ class Down(RunCase):
         deploy.record(self.settings, "web", {"commit": first, "result": "ok"})
         self.assertEqual(self.deploy("--down")[0], 0)
         self.assertEqual(deploy.last_deployed(self.settings, "web"), first)
+
+
+class TheArgvsAreAudited(RunCase):
+    """Review 21 Nov, #13: `hardening.audit` is the backstop the design relies on, and nothing tested that the
+    deploy's two `podman run`s (the contract check's parse and the runner) go through it. With the calls made
+    no-ops, every deploy test still passed. As test_installer.py does for the install container: patch it to
+    refuse, and the run must not happen."""
+
+    def test_the_runner_argv_is_audited(self):
+        seen = []
+        real = deployrun.hardening.audit
+
+        def spy(argv, **kw):
+            seen.append(list(argv))
+            return real(argv, **kw)
+        with mock.patch.object(deployrun.hardening, "audit", side_effect=spy):
+            code, out = self.deploy("--lan", f"{LAN}:8095")
+        self.assertEqual(code, 0, out)
+        runner = self.runner()
+        audited = [a for a in seen if a[-1] == deployrun.RUNNER_IMAGE and "--entrypoint=podman-compose" in a]
+        self.assertEqual(len(audited), 1, seen)
+        # what was audited is exactly what ran, up to the image
+        start = runner.index(audited[0][0])
+        self.assertEqual(runner[start:start + len(audited[0])], audited[0])
+
+    def test_a_refused_runner_argv_starts_no_runner(self):
+        real = deployrun.hardening.audit
+
+        def refuse_runner(argv, **kw):
+            if "--entrypoint=podman-compose" in argv:
+                raise AgentboxError("audit: refused")
+            return real(argv, **kw)
+        with mock.patch.object(deployrun.hardening, "audit", side_effect=refuse_runner) as audit:
+            code, out = self.deploy("--lan", f"{LAN}:8095")
+        self.assertNotEqual(code, 0, out)
+        self.assertTrue(audit.called)
+        self.assertFalse([c for c in self.runs() if any(a.endswith("-runner") for a in c)])
+
+    def test_the_contract_check_argv_is_audited(self):
+        with mock.patch.object(deployrun.hardening, "audit", side_effect=AgentboxError("audit: refused")) as audit:
+            code, out = self.ab("deploy", "web", "--check")
+        self.assertTrue(audit.called)
+        self.assertEqual(self.check_runs(), [], out)
