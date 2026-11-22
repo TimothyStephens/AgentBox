@@ -9,8 +9,10 @@ being tracked here: the session is just allowed to see its own name.
 """
 import os
 import unittest
+from unittest import mock
 
-from agentbox import session
+from agentbox import hardening, session
+from agentbox.errors import AgentboxError
 
 from .helpers import SettingsCase
 from .test_omp import OmpSessionBase
@@ -75,6 +77,34 @@ class OmpGetsItToo(OmpSessionBase):
         s.prepare(do_backup=False)
         self.addCleanup(s.teardown)
         self.assertEqual(env_of(s.run_args(["true"])).get("AGENTBOX_SESSION"), s.name)
+
+
+class TheSessionArgvIsAudited(BothAgentsGetIt):
+    """Review 21 Nov, #13: the agent container's argv goes through `hardening.audit`, and what was audited is
+    what runs. With the call made a no-op, every session test still passed."""
+
+    def test_a_refused_argv_is_not_returned(self):
+        s = self.start()
+        with mock.patch("agentbox.hardening.audit", side_effect=AgentboxError("audit: refused")) as audit:
+            with self.assertRaises(AgentboxError):
+                s.run_args(["true"])
+        self.assertEqual(audit.call_count, 1)
+
+    def test_the_audited_options_are_the_ones_that_run(self):
+        s = self.start()
+        seen = []
+        real = hardening.audit
+
+        def spy(argv, **kw):
+            seen.append(list(argv))
+            return real(argv, **kw)
+        with mock.patch("agentbox.hardening.audit", side_effect=spy):
+            args = s.run_args(["true"])
+        [audited] = seen
+        self.assertEqual(audited[-1], s.image)
+        start = args.index(audited[0])
+        self.assertEqual(args[start:start + len(audited)], audited)
+        self.assertNotIn("--privileged", args)
 
 
 if __name__ == "__main__":

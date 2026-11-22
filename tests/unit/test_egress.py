@@ -67,9 +67,12 @@ class SquidConfTest(SettingsCase):
     def test_private_list(self):
         text = conf("open")
         acl = next(line for line in text.splitlines() if line.startswith("acl private dst"))
-        for net in ("0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-                    "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10", "::1"):
-            self.assertIn(net, acl.split())
+        # All of them, by value (review 21 Nov, #28: six of the sixteen were not asserted, so dropping one --
+        # multicast, the benchmark range, 192.0.0.0/24 -- survived the tests).
+        self.assertEqual(sorted(acl.split()[3:]), sorted([
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+            "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
+            "::/128", "::1", "fc00::/7", "fe80::/10", "ff00::/8"]))
 
     def test_packages_list(self):
         acl = next(line for line in conf("packages").splitlines() if line.startswith("acl packages"))

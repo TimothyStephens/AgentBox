@@ -1174,7 +1174,7 @@ class Session:
             "env_visible": [os.path.realpath(self.project.root)] if self.project.data_env == "on" else [],
             "subnets": self.int_subnets,
             "cgroup_parent": s.cgroup_parent or "", "slice": s.cgroup_parent or "",
-            "memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096,
+            **hardening.GATE_LIMITS,
             "build_memory": int(self.project.build_memory),
             "holder": self.holder_name, "registries": list(sockguard.REGISTRIES),
             "images": list(self.project.dev_images), "spool": os.path.join(service_tmp(s, self.name), "gate"),
