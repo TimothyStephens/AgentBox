@@ -5,7 +5,7 @@ import functools
 import json
 import os
 
-from . import adapters, layout, presets, projectkeys, registry, review, session
+from . import adapters, layout, mounts, presets, projectkeys, registry, review, session
 from .cli_common import warn
 from .config import HOME
 from .errors import AgentboxError
@@ -840,6 +840,10 @@ def cmd_selftest(s, a):
 
 
 # The argparse help's form of project.TRUST_WARNING, worded as the user asked for it to appear (19 Nov 2026).
+# The --data-env help's two lists, from the masks' own (22 Nov 2026, review nit): what it unmasks, what it keeps.
+_ENV_HELP = ", ".join(f"`{p}`" for p in mounts.ENV_FILES)
+_KEPT_HELP = ", ".join([*(f"`{p}`" for p in mounts.MASK_FILES if p not in mounts.ENV_FILES),
+                        *(f"`{d}/`" for d in mounts.MASK_DIRS)])
 _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these secrets; masks are the safety net "
                "you are turning off")
 
@@ -918,9 +922,9 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                         "them, hand the agent an MCP entry for the tool server, and report the session's "
                         "clone, base and head back (docs/agentbox_toulmin_integration.md). Default: off")
     x.add_argument("--data-env", choices=projectkeys.BY_NAME["data_env"].values, metavar="on|off",
-                   help="`on`: sessions see the REAL env files (`.env`, `.env.*`, `*.env`) anywhere in the project "
+                   help="`on`: sessions see the REAL env files (" + _ENV_HELP + ") anywhere in the project "
                         "root, read-write, instead of the masks and the dev swap (`.env.dev` shown at `.env`). "
-                        "`.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `secrets/` and every "
+                        + _KEPT_HELP + " and every "
                         "env file in a --data-ro/--data-rw grant stay masked. WARNING: " + _TRUST_HELP + ". "
                         "Refused under a ceiling preset (lockdown) and in clone mode. Default: off")
     x.add_argument("--data-bind", choices=projectkeys.BY_NAME["data_bind"].values, metavar="on|off",

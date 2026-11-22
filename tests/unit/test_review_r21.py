@@ -174,3 +174,27 @@ class KeyNamesThatShareAnEnvVar(SettingsCase):
         with self.assertRaises(AgentboxError) as cm:
             keys.present(self.settings)
         self.assertIn("AB_KEY_MY_LLM", str(cm.exception))
+
+
+class HelpSaysWhatIsSupported(SettingsCase):
+    def test_keys_rotate_offers_only_agents_with_a_subscription_token(self):
+        """Nit: `ab keys rotate omp` passed argparse and failed later; tokens.py told users to run it."""
+        from agentbox import tokens
+        code, out = self.ab("keys", "rotate", "omp")
+        self.assertEqual(code, 2, out)
+        self.assertIn("invalid choice", out)
+        with self.assertRaises(AgentboxError) as cm:
+            tokens.check_token_file(os.path.join(self.tmp, "absent"))
+        self.assertIn("ab keys rotate claude", str(cm.exception))
+
+    def test_the_data_env_help_names_the_env_files_the_masks_use(self):
+        from agentbox import mounts
+        code, out = self.ab("project", "set", "--help")
+        self.assertEqual(code, 0, out)
+        text = " ".join(out.split())
+        start = text.index("the REAL env files")
+        shown = text[start:text.index("instead of the masks", start)]
+        self.assertEqual(sorted(shown.split("`")[1::2]), sorted(mounts.ENV_FILES))
+        rest = text[start:text.index("stay masked", start)]
+        for name in [*(p for p in mounts.MASK_FILES if p not in mounts.ENV_FILES), *mounts.MASK_DIRS]:
+            self.assertIn(f"`{name}", rest)
