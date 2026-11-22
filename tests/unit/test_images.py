@@ -14,6 +14,7 @@ the two ways an image has actually gone wrong in this project:
 """
 import os
 import re
+import subprocess
 import unittest
 
 IMAGES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "images")
@@ -347,6 +348,33 @@ class ThePlaywrightStage(unittest.TestCase):
         with open(os.path.join(IMAGES, "omp", "Containerfile")) as f:
             omp = [l for l in logical_lines(f.read()) if re.search(r"\bapt-get\s+install\b", l)]
         self.assertNotIn("python-is-python3", " ".join(omp).split(), "the base has it now")
+
+
+class TheVersionLabelCheck(unittest.TestCase):
+    """The step after each agent image build that compares what the binary reports with the
+    `agentbox.cli-version` label, run here with the podman calls replaced by the values they return. An
+    empty label is a substring of anything, so the check passed on one (review 2026-11-21, nits)."""
+
+    def check(self, ver, label):
+        text = makefile()
+        start = text.index('\techo ">> agentbox-$(1): reports')
+        body = text[start:text.index("esac", start) + len("esac")]
+        script = "\n".join(l.rstrip().rstrip("\\") for l in body.splitlines())
+        script = script.replace("$$", "$").replace("$(1)", "x")
+        return subprocess.run(["sh", "-c", script], env={"ver": ver, "label": label, "PATH": os.environ["PATH"]},
+                              capture_output=True, text=True).returncode
+
+    def test_a_matching_version_passes(self):
+        self.assertEqual(self.check("18.13.3 (omp)", "18.13.3"), 0)
+
+    def test_a_different_version_fails(self):
+        self.assertNotEqual(self.check("18.1.11", "18.1.3"), 0)
+
+    def test_an_empty_label_fails(self):
+        self.assertNotEqual(self.check("18.13.3", ""), 0)
+
+    def test_an_empty_version_fails(self):
+        self.assertNotEqual(self.check("", ""), 0)
 
 
 class TheAgentLayers(unittest.TestCase):
