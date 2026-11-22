@@ -66,9 +66,13 @@ RUN set -eux; \
 ENV PATH="/root/.bun/bin:${PATH}"
 
 # OMP, at the pin this file names -- asserted, not assumed (see the note on omp-env's ARG above).
+# --ignore-scripts as in the Pi image: no dependency's install script runs here. Of the 179 packages 18.13.3
+# resolves to (22 Nov), the scripts are onnxruntime-node's postinstall, which fetches CUDA providers from
+# NuGet for a container with no GPU (the CPU binary ships in its tarball), and protobufjs's, which only
+# prints a warning. OMP needs neither.
 ARG OMP_VERSION=18.13.3
 RUN set -eux; \
-    npm install -g --no-audit --no-fund --fetch-retries 5 \
+    npm install -g --no-audit --no-fund --fetch-retries 5 --ignore-scripts \
         "@oh-my-pi/pi-coding-agent@${OMP_VERSION}"; \
     npm cache clean --force; \
     command -v omp; \

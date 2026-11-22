@@ -402,6 +402,19 @@ class TheAgentLayers(unittest.TestCase):
         self.assertIn("bun.sh/install", makefile(),
                       "and the Makefile says why it is not piped from bun.sh/install")
 
+    def test_omp_and_pi_install_without_running_package_scripts(self):
+        """No dependency's install script runs in the OMP or Pi build (review 2026-11-21 #25). Checked for
+        OMP 18.13.3 on 22 Nov against the resolved tree (179 packages): three have one, and OMP needs none.
+        onnxruntime-node's postinstall fetches the CUDA providers from NuGet, unpinned, for a container with
+        no GPU (the CPU binary is in its tarball); protobufjs's only prints a version-scheme warning; the
+        third is an extraneous onnxruntime-node. Claude's layer is left alone: its postinstall places the
+        binary."""
+        for agent, pkg in (("omp", "@oh-my-pi/pi-coding-agent"), ("pi", "@earendil-works/pi-coding-agent")):
+            with self.subTest(agent=agent):
+                installs = [l for l in logical_lines(self.layer(agent)) if "npm install" in l and pkg in l]
+                self.assertEqual(len(installs), 1, installs)
+                self.assertIn("--ignore-scripts", installs[0].split())
+
     def test_omp_keeps_the_root_guard_and_the_omp_symlink(self):
         """Bun lives in /root/.bun and the session runs as the host user, so /root is opened -- after a
         step that fails the build on anything credential-like. The symlink is for the absolute
