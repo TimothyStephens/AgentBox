@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 
 from . import adapters, backup, cgroup, egress, grantcheck, hardening, mounts, profile, tokens
@@ -276,6 +277,24 @@ class Session:
         return self.steps.step(key, label, self.warn)
 
     def prepare(self, *, do_backup=True):
+        """Everything before the agent container: checks, the run dir, the backup, the infra's config. A
+        SIGTERM or SIGHUP (the terminal closed) during it raises KeyboardInterrupt, as Ctrl-C does, so the
+        teardown below runs: without this the default action killed the launcher mid-prepare and left the
+        run dir and anything started for `ab session gc` (review 21 Nov, #27d). `_guarded` takes over for
+        the run itself."""
+        def stop(signum, frame):
+            raise KeyboardInterrupt
+        main = threading.current_thread() is threading.main_thread()      # signal.signal works only there
+        old = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)} if main else {}
+        try:
+            for sig in old:
+                signal.signal(sig, stop)
+            self._prepare(do_backup)
+        finally:
+            for sig, h in old.items():
+                signal.signal(sig, h)
+
+    def _prepare(self, do_backup):
         cgroup.check(self.settings, self.warn)
         if self.token_file:
             tokens.check_token_file(self.token_file)
