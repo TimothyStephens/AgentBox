@@ -14,7 +14,8 @@ from .errors import AgentboxError
 from .fsutil import write_private
 from .tokens import check_token_file
 
-PROVIDER = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# \Z and fullmatch: `$` let a trailing newline through (22 Nov 2026, review #18)
+PROVIDER = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 CONTAINER_DIR = "/run/agentbox/keys"
 
 # API domains per provider name, allowed through the proxy in every egress mode when the provider has a key.
@@ -33,7 +34,7 @@ PROVIDER_DOMAINS = {
 
 
 def check_provider(name):
-    if not PROVIDER.match(name or ""):
+    if not PROVIDER.fullmatch(name or ""):
         raise AgentboxError(f"provider name {name!r}: use lower-case letters, digits, '-' or '_' (max 40)")
     return name
 
@@ -60,7 +61,7 @@ def present(settings):
     for fn in sorted(os.listdir(d)):
         if fn.startswith(".") or fn.endswith(".new"):
             continue
-        if not PROVIDER.match(fn):
+        if not PROVIDER.fullmatch(fn):
             raise AgentboxError(f"{os.path.join(d, fn)}: not a provider name; remove it or rename it")
         out[fn] = check_token_file(os.path.join(d, fn))
     return out

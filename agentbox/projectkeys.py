@@ -514,12 +514,12 @@ def _mount_mode(name, where, value, **_kw):
     return value
 
 
-PROJECT_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")    # registry.NAME (registry imports this module)
+PROJECT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")    # registry.NAME (registry imports this module)
 
 
 def _project_name(name, where, value, **_kw):
     """A project name; that it is a registered builder is review.check's job, with the registry in hand."""
-    if not isinstance(value, str) or not PROJECT_NAME.match(value):
+    if not isinstance(value, str) or not PROJECT_NAME.fullmatch(value):
         raise AgentboxError(f"{where}: {name} {value!r}: a project name (lower-case letters, digits, '-', '_')")
     return value
 
@@ -542,14 +542,15 @@ def _fingerprint(name, where, value, **_kw):
     return value
 
 
-IPV4 = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
-EXTERNAL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+# fullmatch and [0-9]: `$` let a trailing newline through, `\d` a non-ASCII digit (22 Nov 2026, review #18)
+IPV4 = re.compile(r"([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
+EXTERNAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
 
 def _ipv4(name, where, value, **_kw):
     """One IPv4 address, not 0.0.0.0 and not a loopback: the address a live stack publishes on. That it is an
     address of THIS host is checked by `ab deploy` itself (the host's addresses can change)."""
-    m = IPV4.match(value) if isinstance(value, str) else None
+    m = IPV4.fullmatch(value) if isinstance(value, str) else None
     if not m or not all(int(o) <= 255 and (o == "0" or not o.startswith("0")) for o in m.groups()) \
             or value == "0.0.0.0" or m.group(1) == "127":
         raise AgentboxError(f"{where}: {name} {value!r}: one IPv4 address of this host (not 0.0.0.0 or loopback)")
@@ -587,7 +588,7 @@ def _rel_files(name, where, value, **_kw):
 
 
 def _external_names(name, where, value, **_kw):
-    if not isinstance(value, list) or not all(isinstance(p, str) and EXTERNAL_NAME.match(p) for p in value):
+    if not isinstance(value, list) or not all(isinstance(p, str) and EXTERNAL_NAME.fullmatch(p) for p in value):
         raise AgentboxError(f"{where}: {name} must be a list of podman volume or network names")
     return sorted(set(value))
 

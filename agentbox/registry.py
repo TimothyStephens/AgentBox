@@ -7,7 +7,8 @@ from .config import load_toml
 from .errors import AgentboxError
 from .fsutil import write_private
 
-NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# \Z and fullmatch: `$` let a trailing newline through (22 Nov 2026, review #18)
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 
 # Every key a project may carry, derived from the one settings table (projectkeys.KEYS) -- preset-resolvable
 # settings included, since any of them may be written here as an override.
@@ -70,7 +71,7 @@ def dump(projects):
         "",
     ]
     for name in sorted(projects):
-        if not NAME.match(name):
+        if not NAME.fullmatch(name):
             raise AgentboxError(f"bad project name {name!r}")
         lines.append(f"[project.{name}]")
         for k, v in projects[name].items():
@@ -88,5 +89,5 @@ def save(path, projects):
 
 
 def check_name(name):
-    if not NAME.match(name or ""):
+    if not NAME.fullmatch(name or ""):
         raise AgentboxError(f"project name {name!r}: use lower-case letters, digits, '-' or '_' (max 40)")
