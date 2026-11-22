@@ -28,6 +28,11 @@ REFUSED_KEYS = ("privileged", "cap_add", "devices", "device_cgroup_rules", "secu
 HOST_NS_KEYS = ("pid", "ipc", "uts", "userns_mode")
 REPLACED_KEYS = {"restart": "always", "oom_score_adj": 0, "mem_swappiness": None, "memswap_limit": None}
 CONTRACT_PATH = "/run/agentbox/deploy-contract.json"
+# The compose file at the root, first found wins: ab deploy's order (mounts.COMPOSE_FILES, design.md
+# "Deploy: before anything starts"), copied because this file cannot import the package; a unit test pins
+# the two together (22 Nov 2026, review #12).
+COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+                 "podman-compose.yml", "podman-compose.yaml")
 
 
 def _inside(path, root):
@@ -118,6 +123,8 @@ def check(doc, ctx, tracked):
             tracked_dirs.add(t)
 
     def committed(rel):
+        # repo_path gives "." for the root; tracked_dirs holds it as "" (22 Nov 2026, review #11)
+        rel = "" if rel == "." else rel
         return rel in tracked or rel in tracked_dirs
 
     def repo_path(src):
@@ -302,8 +309,7 @@ def main(argv=None):
         return 2
     root = ctx.get("root") or os.getcwd()
     rel = argv[0] if argv else ctx.get("compose") or next(
-        (n for n in ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
-         if os.path.isfile(os.path.join(root, n))), "compose.yaml")
+        (n for n in COMPOSE_FILES if os.path.isfile(os.path.join(root, n))), "compose.yaml")
     ctx = dict(ctx, compose=rel)
     try:
         with open(os.path.join(root, rel)) as f:

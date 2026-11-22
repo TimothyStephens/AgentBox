@@ -101,6 +101,15 @@ class Rules(unittest.TestCase):
         long = {"type": "bind", "source": "/srv/x", "target": "/d"}
         self.assertFalse(self.one({"image": "busybox", "volumes": [long]}, ctx={"binds": ["/srv/x"]}).failed)
 
+    def test_the_committed_repo_root_can_be_bound(self):
+        """21 Nov review #11: the root was "" in the tracked dirs but "." from the compose path, so `.:/app:ro`
+        failed as uncommitted."""
+        self.assertFalse(self.one({"image": "busybox", "volumes": [".:/app:ro"]},
+                                  tracked=("compose.yaml", "app.py")).failed)
+        self.assertFalse(self.one({"image": "busybox", "volumes": ["..:/app:ro"]},
+                                  ctx={"compose": "deploy/compose.yaml"},
+                                  tracked=("deploy/compose.yaml", "app.py")).failed)
+
     def test_external_volumes_and_networks_need_listing(self):
         top = {"volumes": {"v": {"external": True, "name": "media"}}}
         svc = {"image": "busybox", "volumes": ["v:/m"]}
@@ -184,3 +193,14 @@ class InASession(unittest.TestCase):
         code, out = self.run_main()
         self.assertEqual(code, 1)
         self.assertIn("not valid YAML", out)
+
+
+class OneComposeOrder(unittest.TestCase):
+    """21 Nov review #12: the in-session check tried compose.yaml first, `ab deploy` compose.yml first. Both
+    now look in design.md's order, and this pins them together."""
+
+    def test_the_in_session_order_is_ab_deploys(self):
+        from agentbox import deploy
+        self.assertEqual(deploycheck.COMPOSE_FILES, deploy.compose_names(""))
+        self.assertEqual(deploy.compose_names("")[:4],
+                         ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"))
