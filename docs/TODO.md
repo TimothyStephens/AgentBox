@@ -46,9 +46,7 @@ Each needs real podman, the LAN, a real key or a running service, so only the us
   across the sandbox wall. *Done:* session, sidecar, gate-spawned and install containers get podman's generated
   hosts file without the host's entries (`--no-hosts` where it fits, or `--hosts-file=none`-style option of the
   installed podman), and a test pins the flag. *Start:* `hardening.fixed_flags`, the gate's create rewrite.
-  *Gate:* unit test, then an itest reading `/etc/hosts` in a session. Outside this repo: Tim's `pi-session-stats` and `pi-content-audit` are OMP extensions (an `omp` manifest,
-`@oh-my-pi/*` imports), so the Pi profile cannot carry them until they are ported to Pi's `pi` manifest and
-`@earendil-works/*` packages.
+  *Gate:* unit test, then an itest reading `/etc/hosts` in a session.
 
 ---
 

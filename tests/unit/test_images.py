@@ -14,6 +14,7 @@ the two ways an image has actually gone wrong in this project:
 """
 import os
 import re
+import subprocess
 import unittest
 
 IMAGES = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "images")
@@ -349,6 +350,33 @@ class ThePlaywrightStage(unittest.TestCase):
         self.assertNotIn("python-is-python3", " ".join(omp).split(), "the base has it now")
 
 
+class TheVersionLabelCheck(unittest.TestCase):
+    """The step after each agent image build that compares what the binary reports with the
+    `agentbox.cli-version` label, run here with the podman calls replaced by the values they return. An
+    empty label is a substring of anything, so the check passed on one (review 2026-11-21, nits)."""
+
+    def check(self, ver, label):
+        text = makefile()
+        start = text.index('\techo ">> agentbox-$(1): reports')
+        body = text[start:text.index("esac", start) + len("esac")]
+        script = "\n".join(l.rstrip().rstrip("\\") for l in body.splitlines())
+        script = script.replace("$$", "$").replace("$(1)", "x")
+        return subprocess.run(["sh", "-c", script], env={"ver": ver, "label": label, "PATH": os.environ["PATH"]},
+                              capture_output=True, text=True).returncode
+
+    def test_a_matching_version_passes(self):
+        self.assertEqual(self.check("18.13.3 (omp)", "18.13.3"), 0)
+
+    def test_a_different_version_fails(self):
+        self.assertNotEqual(self.check("18.1.11", "18.1.3"), 0)
+
+    def test_an_empty_label_fails(self):
+        self.assertNotEqual(self.check("18.13.3", ""), 0)
+
+    def test_an_empty_version_fails(self):
+        self.assertNotEqual(self.check("", ""), 0)
+
+
 class TheAgentLayers(unittest.TestCase):
     """Each agent image installs its own CLI at a pin, and proves the pin rather than claiming it."""
 
@@ -401,6 +429,19 @@ class TheAgentLayers(unittest.TestCase):
         self.assertIn("bun-linux-x64.zip", text)
         self.assertIn("bun.sh/install", makefile(),
                       "and the Makefile says why it is not piped from bun.sh/install")
+
+    def test_omp_and_pi_install_without_running_package_scripts(self):
+        """No dependency's install script runs in the OMP or Pi build (review 2026-11-21 #25). Checked for
+        OMP 18.13.3 on 22 Nov against the resolved tree (179 packages): three have one, and OMP needs none.
+        onnxruntime-node's postinstall fetches the CUDA providers from NuGet, unpinned, for a container with
+        no GPU (the CPU binary is in its tarball); protobufjs's only prints a version-scheme warning; the
+        third is an extraneous onnxruntime-node. Claude's layer is left alone: its postinstall places the
+        binary."""
+        for agent, pkg in (("omp", "@oh-my-pi/pi-coding-agent"), ("pi", "@earendil-works/pi-coding-agent")):
+            with self.subTest(agent=agent):
+                installs = [l for l in logical_lines(self.layer(agent)) if "npm install" in l and pkg in l]
+                self.assertEqual(len(installs), 1, installs)
+                self.assertIn("--ignore-scripts", installs[0].split())
 
     def test_omp_keeps_the_root_guard_and_the_omp_symlink(self):
         """Bun lives in /root/.bun and the session runs as the host user, so /root is opened -- after a

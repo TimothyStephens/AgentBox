@@ -1,6 +1,6 @@
 # agentbox
 
-`agentbox` (`ab`) runs a coding agent — **Claude Code** or **OMP** — inside a hardened, throwaway rootless
+`agentbox` (`ab`) runs a coding agent — **Claude Code**, **OMP** or **Pi** — inside a hardened, throwaway rootless
 podman sandbox on this host, scoped to a single project, with explicit grants for directories, pods and
 network destinations. The hardening lives in the launcher and on the host side, so swapping the agent never
 weakens it.
@@ -26,9 +26,9 @@ weakens it.
   controls raise the cost of an **accident** and of cross-project movement, they are not a VM jail.
 - It does not stop a kernel or runtime escape (a container is not a VM boundary), nor deferred execution
   (code the agent writes and you later run executes as you).
-- Several commands and tiers are **planned, not built** (`ab deploy`, the key gateway,
-  the podman `exec` tier, Pi/Codex adapters). `docs/progress.md`'s Status table is the authoritative
-  built / deferred / not-built list.
+- Some parts are **not built**: the model key gateway (deferred) and a Codex adapter; the podman `exec` tier
+  is not offered at all. `ab deploy` and the Pi adapter are built. `docs/progress.md`'s Status table is the
+  authoritative built / deferred / not-built list.
 
 ## How it works, in one paragraph
 
@@ -45,11 +45,11 @@ See **[docs/INSTALL.md](docs/INSTALL.md)** for prerequisites, the steps, and exa
 In short:
 
 ```bash
-make install-slice          # the cgroup slice
-make claude-image omp-image # the session images (bases must exist)
-make install                # ab + agentbox on PATH
-ab keys rotate claude       # a model credential
-ab project init pod demo     # scaffold + register a project, then: ab session start claude demo
+make install-slice                    # the cgroup slice
+make claude-image omp-image pi-image  # the session images (bases must exist)
+make install                          # ab + agentbox on PATH
+ab keys rotate claude                 # a model credential
+ab project init pod demo              # scaffold + register a project, then: ab session start claude demo
 ```
 
 ## Documentation

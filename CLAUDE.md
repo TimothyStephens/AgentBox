@@ -1,8 +1,8 @@
 # agentbox
 
-`agentbox` (`ab`) runs coding agents (Claude Code, OMP) in hardened rootless podman sandboxes, one project
-per session. **`docs/design.md` is the spec; read it before planning anything.** This file is for an agent
-working *on* agentbox, on the host or inside an agentbox session.
+`agentbox` (`ab`) runs coding agents (Claude Code, OMP, Pi) in hardened rootless podman sandboxes, one
+project per session. **`docs/design.md` is the spec; read it before planning anything.** This file is for an
+agent working *on* agentbox, on the host or inside an agentbox session.
 
 ## Hard rules
 
@@ -35,10 +35,12 @@ working *on* agentbox, on the host or inside an agentbox session.
 | Profile repos' `bash tests/run.sh` and `tools/check.py` | yes | yes |
 | `make itest`, `make *-image`, `make *-live`, `make install`, `ab profile install`, `./build.sh deploy` | yes (the user runs `*-live` and `install`) | no: no podman socket, no LAN |
 
-The grant `agentbox-dev/` holds five sibling repos: `agentbox/` (the launcher),
+The grant `agentbox-dev/` holds seven sibling repos: `agentbox/` (the launcher),
 `agentbox-profile-{claude,omp,pi}/` (the profiles the launcher's deployed clones at
-`~/.config/agentbox/<agent>/profile` come from), and `agentbox-skills/` (the skills every profile shares,
-installed by each profile's `plugins.toml` as a plugin pinned to a commit). A change to a shared part of one
+`~/.config/agentbox/<agent>/profile` come from), `agentbox-skills/` (the skills every profile shares,
+installed by each profile's `plugins.toml` as a plugin pinned to a commit), and `pi-session-stats/` and
+`pi-content-audit/` (the user's own extensions, each with an OMP and a Pi manifest, pinned in the OMP and Pi
+profiles' `plugins.toml`). A change to a shared part of one
 profile repo (`build.sh`, `Containerfile`, `tools/check.py` shared rules) is mirrored in the others; a skill
 for every agent goes in `agentbox-skills`, not in a profile.
 

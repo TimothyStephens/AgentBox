@@ -230,6 +230,9 @@ define build_agent_image
 	label=$$(podman image inspect localhost/agentbox-$(1):latest \
 	  --format '{{index .Config.Labels "agentbox.cli-version"}}'); \
 	echo ">> agentbox-$(1): reports '$$ver', labelled '$$label'"; \
+	if [ -z "$$ver" ] || [ -z "$$label" ]; then \
+	  echo ">> FATAL: an empty version or label proves nothing (an empty label matches any version)." >&2; exit 1; \
+	fi; \
 	case "$$ver" in *"$$label"*) ;; \
 	  *) echo ">> FATAL: the image does not report its own pin; the label would be a lie." >&2; exit 1;; \
 	esac
