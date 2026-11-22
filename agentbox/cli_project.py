@@ -1,6 +1,7 @@
 """`ab project`: the saved configuration -- init, add, set, show, check, rm, purge, clean, sync, selftest,
 reset-state and the accept-* acknowledgements (split out of cli.py; the parser scaffolding stays there)."""
 import argparse
+import functools
 import json
 import os
 
@@ -315,6 +316,17 @@ def _validate_and_save(s, reg, name, entry, a, presets_map):
     registry.save(s.registry_path, reg)
 
 
+def _registry_edit(cmd):
+    """A command that loads the registry, changes it and saves it holds registry.locked from the load to the
+    save (22 Nov 2026, review #20)."""
+    @functools.wraps(cmd)
+    def run(s, a):
+        with registry.locked(s.registry_path):
+            return cmd(s, a)
+    return run
+
+
+@_registry_edit
 def cmd_project_add(s, a):
     registry.check_name(a.name)
     reg = registry.load(s.registry_path)
@@ -385,6 +397,7 @@ def _add_registered(s, a, reg, presets_map, grant_kw):
     _print_effective(s, a.name)
 
 
+@_registry_edit
 def cmd_project_set(s, a):
     """Change a registered project in place. Everything `ab project add` validates is validated again, so a
     `set` can never leave an entry a fresh `add` would have refused. Retires rm + add (which orphaned a live
@@ -490,6 +503,7 @@ def cmd_project_check(s, a):
     return 1
 
 
+@_registry_edit
 def cmd_project_accept_grant_exposure(s, a):
     from . import grantcheck
     reg = registry.load(s.registry_path)
@@ -513,6 +527,7 @@ def cmd_project_accept_grant_exposure(s, a):
     return 0
 
 
+@_registry_edit
 def cmd_project_accept_history_secrets(s, a):
     reg = registry.load(s.registry_path)
     if a.name not in reg:
@@ -772,6 +787,7 @@ def cmd_project_clean(s, a):
     return 0
 
 
+@_registry_edit
 def cmd_project_rm(s, a):
     reg = registry.load(s.registry_path)
     names = list(dict.fromkeys(a.name))          # de-duplicate (a repeated name would del twice -> KeyError)
