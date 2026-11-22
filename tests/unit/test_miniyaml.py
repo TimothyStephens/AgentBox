@@ -15,6 +15,12 @@ class NestedSequences(unittest.TestCase):
     def test_the_block_form_still_reads(self):
         self.assertEqual(miniyaml.loads("f:\n  -\n    - nested\n"), {"f": [["nested"]]})
 
+    def test_an_empty_item_is_null_not_the_parent_of_the_next_one(self):
+        """21 Nov review #27b: `a:\n-\n- b` came back as {'a': [['b']]}; YAML reads [None, 'b']."""
+        self.assertEqual(miniyaml.loads("a:\n-\n- b\n"), {"a": [None, "b"]})
+        self.assertEqual(miniyaml.loads("a:\n  -\n  - b\n  -\n"), {"a": [None, "b", None]})
+        self.assertEqual(miniyaml.loads("-\n- x\n"), [None, "x"])
+
     def test_a_plain_scalar_that_starts_with_a_dash_is_still_a_string(self):
         self.assertEqual(miniyaml.loads("a:\n  - -x\n  - '- quoted'\n"), {"a": ["-x", "- quoted"]})
 
