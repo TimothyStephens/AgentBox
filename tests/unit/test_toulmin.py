@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import time
+import unittest
 
 from agentbox import config, projectlock, toulmin
 
@@ -581,3 +582,26 @@ def _gone(pid):
 def shutil_which(name):
     import shutil
     return shutil.which(name)
+
+
+class MidPathGlobs(unittest.TestCase):
+    """21 Nov review #10: `violations(['/srv/*/keys'], ['/srv/a'])` gave []: a source between the glob's
+    literal prefix and the match exposed it. A wildcard before the last component now fails closed: any
+    source under the literal prefix is a violation. Trailing globs behave as before."""
+    base = "/nonexistent-abt-unit"
+
+    def test_a_source_under_the_literal_prefix_of_a_mid_path_glob_is_refused(self):
+        g = f"{self.base}/srv/*/keys"
+        for src in (f"{self.base}/srv/a", f"{self.base}/srv/a/keys", f"{self.base}/srv/a/other",
+                    f"{self.base}/srv", f"{self.base}/srv/x*y"):
+            self.assertEqual(toulmin.violations([g], [src]), [(src, g)], src)
+        self.assertEqual(toulmin.violations([g], [f"{self.base}/srvx/a", f"{self.base}/other"]), [])
+        g2 = f"{self.base}/srv/ab*c/keys"
+        self.assertEqual(toulmin.violations([g2], [f"{self.base}/srv/zz"]), [(f"{self.base}/srv/zz", g2)])
+
+    def test_a_trailing_glob_still_allows_its_siblings(self):
+        g = f"{self.base}/tmp/toulmin-1000/*"
+        self.assertEqual(toulmin.violations([g], [f"{self.base}/tmp/other"]), [])
+        self.assertEqual(toulmin.violations([g], [f"{self.base}/tmp/toulmin-1000/S4"],
+                                            allowed=[f"{self.base}/tmp/toulmin-1000/S4"]), [])
+        self.assertEqual(toulmin.violations([f"{self.base}/tmp/foo*"], [f"{self.base}/tmp/bar"]), [])
