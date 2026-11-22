@@ -314,6 +314,11 @@ def make(settings, a, *, out=print, warn=None):
     if template not in TEMPLATES:
         raise AgentboxError(f"unknown template {template!r}; choose one of {', '.join(TEMPLATES)}")
     registry.check_name(name)
+    if getattr(a, "reviews", None):
+        # The flag comes with the settings shared with add/set, but a reviewer's root is a clone of its
+        # builder, never a fresh scaffold (22 Nov 2026, review #21).
+        raise AgentboxError(f"--reviews does not apply to `ab project init`, which makes a new repository; "
+                            f"make a reviewer with `ab project add {name} --reviews {a.reviews} --preset <p>`")
     reg = registry.load(settings.registry_path)
     if name in reg:
         raise AgentboxError(f"project {name} already exists; pick another name")

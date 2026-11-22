@@ -351,7 +351,13 @@ def cmd_project_add(s, a):
     try:
         _add_registered(s, a, reg, presets_map, grant_kw)
     except BaseException:
-        if made_clone:
+        # Only while it is not registered: a failure after the save (Ctrl-C during the identity or state
+        # steps) must not delete a registered reviewer's root, as initproj.make checks (22 Nov 2026, review #21).
+        try:
+            registered = a.name in registry.load(s.registry_path)
+        except Exception:
+            registered = True              # cannot tell: keep the clone
+        if made_clone and not registered:
             from .fsutil import rmtree
             rmtree(made_clone, ignore_errors=True)
             warn(f"ab: removed the clone {made_clone} made for {a.name}, since it was not registered")
