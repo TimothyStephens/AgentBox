@@ -68,7 +68,7 @@ def _env_pairs(rest):
     if not words:
         return []
     if "=" not in words[0]:
-        name, _, value = rest.strip().partition(" ")
+        name, value = (_WS.split(rest.strip(), 1) + [""])[:2]
         return [(name, value.strip().strip("\"'"))]
     return [(k, v.strip("\"'")) for k, _, v in (w.partition("=") for w in words)]
 

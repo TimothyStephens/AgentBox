@@ -68,6 +68,9 @@ class ArgScoping(unittest.TestCase):
     def test_env_overrides_an_arg_in_the_stage(self):
         self.assertIn(("COPY", FOREIGN), images(f"FROM busybox\nARG S=alpine\nENV S={FOREIGN}\nCOPY --from=$S /a /b\n"))
         self.assertIn(("COPY", FOREIGN), images(f"FROM busybox\nARG S=alpine\nENV S {FOREIGN}\nCOPY --from=$S /a /b\n"))
+        self.assertIn(("COPY", FOREIGN), images(f"FROM busybox\nARG S=alpine\nENV\tS\t{FOREIGN}\nCOPY --from=$S /a /b\n"))
+        self.assertIn(("COPY", FOREIGN), images(f"FROM busybox AS a\nENV S={FOREIGN}\nFROM a\nARG S=alpine\n"
+                                                "COPY --from=$S /a /b\n"), "ENV carries over from the base stage")
 
     def test_arg_values_are_expanded(self):
         self.assertEqual(images("ARG REG=localhost\nARG IMG=$REG/foreign\nFROM ${IMG}\n"), [("FROM", FOREIGN)])
