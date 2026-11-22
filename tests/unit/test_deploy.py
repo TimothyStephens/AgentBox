@@ -150,6 +150,43 @@ class TheReview(DeployCase):
         self.assertFalse(os.path.exists(marker))
 
 
+    def test_a_gitattributes_cannot_hide_a_key_file_diff(self):
+        """21 Nov review #9: `compose.yaml -diff` made the review print `Binary files ... differ`."""
+        first = self.git("rev-parse", "HEAD")
+        deploy.record(self.settings, "web", {"commit": first, "result": "ok"})
+        self.write("projects/web/.gitattributes", "compose.yaml -diff\n")
+        self.write("projects/web/compose.yaml", COMPOSE + "    privileged: true\n")
+        second = self.commit("v2")
+        text, _ = deploy.review(self.root, first, second)
+        self.assertNotIn("Binary files", text)
+        self.assertIn("+    privileged: true", text)
+        self.assertIn("--- .gitattributes (full diff) ---", text)
+        self.assertIn("+compose.yaml -diff", text)
+
+    def test_a_gitattributes_is_shown_in_full_on_a_first_deploy(self):
+        self.write("projects/web/.gitattributes", "*.lock -diff\n")
+        text, _ = deploy.review(self.root, None, self.commit("attrs"))
+        self.assertIn("--- .gitattributes ---", text)
+        self.assertIn("*.lock -diff", text)
+
+    def test_a_non_ascii_path_gets_its_full_diff(self):
+        """21 Nov review #26: without `-z`, `caf\\303\\251/compose.yaml` came out quoted and got no diff."""
+        self.write("projects/web/caf\u00e9/compose.yaml", COMPOSE)
+        first = self.commit("sub")
+        deploy.record(self.settings, "web", {"commit": first, "result": "ok"})
+        self.write("projects/web/caf\u00e9/compose.yaml", COMPOSE + "    privileged: true\n")
+        second = self.commit("v2")
+        text, files = deploy.review(self.root, first, second)
+        self.assertIn("caf\u00e9/compose.yaml", files)
+        self.assertIn("--- caf\u00e9/compose.yaml (full diff) ---", text)
+        self.assertIn("+    privileged: true", text)
+
+
+    def test_name_status_reads_renames_as_two_paths(self):
+        self.assertEqual(deploy._name_status("M\0a b\0R100\0old\0new\0A\0caf\u00e9\0"),
+                         [("M", "a b"), ("R100", "old"), ("R100", "new"), ("A", "caf\u00e9")])
+
+
 class TheCopy(DeployCase):
     def test_the_copy_is_the_commit_plus_the_real_env(self):
         first = self.git("rev-parse", "HEAD")
