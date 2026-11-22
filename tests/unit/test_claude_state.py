@@ -70,6 +70,63 @@ class ClaudeStateSymlinks(SettingsCase):
             self.assertIs(json.load(f)["hasCompletedOnboarding"], True)
 
 
+class ClaudeStateShapes(SettingsCase):
+    """State a session left in the wrong shape must not crash the next start with a traceback (review
+    2026-11-21 #23). The agent owns these files, so the policy is the symlink one above: what cannot be the
+    file is dropped and rewritten, and a value of the wrong type is reset, with a line saying so."""
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.mkdir("state")
+
+    def onboard(self, doc):
+        path = os.path.join(self.state, ".claude.json")
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        said = []
+        claude._mark_onboarded(path, "/x", trusted=True, warn=said.append)
+        with open(path) as f:
+            return json.load(f), said
+
+    def test_a_projects_list_is_reset_with_a_warning(self):
+        doc, said = self.onboard({"projects": [], "keep": 1})
+        self.assertIs(doc["projects"]["/x"]["hasTrustDialogAccepted"], True)
+        self.assertEqual(doc["keep"], 1)
+        self.assertTrue(any("projects" in s for s in said), said)
+
+    def test_a_non_dict_project_entry_is_reset_and_its_siblings_kept(self):
+        doc, said = self.onboard({"projects": {"/x": [], "/y": {"a": 1}}})
+        self.assertIs(doc["projects"]["/x"]["hasTrustDialogAccepted"], True)
+        self.assertEqual(doc["projects"]["/y"], {"a": 1})
+        self.assertTrue(any("/x" in s for s in said), said)
+
+    def test_well_formed_state_says_nothing(self):
+        doc, said = self.onboard({"projects": {"/x": {"hasCompletedProjectOnboarding": False}}})
+        self.assertIs(doc["projects"]["/x"]["hasCompletedProjectOnboarding"], False)
+        self.assertEqual(said, [])
+
+    def test_a_directory_at_claude_json_is_replaced(self):
+        path = os.path.join(self.state, ".claude.json")
+        os.makedirs(os.path.join(path, "sub"))
+        claude._mark_onboarded(path, "/x", trusted=False)
+        self.assertTrue(os.path.isfile(path))
+
+    def test_a_directory_at_settings_json_is_replaced_on_merge(self):
+        path = os.path.join(self.state, "settings.json")
+        os.makedirs(os.path.join(path, "sub"))
+        claude._merge_settings(path, {"skipDangerousModePermissionPrompt": True})
+        with open(path) as f:
+            self.assertIs(json.load(f)["skipDangerousModePermissionPrompt"], True)
+
+    def test_a_directory_at_settings_json_is_replaced_by_the_profile_copy(self):
+        src = self.settings.profile_src("claude")
+        self.write(os.path.join(src, "settings.json"), '{"a": 1}')     # absolute: join keeps it
+        os.makedirs(os.path.join(self.state, "settings.json", "sub"))
+        claude.ADAPTER.seed_state(self.settings, self.state, NOTES)
+        with open(os.path.join(self.state, "settings.json")) as f:
+            self.assertEqual(json.load(f), {"a": 1})
+
+
 class ClaudeSandboxBlock(SettingsCase):
     """The same two properties as before the profile existed -- the sandbox block appears once and leads,
     the user's own instructions follow and are not mangled -- now against the generated file, which is built

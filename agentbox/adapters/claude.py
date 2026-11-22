@@ -25,6 +25,7 @@ import copy
 import json
 import os
 import re
+import shutil
 
 from ..errors import AgentboxError
 from ..fsutil import write_private
@@ -49,9 +50,14 @@ def _unlink_if_link(path):
     """Drop a symlink (or any non-regular file) a previous session may have left at a state path, so the read
     or write below neither follows it to a host file the user owns (copying it into the next session, or
     truncating it) nor is fooled by it. A real regular file is kept — it is the agent's own persisted state.
-    Session prepare runs before the agent container starts, so nothing races this (audit 2026-10-15 #1)."""
+    Session prepare runs before the agent container starts, so nothing races this (audit 2026-10-15 #1).
+    A directory there is dropped the same way, tree and all (rmtree does not follow links inside it): left
+    in place it made every later start fail with a traceback (review 2026-11-21 #23)."""
     if os.path.islink(path) or (os.path.lexists(path) and not os.path.isfile(path)):
-        os.unlink(path)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
 
 
 def _read_text(path):
@@ -179,7 +185,8 @@ class ClaudeAdapter(Adapter):
 
     def prepare_session(self, sess, sandbox_notes):
         approvals_off = sess.project.value("approvals") == "off"
-        _mark_onboarded(os.path.join(sess.state_dir, ".claude.json"), sess.project.root, trusted=approvals_off)
+        _mark_onboarded(os.path.join(sess.state_dir, ".claude.json"), sess.project.root, trusted=approvals_off,
+                        warn=sess.warn)
         if approvals_off:
             # Running with --dangerously-skip-permissions makes Claude Code write
             # skipDangerousModePermissionPrompt:true into settings.json on first start. Establish it now (before
@@ -302,16 +309,26 @@ def mcp_drop(path, name):
     return False
 
 
-def _mark_onboarded(path, project_root, trusted):
+def _mark_onboarded(path, project_root, trusted, warn=None):
     """Skip first-run onboarding. Folder trust and bypass mode are pre-accepted only when approvals are off;
-    with approvals on Claude asks, and a repo's settings and hooks wait for that answer."""
+    with approvals on Claude asks, and a repo's settings and hooks wait for that answer.
+
+    The file is the agent's to write, so `projects`, or this project's entry in it, may not be an object; such
+    a value is reset (with a line on `warn`) rather than crashing the start (review 2026-11-21 #23)."""
+    warn = warn or (lambda line: None)
     doc = _read_json(path)
     if not isinstance(doc, dict):
         doc = {}
     doc["hasCompletedOnboarding"] = True
     doc["bypassPermissionsModeAccepted"] = trusted
     projects = doc.setdefault("projects", {})
+    if not isinstance(projects, dict):
+        warn(f"agentbox: {path}: \"projects\" was not an object; reset")
+        projects = doc["projects"] = {}
     proj = projects.setdefault(project_root, {})
+    if not isinstance(proj, dict):
+        warn(f"agentbox: {path}: the entry for {project_root} under \"projects\" was not an object; reset")
+        proj = projects[project_root] = {}
     proj["hasTrustDialogAccepted"] = trusted
     proj.setdefault("hasCompletedProjectOnboarding", True)
     _write_atomic(path, json.dumps(doc, indent=2))

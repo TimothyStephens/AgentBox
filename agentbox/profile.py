@@ -464,7 +464,12 @@ def copy_into_state(settings, adapter, state_dir):
         if os.path.islink(s) or not os.path.isfile(s):
             continue
         if os.path.islink(d) or (os.path.lexists(d) and not os.path.isfile(d)):
-            os.unlink(d)
+            # The state dir is the agent's: a link or directory a session left here is dropped, not
+            # followed or crashed on (a directory is removed with its tree; review 2026-11-21 #23).
+            if os.path.isdir(d) and not os.path.islink(d):
+                shutil.rmtree(d)
+            else:
+                os.unlink(d)
         shutil.copyfile(s, d)
         copied.append(item)
     return copied
