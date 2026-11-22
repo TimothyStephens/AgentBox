@@ -252,7 +252,7 @@ def _typed(path, key, value):
     else:
         ok, want = True, ""
     if not ok:
-        raise AgentboxError(f"{path}: {key} = {value!r} has the wrong type: it must be {want}")
+        raise AgentboxError(f"{path}: {key} must be {want}, got {value!r}")
     return value
 
 
