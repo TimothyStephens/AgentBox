@@ -169,3 +169,39 @@ class UnconfiguredHost(unittest.TestCase):
         [m] = [r for r in rs if r.label == "proxied LAN targets refused"]
         self.assertEqual(m.verdict, "FAIL")
         self.assertIn("lan_targets", m.detail)
+
+
+class SessionSnapshot(unittest.TestCase):
+    """21 Nov review #26: the backup check was `sess.name in d`, so an old `<stamp>-proj10` (or one left by an
+    earlier session of the same reused name) passed for session `proj1`. Only this session's own snapshot,
+    by its exact name and taken no earlier than the session started, counts."""
+
+    def setUp(self):
+        import os
+        import shutil
+        import tempfile
+        self.d = tempfile.mkdtemp(prefix="abt-unit-")
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+        self.mk = lambda n: os.mkdir(os.path.join(self.d, n))
+
+    def started(self, stamp):
+        import datetime
+        return datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S").timestamp() + 0.4
+
+    def test_a_longer_session_name_does_not_count(self):
+        from agentbox import selftest
+        self.mk("20261121-100000-proj10")
+        self.assertIsNone(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")))
+
+    def test_an_older_snapshot_of_a_reused_name_does_not_count(self):
+        from agentbox import selftest
+        self.mk("20261120-100000-proj1")
+        self.assertIsNone(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")))
+
+    def test_this_sessions_snapshot_counts_even_with_a_dot_suffix(self):
+        import os
+        from agentbox import selftest
+        self.mk("20261121-100000-proj1.2")
+        self.mk("20261121-100001-proj1.incomplete")
+        self.assertEqual(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")),
+                         os.path.join(self.d, "20261121-100000-proj1.2"))
