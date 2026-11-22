@@ -1,10 +1,11 @@
 """`ab project`: the saved configuration -- init, add, set, show, check, rm, purge, clean, sync, selftest,
 reset-state and the accept-* acknowledgements (split out of cli.py; the parser scaffolding stays there)."""
 import argparse
+import functools
 import json
 import os
 
-from . import adapters, layout, presets, projectkeys, registry, review, session
+from . import adapters, layout, mounts, presets, projectkeys, registry, review, session
 from .cli_common import warn
 from .config import HOME
 from .errors import AgentboxError
@@ -315,6 +316,17 @@ def _validate_and_save(s, reg, name, entry, a, presets_map):
     registry.save(s.registry_path, reg)
 
 
+def _registry_edit(cmd):
+    """A command that loads the registry, changes it and saves it holds registry.locked from the load to the
+    save (22 Nov 2026, review #20)."""
+    @functools.wraps(cmd)
+    def run(s, a):
+        with registry.locked(s.registry_path):
+            return cmd(s, a)
+    return run
+
+
+@_registry_edit
 def cmd_project_add(s, a):
     registry.check_name(a.name)
     reg = registry.load(s.registry_path)
@@ -339,7 +351,13 @@ def cmd_project_add(s, a):
     try:
         _add_registered(s, a, reg, presets_map, grant_kw)
     except BaseException:
-        if made_clone:
+        # Only while it is not registered: a failure after the save (Ctrl-C during the identity or state
+        # steps) must not delete a registered reviewer's root, as initproj.make checks (22 Nov 2026, review #21).
+        try:
+            registered = a.name in registry.load(s.registry_path)
+        except Exception:
+            registered = True              # cannot tell: keep the clone
+        if made_clone and not registered:
             from .fsutil import rmtree
             rmtree(made_clone, ignore_errors=True)
             warn(f"ab: removed the clone {made_clone} made for {a.name}, since it was not registered")
@@ -385,6 +403,7 @@ def _add_registered(s, a, reg, presets_map, grant_kw):
     _print_effective(s, a.name)
 
 
+@_registry_edit
 def cmd_project_set(s, a):
     """Change a registered project in place. Everything `ab project add` validates is validated again, so a
     `set` can never leave an entry a fresh `add` would have refused. Retires rm + add (which orphaned a live
@@ -490,6 +509,7 @@ def cmd_project_check(s, a):
     return 1
 
 
+@_registry_edit
 def cmd_project_accept_grant_exposure(s, a):
     from . import grantcheck
     reg = registry.load(s.registry_path)
@@ -513,6 +533,7 @@ def cmd_project_accept_grant_exposure(s, a):
     return 0
 
 
+@_registry_edit
 def cmd_project_accept_history_secrets(s, a):
     reg = registry.load(s.registry_path)
     if a.name not in reg:
@@ -772,6 +793,7 @@ def cmd_project_clean(s, a):
     return 0
 
 
+@_registry_edit
 def cmd_project_rm(s, a):
     reg = registry.load(s.registry_path)
     names = list(dict.fromkeys(a.name))          # de-duplicate (a repeated name would del twice -> KeyError)
@@ -818,6 +840,10 @@ def cmd_selftest(s, a):
 
 
 # The argparse help's form of project.TRUST_WARNING, worded as the user asked for it to appear (19 Nov 2026).
+# The --data-env help's two lists, from the masks' own (22 Nov 2026, review nit): what it unmasks, what it keeps.
+_ENV_HELP = ", ".join(f"`{p}`" for p in mounts.ENV_FILES)
+_KEPT_HELP = ", ".join([*(f"`{p}`" for p in mounts.MASK_FILES if p not in mounts.ENV_FILES),
+                        *(f"`{d}/`" for d in mounts.MASK_DIRS)])
 _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these secrets; masks are the safety net "
                "you are turning off")
 
@@ -896,9 +922,9 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                         "them, hand the agent an MCP entry for the tool server, and report the session's "
                         "clone, base and head back (docs/agentbox_toulmin_integration.md). Default: off")
     x.add_argument("--data-env", choices=projectkeys.BY_NAME["data_env"].values, metavar="on|off",
-                   help="`on`: sessions see the REAL env files (`.env`, `.env.*`, `*.env`) anywhere in the project "
+                   help="`on`: sessions see the REAL env files (" + _ENV_HELP + ") anywhere in the project "
                         "root, read-write, instead of the masks and the dev swap (`.env.dev` shown at `.env`). "
-                        "`.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `secrets/` and every "
+                        + _KEPT_HELP + " and every "
                         "env file in a --data-ro/--data-rw grant stay masked. WARNING: " + _TRUST_HELP + ". "
                         "Refused under a ceiling preset (lockdown) and in clone mode. Default: off")
     x.add_argument("--data-bind", choices=projectkeys.BY_NAME["data_bind"].values, metavar="on|off",

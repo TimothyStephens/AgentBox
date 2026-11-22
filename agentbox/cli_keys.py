@@ -35,7 +35,9 @@ def add_verbs(ks, add, ex):
     """The `ab keys` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is)."""
     x = add(ks, "rotate", "replace the Claude subscription token (from `claude setup-token`)",
             ex("ab keys rotate claude"))
-    x.add_argument("agent", choices=adapters.NAMES, help="the agent whose subscription token to replace (currently: claude)")
+    # Only the agents that take a subscription token (22 Nov 2026, review nit: `omp` was offered and refused).
+    x.add_argument("agent", choices=[n for n in adapters.NAMES if adapters.get(n).token_env],
+                   help="the agent whose subscription token to replace (currently: claude)")
     x.set_defaults(fn=cmd_keys_rotate)
     x = add(ks, "set", "set a provider's API key (pay-per-use: make it dedicated and spend-capped)",
             ex("ab keys set openai"))

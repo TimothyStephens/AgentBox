@@ -20,5 +20,26 @@ class UniqueInstallNames(SettingsCase):
         self.assertTrue(j.proxy_name.startswith(j.name) and j.int_net.startswith(j.name))
 
 
+    def test_two_resolve_runs_share_no_name(self):
+        """21 Nov review #24: `--resolve` set a fixed `<prefix>resolve-<agent>`, undoing d3ec7fc for it."""
+        from unittest import mock
+        names = []
+
+        def start(job):
+            names.append(job.name)
+            raise RuntimeError("stop here")
+        src = self.settings.profile_src("omp")
+        import os
+        os.makedirs(src, mode=0o700, exist_ok=True)
+        with open(os.path.join(src, "plugins.toml"), "w") as f:
+            f.write('[[npm]]\nname = "pi-lens"\nversion = "3.8.73"\n')
+        with mock.patch.object(installer.Install, "start_infra", start), \
+                mock.patch.object(installer.Install, "teardown", lambda job: None):
+            for _ in range(2):
+                with self.assertRaises(RuntimeError):
+                    installer.resolve(self.settings, "omp")
+        self.assertEqual(len(set(names)), 2, names)
+        self.assertTrue(all(n.startswith(f"{self.settings.name_prefix}resolve-omp-") for n in names), names)
+
 if __name__ == "__main__":
     unittest.main()

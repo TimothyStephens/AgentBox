@@ -13,7 +13,7 @@ def check_token_file(path):
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        raise AgentboxError(f"token file {path} is missing; create it with `ab keys rotate <agent>`")
+        raise AgentboxError(f"token file {path} is missing; create it with `ab keys rotate claude`")
     if stat.S_ISLNK(st.st_mode):
         raise AgentboxError(f"token file {path} is a symlink; it must be a regular file")
     if not stat.S_ISREG(st.st_mode):

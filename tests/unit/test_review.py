@@ -73,6 +73,19 @@ class Add(ReviewerCase):
         self.assertFalse(os.path.exists(self.r), out)
         self.assertNotIn("build-review", registry.load(self.settings.registry_path))
 
+    def test_a_failure_after_registration_keeps_the_registered_clone(self):
+        """21 Nov review #21: the cleanup's `except` also wrapped the steps after the save, so a failure
+        there (Ctrl-C, say) deleted a registered reviewer's root."""
+        from unittest import mock
+        from agentbox import layout
+        from agentbox.errors import AgentboxError
+        with mock.patch.object(layout, "write_identity", side_effect=AgentboxError("boom after the save")):
+            code, out = self.add_reviewer()
+        self.assertEqual(code, 2, out)
+        self.assertIn("build-review", registry.load(self.settings.registry_path))
+        self.assertTrue(os.path.isdir(self.r), out)
+        self.assertNotIn("removed the clone", out)
+
     def test_the_rules(self):
         code, out = self.ab("project", "add", "x", "--preset", "script")
         self.assertEqual(code, 2, out)

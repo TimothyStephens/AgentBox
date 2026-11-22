@@ -43,6 +43,7 @@ name = "pi-session-stats"
 url = "https://github.com/TimothyStephens/pi-session-stats.git"
 ref = "{REPO_SHA}"
 '''
+PLUGIN_ONLY = DECLARED.split("[[npm]]")[0]
 STATE = {"npm": [{"name": "pi-lens", "version": "4.4.9"}],
          "marketplace": [{"id": "egm@egm", "entries": [{"version": "0.1.0"}]}]}
 IMAGE_DOC = {"localhost/agentbox-omp:latest": {
@@ -66,6 +67,16 @@ class TheScript(unittest.TestCase):
         self.assertIn("rev-parse HEAD", lines[3])
         self.assertTrue(lines[4].startswith("omp plugin marketplace add "), lines[4])
         self.assertIn("omp plugin install egm@egm", lines[5])
+
+    def test_a_shared_marketplace_is_cloned_and_added_once(self):
+        """21 Nov review #24: each plugin re-cloned (rm -rf, clone) and re-added its marketplace."""
+        two = PLUGIN_ONLY + PLUGIN_ONLY.replace('"egm@egm"', '"other@egm"')
+        script = self.script(two)
+        self.assertEqual(script.count("git clone"), 1, script)
+        self.assertEqual(script.count("omp plugin marketplace add"), 1, script)
+        self.assertIn("omp plugin install egm@egm", script)
+        self.assertIn("omp plugin install other@egm", script)
+        self.assertLess(script.index("marketplace add"), script.index("install other@egm"))
 
     def test_the_checkout_is_verified_not_assumed(self):
         """`git checkout <sha>` of a sha the clone does not have fails, but a clone that silently resolved

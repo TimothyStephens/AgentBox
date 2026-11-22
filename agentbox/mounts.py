@@ -25,7 +25,7 @@ MASK_EXEMPT = (".env.example", ".env.sample", ".env.template", ".env.dev")
 _MASK_RE = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in MASK_FILES))
 MASK_DIRS = ("secrets",)
 WALK_SKIP = (".git", "node_modules", ".venv", "venv", "__pycache__")
-COMPOSE_FILES = ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml",
+COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
                  "podman-compose.yml", "podman-compose.yaml")
 DEFAULT_SWAP = {".env": ".env.dev"}
 # The env-file names among MASK_FILES: what the `data_env` project setting unmasks, in the project root grant

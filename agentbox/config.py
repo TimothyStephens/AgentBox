@@ -230,6 +230,32 @@ def load_toml(path):
         raise AgentboxError(f"{path}: {e}")
 
 
+def _typed(path, key, value):
+    """A hand-written setting of the type its default has, or a refusal naming it: `host_addrs = "1.2.3.4"`
+    was iterated character by character, `keys_dir = 5` a traceback (22 Nov 2026, review #22). A number
+    stands for a number of either kind; the sizes and counts with string defaults ("4g", "3") take a number
+    too, as podman does."""
+    default = DEFAULTS[key]
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    if isinstance(default, bool):
+        ok, want = isinstance(value, bool), "true or false"
+    elif num(default):
+        ok, want = num(value), "a number"
+    elif isinstance(default, str):
+        sized = key in ("agent_memory", "agent_cpus", "squid_memory", "sockguard_memory", "build_memory")
+        ok, want = isinstance(value, str) or (sized and num(value)), "a string" + (" or a number" if sized else "")
+    elif isinstance(default, list):
+        ok, want = isinstance(value, list) and all(isinstance(v, str) for v in value), "a list of strings"
+    elif isinstance(default, dict):
+        ok = isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+        want = 'a table of strings ({ "key" = "value" })'
+    else:
+        ok, want = True, ""
+    if not ok:
+        raise AgentboxError(f"{path}: {key} must be {want}, got {value!r}")
+    return value
+
+
 def load():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     config_dir = os.environ.get("AB_CONFIG_DIR") or os.path.join(HOME, ".config", "agentbox")
@@ -250,7 +276,7 @@ def load():
                 continue
             if k not in DEFAULTS:
                 raise AgentboxError(f"{path}: unknown setting {k!r}")
-            values[k] = v
+            values[k] = _typed(path, k, v)
     if os.environ.get("AB_REPOS_DIR"):
         values["repos_dir"] = os.environ["AB_REPOS_DIR"]
     return Settings(config_dir=os.path.abspath(config_dir), data_dir=os.path.abspath(data_dir),

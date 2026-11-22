@@ -191,11 +191,12 @@ def unlabelled_volumes(podman, project):
 
 
 def store_adopted(settings, project, names):
-    reg = registry.load(settings.registry_path)
-    entry = dict(reg[project])
-    entry["deploy_adopted"] = sorted(set(entry.get("deploy_adopted") or []) | set(names))
-    reg[project] = projectkeys.validate_entry(project, entry, settings=settings)
-    registry.save(settings.registry_path, reg)
+    with registry.locked(settings.registry_path):      # 22 Nov 2026, review #20
+        reg = registry.load(settings.registry_path)
+        entry = dict(reg[project])
+        entry["deploy_adopted"] = sorted(set(entry.get("deploy_adopted") or []) | set(names))
+        reg[project] = projectkeys.validate_entry(project, entry, settings=settings)
+        registry.save(settings.registry_path, reg)
 
 
 def linger_warnings(user=None, run=subprocess.run):
@@ -469,12 +470,13 @@ class Deploy:
 
 def store_lan(settings, project, addr, port):
     """After a successful deploy with --lan: the address, and the port added to deploy_ports."""
-    reg = registry.load(settings.registry_path)
-    entry = dict(reg[project])
-    entry["lan_addr"] = addr
-    entry["deploy_ports"] = sorted(set(entry.get("deploy_ports") or []) | {int(port)})
-    reg[project] = projectkeys.validate_entry(project, entry, settings=settings)
-    registry.save(settings.registry_path, reg)
+    with registry.locked(settings.registry_path):      # 22 Nov 2026, review #20
+        reg = registry.load(settings.registry_path)
+        entry = dict(reg[project])
+        entry["lan_addr"] = addr
+        entry["deploy_ports"] = sorted(set(entry.get("deploy_ports") or []) | {int(port)})
+        reg[project] = projectkeys.validate_entry(project, entry, settings=settings)
+        registry.save(settings.registry_path, reg)
 
 
 def check_lan_addr(addr, host_addrs):

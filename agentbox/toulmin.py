@@ -220,8 +220,15 @@ def violations(must_not_mount, sources, allowed=()):
                 while ancestors[-1] not in ("/", ""):
                     ancestors.append(os.path.dirname(ancestors[-1]))
                 hit = any(fnmatch.fnmatchcase(a, entry) for a in ancestors)
-                prefix = entry[:min(entry.index(c) for c in "*?[" if c in entry)].rstrip("/") or "/"
-                if hit or (prefix != "/" and inside(prefix, real)):
+                first = min(entry.index(c) for c in "*?[" if c in entry)
+                prefix = entry[:first].rstrip("/") or "/"
+                # A wildcard before the last component (`/srv/*/keys`): a source between the literal prefix
+                # and the match (`/srv/a`) exposes it, and which ones do cannot be told from the pattern, so
+                # anything under the prefix's directory is refused (fail closed; 22 Nov 2026, review #10).
+                # A trailing glob (`/tmp/toulmin-1000/*`, the contract's form) is unaffected.
+                mid = "/" in entry[first:]
+                under = (entry[:max(entry.rfind("/", 0, first), 0)] or "/") if mid else None
+                if hit or (prefix != "/" and inside(prefix, real)) or (under and inside(real, under)):
                     out.append((src, entry))
             else:
                 lit = os.path.realpath(entry)

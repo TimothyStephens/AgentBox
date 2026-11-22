@@ -5,7 +5,7 @@ import io
 import os
 import subprocess
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from agentbox import cli, config, grantcheck, registry
@@ -237,6 +237,15 @@ class SettingsCheckedBeforeScaffoldTest(InitCase):
                 self.assertFalse(os.path.exists(os.path.join(self.repos, name)),
                                  "a settings error must write nothing")
                 self.assertNotIn(name, registry.load(self.settings.registry_path))
+
+    def test_reviews_is_refused_with_its_reason(self):
+        """21 Nov review #21 nit: a reviewer's root is a clone of its builder, never a fresh scaffold."""
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = self.init_rc("python", "rev", "--reviews", "fine")
+        self.assertEqual(rc, 2)
+        self.assertIn("ab project add rev --reviews fine", err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.repos, "rev")))
 
     def test_good_settings_still_scaffold_and_register(self):
         rc, _ = self.init("pod", "fine", "--egress", "locked", "--build-memory", "3g")

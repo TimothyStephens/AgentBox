@@ -153,11 +153,12 @@ def _block(lines, i, indent):
     return (_seq if _is_item(lines[i][1]) else _map)(lines, i, indent)
 
 
-def _nested(lines, i, indent):
-    """The value of a `key:` or `-` with nothing after it: a nested block, or null."""
+def _nested(lines, i, indent, item=False):
+    """The value of a `key:` or `-` with nothing after it: a nested block, or null. A `- x` at the same
+    indent is a `key:`'s compact sequence, but an empty `-` item's next sibling (22 Nov 2026, review #27b)."""
     if i + 1 < len(lines):
         nxt = lines[i + 1]
-        if nxt[0] > indent or (nxt[0] == indent and _is_item(nxt[1])):
+        if nxt[0] > indent or (not item and nxt[0] == indent and _is_item(nxt[1])):
             return _block(lines, i + 1, nxt[0])
     return None, i + 1
 
@@ -174,7 +175,7 @@ def _seq(lines, i, indent):
             _err(n, "a nested sequence on one line (`- - x`) is not supported; put the inner list on the "
                     "next lines, indented")
         if not rest:
-            val, i = _nested(lines, i, indent)
+            val, i = _nested(lines, i, indent, item=True)
         elif _split_key(rest, n) is not None:
             col = indent + len(text) - len(rest)
             lines[i] = [col, rest, n]

@@ -1,13 +1,19 @@
 """The project registry: projects.toml, read with tomllib and written by a small emitter."""
+import contextlib
+import fcntl
 import os
 import re
+import secrets
+import sys
+import threading
 
 from . import projectkeys
 from .config import load_toml
 from .errors import AgentboxError
 from .fsutil import write_private
 
-NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+# \Z and fullmatch: `$` let a trailing newline through (22 Nov 2026, review #18)
+NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 
 # Every key a project may carry, derived from the one settings table (projectkeys.KEYS) -- preset-resolvable
 # settings included, since any of them may be written here as an override.
@@ -36,12 +42,53 @@ def load(path):
     return dict(projects)
 
 
+# lock path -> depth for this thread, so a locked command can call another locked helper (flock is per fd)
+_local = threading.local()
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Hold the registry's edit lock (an flock on `<registry>.lock`, next to it) for a load-modify-save, so two
+    commands editing it at once -- `ab project set` here, `ab deploy` storing its address there -- cannot lose
+    an update (22 Nov 2026, review #20). Re-entrant within this process. Readers take no lock: save() replaces
+    the file atomically."""
+    lock = path + ".lock"
+    _held = _local.__dict__.setdefault("held", {})
+    if _held.get(lock):
+        _held[lock] += 1
+        try:
+            yield
+        finally:
+            _held[lock] -= 1
+        return
+    os.makedirs(os.path.dirname(lock) or ".", mode=0o700, exist_ok=True)
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"agentbox: waiting for another command editing {path} to finish", file=sys.stderr)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        _held[lock] = 1
+        try:
+            yield
+        finally:
+            _held.pop(lock, None)
+    finally:
+        os.close(fd)          # releases the flock
+
+
 def _quote(s):
     if not isinstance(s, str):
         raise TypeError(f"registry values must be strings, got {s!r}")
     out = s.replace("\\", "\\\\").replace('"', '\\"')
     out = "".join(c if c >= " " else f"\\u{ord(c):04x}" for c in out)
     return f'"{out}"'
+
+
+def _key(k):
+    """A bare key when TOML allows one, else a quoted one (validate_entry refuses unknown keys anyway)."""
+    return k if isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9_-]+", k) else _quote(k)
 
 
 def _value(v):
@@ -70,11 +117,11 @@ def dump(projects):
         "",
     ]
     for name in sorted(projects):
-        if not NAME.match(name):
+        if not NAME.fullmatch(name):
             raise AgentboxError(f"bad project name {name!r}")
         lines.append(f"[project.{name}]")
         for k, v in projects[name].items():
-            lines.append(f"{k} = {_value(v)}")
+            lines.append(f"{_key(k)} = {_value(v)}")
         lines.append("")
     return "\n".join(lines)
 
@@ -84,9 +131,11 @@ def save(path, projects):
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     # Made fresh (a stale or planted `.tmp` link is not written through) and fsynced before the rename, so a
     # power cut leaves the old file or the new one, never an empty one (item 49).
-    write_private(path, text)
+    # A temporary of its own per write: a shared `.tmp` let one writer's rename take the other's file away
+    # (ENOENT) even outside the lock (22 Nov 2026, review #20).
+    write_private(path, text, tmp_suffix=f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
 
 
 def check_name(name):
-    if not NAME.match(name or ""):
+    if not NAME.fullmatch(name or ""):
         raise AgentboxError(f"project name {name!r}: use lower-case letters, digits, '-' or '_' (max 40)")

@@ -30,7 +30,10 @@ ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 KEY_FILES = (*mounts.COMPOSE_FILES, "compose.*.yml", "compose.*.yaml", "Containerfile*", "Dockerfile*",
              "*.Containerfile", "*.Dockerfile", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
              "pnpm-lock.yaml", "bun.lock", "requirements*.txt", "poetry.lock", "uv.lock", "Pipfile.lock",
-             "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock", ".env.dev")
+             "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock", ".env.dev",
+             # 22 Nov 2026 (review #9): a `.gitattributes` decides how git shows the rest (`-diff`, `binary`),
+             # so a change to it is shown in full too.
+             ".gitattributes")
 RECORDS = "deploys.jsonl"
 REVIEW_FULL_LINES = 4000            # a key file's diff past this is cut, and the review says so
 
@@ -125,10 +128,28 @@ def _cut(text, limit=REVIEW_FULL_LINES):
     return "\n".join(lines[:limit]) + f"\n… ({len(lines) - limit} more lines; see `git diff` for the rest)"
 
 
+def _name_status(out):
+    """[(status, path)] from `git diff --name-status -z`: NUL-separated, so a path is never quoted (a quoted
+    `"caf\\303\\251/compose.yaml"` matched no key file and got no diff; 22 Nov 2026, review #26). A rename
+    or copy (R100, C75) carries two paths; each is listed."""
+    fields = out.split("\0")
+    if fields and fields[-1] == "":
+        fields.pop()
+    names, i = [], 0
+    while i < len(fields):
+        status = fields[i]
+        n = 2 if status[:1] in ("R", "C") else 1
+        names += [(status, p) for p in fields[i + 1:i + 1 + n]]
+        i += 1 + n
+    return names
+
+
 def review(root, last, commit):
     """The text to review before a deploy: what changed since `last` (None: the first deploy), the files that
     decide what runs in full, then the rest as a list."""
-    nodiff = ["--no-ext-diff", "--no-textconv", "--no-color"]
+    # --text: a `-diff`/`binary` attribute from the agent-written .gitattributes must not turn a key file's
+    # diff into "Binary files ... differ" (22 Nov 2026, review #9).
+    nodiff = ["--no-ext-diff", "--no-textconv", "--no-color", "--text"]
     if last and scan.git(root, "cat-file", "-e", f"{last}^{{commit}}").returncode != 0:
         head = [f"The last deploy ({last[:12]}) is not in this repository any more (history rewritten?); "
                 "showing the commit as a first deploy."]
@@ -138,8 +159,7 @@ def review(root, last, commit):
     if last == commit:
         return "\n".join(head + [f"No change: {commit[:12]} is what was deployed last."]), []
     if last:
-        names = [line.split("\t", 1) for line in _git(root, "diff", "--name-status", "--no-renames",
-                                                       f"{last}..{commit}").splitlines() if "\t" in line]
+        names = _name_status(_git(root, "diff", "--name-status", "--no-renames", "-z", f"{last}..{commit}"))
         head.append(f"Changes since the last deploy ({last[:12]} -> {commit[:12]}):")
         key = [p for _s, p in names if _is_key_file(p)]
         parts = head + [f"  {s} {p}" for s, p in names]
