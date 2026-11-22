@@ -11,8 +11,10 @@ import tarfile
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from . import buildcap, builtrec
-from .gate_dockerfile import dockerfile_images, image_name, normalize_ref
+from .gate_dockerfile import dockerfile_images, has_registry, image_name, normalize_ref
 from .gate_schema import Deny, NotFound
+
+MAX_CONTAINERFILE = 1 << 20     # a larger Containerfile is refused, not read in part
 
 # podman's build API: networkmode is buildah's NetworkConfigurationPolicy as a number
 NET_ENABLED = "2"
@@ -136,7 +138,13 @@ class ImagesMixin:
                     m = members.get(_member_key(name))
                     if m is None or not m.isfile():
                         raise Deny(f"build dockerfile {name!r} is not a file in the build context")
-                    text = tar.extractfile(m).read(1 << 20).decode("utf-8", errors="replace")
+                    # Refused past the limit, not cut at it: an instruction after the first MiB went unchecked
+                    # while buildah built from it (review 21 Nov, #19).
+                    raw_cf = tar.extractfile(m).read(MAX_CONTAINERFILE + 1)
+                    if len(raw_cf) > MAX_CONTAINERFILE:
+                        raise Deny(f"build dockerfile {name!r} is too large for the gate to check "
+                                   f"(over {MAX_CONTAINERFILE >> 20} MiB)")
+                    text = raw_cf.decode("utf-8", errors="replace")
                     for _instr, ref in dockerfile_images(text, args):
                         self.check_image(self.own_short_name(ref) or ref, f"build {_instr}")
                 self.check_context_masks(members)
@@ -217,8 +225,7 @@ class ImagesMixin:
         otherwise resolve to docker.io (trial 2, 2 Oct)."""
         if not isinstance(ref, str) or not ref or ref.startswith("sha256:") or re.fullmatch(r"[0-9a-f]{12,64}", ref):
             return None
-        first = ref.split("/", 1)[0]
-        if "/" in ref and ("." in first or ":" in first or first == "localhost"):
+        if has_registry(ref):
             return None
         cand = image_name(ref)
         doc = self.image_doc(cand)
@@ -291,7 +298,9 @@ class ImagesMixin:
         q = buildcap.rewrite_build_query(q, slice_name=self.cfg["slice"], session=self.session,
                                          memory_bytes=self.cfg["build_memory"],
                                          state=self.slice_state) if not self.deploy and self.cfg["slice"] else q
-        orig = dict(parse_qsl(parts.query, keep_blank_values=True))
+        # Keys in any case, the last one winning, as check_build_images reads them: an exact-case lookup here
+        # dropped a client's `BuildArgs`, so the image check used build args podman never got (review 21 Nov).
+        orig = {k.lower(): v for k, v in parse_qsl(parts.query, keep_blank_values=True)}
         try:
             args = json.loads(orig.get("buildargs") or "{}")
         except ValueError:

@@ -1551,8 +1551,9 @@ class ContainerfileParsing(unittest.TestCase):
             with self.subTest(sep=repr(sep)):
                 out = gate.dockerfile_images(f"FROM alpine\nFROM{sep}localhost/live-app\n")
                 self.assertEqual(out, [("FROM", "alpine"), ("FROM", "localhost/live-app")])
-        out = gate.dockerfile_images("FROM\tbusybox\tAS\tb\nCOPY\t--from=localhost/x\t/a /b\n"
-                                     "ARG\tBASE=localhost/y\nFROM\t$BASE\n")
+        # the ARG is global (before the first FROM): a stage's own ARG does not reach a later FROM (review 21 Nov, #2)
+        out = gate.dockerfile_images("ARG\tBASE=localhost/y\nFROM\tbusybox\tAS\tb\nCOPY\t--from=localhost/x\t/a /b\n"
+                                     "FROM\t$BASE\n")
         self.assertEqual(out, [("FROM", "busybox"), ("COPY", "localhost/x"), ("FROM", "localhost/y")])
 
     def test_item2_a_quoted_or_partial_heredoc_marker_opens_no_heredoc(self):
