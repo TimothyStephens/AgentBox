@@ -457,7 +457,7 @@ Findings and responses are in `docs/reviews/2026-10-01-step-5{A1,A4,B,C}.md`; th
 - **Allowed:** an image with a name from an allowlisted registry (docker.io, ghcr.io, lscr.io, quay.io), an image built in this session, or a name matching the project's `dev_images` patterns (`ab project add --dev-image 'localhost/myapp:*'`). Any other local image, such as another project's build or a live stack's own `localhost/` image, is refused.
 - **Builds:**
   - **Spooling:** the gate spools the build context to the session's TMPDIR (8 GiB at most) and reads its Containerfile(s) before forwarding.
-  - **ARG substitution:** ARG defaults and build args are substituted. A reference the gate cannot resolve is refused.
+  - **ARG substitution:** ARG defaults and build args are substituted. A reference the gate cannot resolve is refused. (Scoping as the builders do it since 22 Nov: see that day's entry.)
   - **Not images:** stage names, stage numbers and `scratch`.
   - **Heredoc bodies** are skipped.
 - **Consequence:** an image this project built in an *earlier* session is not usable by default, because it is not "the session's own build". A compose service whose image already exists is refused until it is rebuilt or listed in `dev_images` (for example `localhost/<project>-*`). That is Tim's default as given; widening it to the project's own earlier builds is a one-line change if wanted.
@@ -4055,3 +4055,85 @@ snapshot's existing refusal of symlinks keeps a `node_modules` out of the sessio
 dependencies stay in the profile's `tests/`. `tests/unit/test_pi_packages.py` (`ProfilePackages`).
 Later the same day Tim dropped pi-lens from both profiles (their decisions.md): with installs off and no tools in
 the images, little of it worked. The three variables stay set, so it can come back alongside pinned tools.
+
+## 22 Nov 2026: the whole-repo review of 21 Nov, fixed
+
+`docs/reviews/2026-11-21-whole-verified.md` re-checked the 21 Nov review against the code and this log: 28 of
+29 findings held (#3 did not: the gate checks the build query after `rewrite_build`, so it reads the build args
+podman gets), with severities set against the threat model. Each fix below has a unit test that failed before it;
+the test-only items were proved by breaking the code they pin. Four branches, merged 22 Nov (`wt-r21-gate`,
+`wt-r21-core`, `wt-r21-deploy`, `wt-r21-docs`).
+
+**Gate (behaviour changes).**
+- A Containerfile is read as the builders read it: comment and blank lines inside a line continuation are skipped
+  (#1); for `FROM`, the last global `ARG` default wins, a build arg counts only when an `ARG` declares it, a
+  stage's own `ARG`s do not reach later `FROM`s, a stage sees a global `ARG` only when it re-declares it, and
+  `ENV` overrides `ARG` and carries over from a base stage (#2). buildah gives a stage the `ARG`s of the stage
+  it builds from and buildkit does not; where the two readings differ the gate checks both (read in
+  `openshift/imagebuilder`, not run). Platform `ARG`s and the expansion forms `${X:+}`, `${X-}`, `${X?}` are
+  refused as unresolvable, per the 1 Oct allowlist rule; they used to read as docker.io names. Open: an `ENV` set by a base
+  image's own config is unknown to the gate, so `${X:-alpine}` takes the default.
+- A Containerfile over 1 MiB is refused instead of read in part (#19).
+- Chunked bodies: plain hex sizes only, extensions only right after the size, and the CRLF after each chunk is
+  checked; anything else is refused (nit). No desync was found before; this only makes the framing strict.
+- Method and header names must match the token pattern whole (`fullmatch`; a trailing newline passed) (#18).
+- `rewrite_build` reads `buildargs` in any letter case, last one wins, so the forwarded args are the client's
+  whatever the spelling. Not a security fix: before, a mixed-case key was dropped from both the check and the
+  forwarded query (checked on 4df35d1).
+
+**Hardening audit.** The last argument is the image and nothing bare may come before it (#17). A required flag
+must win: a second, different value of `--cap-drop`, `--read-only`, `--http-proxy` or `--read-only-tmpfs` is
+refused, as are `--pids-limit` below 1, a negative `--oom-score-adj`, a `--memory-swap` other than `--memory`,
+and `--user`, `--oom-kill-disable`, `--runtime`, `--cgroups`, `--annotation=run.oci.*` (#16).
+`--read-only-tmpfs=false` is now required. The session and deploy limits for gate-spawned containers are one
+constant, `hardening.GATE_LIMITS` (the 4 GiB/4096 rule of 1 Oct, step 5 audit; #29).
+
+**Mounts, grantcheck, scan.**
+- A relative `core.hooksPath` resolves against the checkout the git dir belongs to (separate git dir, submodule,
+  linked worktree), in the plan and in grantcheck (#4).
+- A symlinked git config is a grantcheck finding, not a cover: like the other configs agentbox cannot cover, it
+  refuses the session until fixed or accepted (#5).
+- Config escapes are checked for every git dir the plan finds, bare repos and `.git/modules/*` included, on the
+  shared Tree (no extra walk) (#6). **Existing projects can get new findings** from this and from #4/#5.
+- A `data_ro` grant inside the read-write root is left out of the root's walks and keeps its own masks; nothing
+  is created or bound writable inside it (#7).
+- A project mask under a symlinked parent that leaves the grant is skipped with a note (#27c). Not fixed: the
+  same lexical gap for a `core.hooksPath` target with such a parent, where `prepare` makes the directory before
+  the audit's realpath check refuses the bind.
+- The commit scan drops start refs whose objects are gone and checks git's return codes; if git still fails the
+  report says the commits were not scanned instead of "0" (#8). Patch text is split on `\n` only (#27a).
+- SIGTERM and SIGHUP during `Session.prepare` tear down like Ctrl-C (#27d).
+- W1 (the scan's snapshot and report walk the grants outside the shared Tree): kept as it is; design.md:197 now
+  says so. Merging the two snapshot walks was not worth a change to the secret scan.
+
+**Deploy, project, config.**
+- The deploy review diffs with `--text`, shows `.gitattributes` with the key files, and reads `--name-status -z`
+  (#9, #26). The selftest's backup check wants this session's exact snapshot (#26).
+- One compose order everywhere: `mounts.COMPOSE_FILES`, `compose.yaml` first as design.md says; deploycheck keeps
+  its own copy (it is copied alone into sessions) and a test pins the two (#12). The repo root bind `.:/app` is
+  no longer "not committed" (#11).
+- A Toulmin `must_not_mount` glob with a mid-path wildcard refuses any source under its literal prefix; trailing
+  globs are unchanged (#10).
+- Registry edits (`add`, `set`, `rm`, the `accept-*` commands, the deploy's two writes) hold a lock on
+  `projects.toml.lock`, and each save uses its own temp file (#20). A command waiting at a prompt holds the lock;
+  a concurrent one prints that it is waiting. Unusual keys are quoted in `dump`.
+- Names and numbers match whole (`fullmatch`, `[0-9]`) in the registry, keys and project keys (#18).
+- Hand-edited registry and config values of the wrong type are refused naming the key; size and count settings
+  with string defaults still take a number (#22). Provider names that map to one `AB_KEY_` variable are refused at
+  `ab keys set` and when keys load (`ab keys ls` errors until one is removed).
+- `--resolve` gets per-run names like an install (the 20 Nov fix, which it had missed); a marketplace is cloned
+  and added once per install, and one marketplace with two sources or refs is refused (#24).
+- The clone cleanup of `ab project add --reviews` no longer deletes a registered reviewer's root; `ab project
+  init --reviews` is refused, it never worked (#21).
+- miniyaml reads an empty `-` item as null (#27b). `ab keys rotate` offers only `claude` (nit). The `--data-env`
+  help lists come from `mounts` (nit).
+
+**Adapters, images, docs.** A non-object `projects` (or project entry) in Claude's state is reset with a
+warning, and a directory a session left at a state file is removed, as symlinks already were (#23). The OMP image
+installs with `--ignore-scripts`: of the 179 packages in its tree, the install scripts are `onnxruntime-node`'s
+(downloads CUDA providers from NuGet, unpinned; the CPU binary is in the tarball) and `protobufjs`'s (prints a
+warning); none is needed, read from the scripts, **not built** (#25: unverified until `make omp-image` and `make
+omp-live` on the host). The Claude image is unchanged (its postinstall places the binary). The README, CLAUDE.md,
+INSTALL.md, RUNTIME.md, progress.md, TODO.md and design.md's command table now match the code (#15, #29); restart
+`always` is the intended policy (18 Nov), the doc was wrong. The Makefile version-label check fails on an empty
+label (nit).

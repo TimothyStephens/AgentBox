@@ -28,7 +28,7 @@ The launcher. Two nouns: `ab project` is the saved configuration (init, add, set
 ```text
 usage: ab [-h] <command> ...
 
-agentbox: coding agents (Claude Code, OMP) in hardened rootless podman sandboxes, one project per session.
+agentbox: coding agents (Claude Code, OMP, Pi) in hardened rootless podman sandboxes, one project per session.
 
 positional arguments:
   <command>
@@ -47,7 +47,7 @@ advanced commands (rarely needed; `--help` on each):
   image                      your own image layer on top of an agent's harness image
   keys                       model tokens and provider API keys
 
-Two nouns: `ab project` is the saved configuration (init, add, set, ...), `ab session` is the live run (start, attach, kill, ...). `ab screen` opens the tmux workspace. The advanced commands below are host setup and rare repairs. Full reference: docs/USAGE.md.
+Two nouns: `ab project` is the saved configuration (init, add, set, ...), `ab session` is the live run (start, attach, kill, ...). `ab screen` opens the tmux workspace. The advanced commands listed above are host setup and rare repairs. Full reference: docs/USAGE.md.
 
 examples:
   ab project init pod web              scaffold and register a new project
@@ -1571,16 +1571,16 @@ examples:
 Replace the Claude subscription token.
 
 ```text
-usage: ab keys rotate [-h] {claude,omp,pi}
+usage: ab keys rotate [-h] {claude}
 
 replace the Claude subscription token (from `claude setup-token`)
 
 positional arguments:
-  {claude,omp,pi}  the agent whose subscription token to replace (currently:
-                   claude)
+  {claude}    the agent whose subscription token to replace (currently:
+              claude)
 
 options:
-  -h, --help       show this help message and exit
+  -h, --help  show this help message and exit
 
 examples:
   ab keys rotate claude
