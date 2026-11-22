@@ -7,11 +7,17 @@ import shlex
 from .gate_schema import Deny
 
 
+def has_registry(ref):
+    """The reference names a registry (its first path part has a dot or a port, or is localhost). The one copy
+    for the gate; deploycheck.py keeps its own because it is copied alone into sessions (review 21 Nov)."""
+    first = ref.split("/", 1)[0]
+    return "/" in ref and ("." in first or ":" in first or first == "localhost")
+
+
 def image_name(ref):
     """A build tag as podman stores it: localhost/<name>:<tag> unless a registry is given."""
     ref = ref.strip()
-    first = ref.split("/", 1)[0]
-    if "/" not in ref or not ("." in first or ":" in first or first == "localhost"):
+    if not has_registry(ref):
         ref = "localhost/" + ref
     last = ref.rsplit("/", 1)[-1]
     if ":" not in last and "@" not in last:
@@ -19,17 +25,52 @@ def image_name(ref):
     return ref
 
 
+# A value the gate cannot know: an ARG or ENV whose value used an unresolvable reference, or one of the
+# platform ARGs the builder fills in itself. A reference to it is refused, even with a :- default.
+_UNKNOWN = object()
+_PLATFORM_ARGS = ("BUILDPLATFORM", "BUILDOS", "BUILDARCH", "BUILDVARIANT",
+                  "TARGETPLATFORM", "TARGETOS", "TARGETARCH", "TARGETVARIANT")
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
 def _subst(value, args):
-    """${VAR}, ${VAR:-default}, $VAR from build args; an unresolvable reference is refused."""
+    """${VAR}, ${VAR:-default}, $VAR from build args; an unresolvable reference is refused. So is any other
+    expansion form (${VAR:+x}, ${VAR-x}, ${VAR?x}, a $ in a default): the gate used to leave those as literal
+    text, which then read as a docker.io name while the builder expanded them (review 21 Nov, #2)."""
     def one(m):
         name = m.group(1) or m.group(3)
         default = m.group(2)
-        if name in args and args[name] not in (None, ""):
-            return str(args[name])
+        v = args.get(name)
+        if v is _UNKNOWN:
+            raise Deny(f"build: cannot tell which image ${{{name}}} names (its value is not known to the gate)")
+        if v not in (None, ""):
+            return str(v)
         if default is not None:
             return default
         raise Deny(f"build: cannot tell which image ${{{name}}} names (give it a default or a build arg)")
-    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)", one, value)
+    out = _VAR.sub(one, value)
+    if "$" in out:
+        raise Deny(f"build: cannot read {value!r} (only $VAR, ${{VAR}} and ${{VAR:-default}} are understood)")
+    return out
+
+
+def _value(raw, scope):
+    """An ARG or ENV value, expanded in its scope; _UNKNOWN when the gate cannot expand it."""
+    try:
+        return _subst(raw, scope)
+    except Deny:
+        return _UNKNOWN
+
+
+def _env_pairs(rest):
+    """[(name, raw value)] an ENV instruction sets: `ENV a=b c=d`, or the old `ENV name value...`."""
+    words = instruction_words(rest)
+    if not words:
+        return []
+    if "=" not in words[0]:
+        name, value = (_WS.split(rest.strip(), 1) + [""])[:2]
+        return [(name, value.strip().strip("\"'"))]
+    return [(k, v.strip("\"'")) for k, _, v in (w.partition("=") for w in words)]
 
 
 # buildkit splits an instruction and its arguments on exactly these (tokenWhitespace in its parser); so does
@@ -82,7 +123,10 @@ def dockerfile_images(text, buildargs=None):
             if (line.lstrip("\t") if chomp else line) == name:
                 heredocs.pop(0)
             continue
-        if not cur and line.lstrip().startswith("#"):
+        # A comment line is skipped, and inside a continuation so is an empty one, as buildkit does: ending
+        # the instruction there left the flags on the next line unchecked (`COPY \`, `# x`,
+        # `--from=localhost/foreign`; review 21 Nov, #1). Outside one, an empty line ends nothing anyway.
+        if line.lstrip().startswith("#") or (cur and not line.strip()):
             continue
         if line.rstrip().endswith(escape):
             cur += line.rstrip()[:-1] + " "
@@ -95,28 +139,82 @@ def dockerfile_images(text, buildargs=None):
         raise Deny(f"build: unterminated heredoc {heredocs[0][0]!r}")
     if cur.strip():
         logical.append(cur.strip())
-    args = {k: v for k, v in (buildargs or {}).items()}
-    defaults, stages, out = {}, set(), []
+    # ARG scoping, as both builders do it (review 21 Nov, #2; the gate used to keep the first default of any ARG
+    # anywhere, for every later line): global ARGs (before the first FROM) feed FROM lines, the last one wins and
+    # a build arg overrides a declared one; a build arg no ARG declares is not seen. A stage sees only the ARGs
+    # it declares (`ARG X` takes the global's value) and its ENV, which overrides an ARG. buildah, podman's
+    # builder, also gives a stage the ARGs of the stage it is built FROM, and buildkit does not, so a stage is
+    # read under both models and a reference that differs between them yields both images.
+    user = {k: v for k, v in (buildargs or {}).items()}
+    glob = {k: user.get(k, _UNKNOWN) for k in _PLATFORM_ARGS}
+    stages, out, in_stage = set(), [], False
+    models = [({}, {}), ({}, {})]               # (args, env) of the current stage: buildkit, buildah
+    saved = {}                                  # stage name -> its models, for a later FROM <stage>
+
+    def scope(model):
+        args, env = model
+        return {**args, **env}
+
+    def resolve(ref):
+        refs, err = [], None
+        for model in models:
+            try:
+                r = _subst(ref, scope(model))
+            except Deny as e:
+                err = err or e
+                continue
+            if r not in refs:
+                refs.append(r)
+        if not refs:
+            raise err
+        return refs
     for line in logical:
         if not line:
             continue
         instr, rest = (_WS.split(line, 1) + [""])[:2]
         instr = instr.upper()
-        env = dict(defaults, **args)
         if instr == "ARG":
             for tok in _WS.split(rest):
+                if not tok:
+                    continue
                 k, eq, v = tok.partition("=")
-                if eq and k not in defaults:
-                    defaults[k] = v.strip("\"'")
+                v = v.strip("\"'")
+                if not in_stage:
+                    if k in user:
+                        glob[k] = user[k]
+                    elif eq:
+                        glob[k] = _value(v, glob)
+                    else:
+                        glob.setdefault(k, None)
+                    continue
+                for args, env in models:
+                    if k in user:
+                        args[k] = user[k]
+                    elif k in _PLATFORM_ARGS:
+                        args[k] = _UNKNOWN
+                    elif eq:
+                        args[k] = _value(v, {**args, **env})
+                    elif k not in args:
+                        args[k] = glob.get(k)
+        elif instr == "ENV" and in_stage:
+            for k, v in _env_pairs(rest):
+                for args, env in models:
+                    env[k] = _value(v, {**args, **env})
         elif instr == "FROM":
             toks = [t for t in _WS.split(rest) if t and not t.startswith("--")]
             if not toks:
                 raise Deny("build: a FROM without an image")
-            ref = _subst(toks[0], env)
+            ref = _subst(toks[0], glob)
+            parent = saved.get(ref.lower())
             if ref.lower() != "scratch" and ref.lower() not in stages:
                 out.append(("FROM", ref))
+            # the base stage's ENV carries over in both builders; its ARGs only in buildah's
+            models = [({}, dict(parent[0][1]) if parent else {}),
+                      (dict(parent[1][0]) if parent else {}, dict(parent[1][1]) if parent else {})]
+            in_stage = True
             if len(toks) >= 3 and toks[1].lower() == "as":
                 stages.add(toks[2].lower())
+                saved[toks[2].lower()] = models
         elif instr in ("COPY", "ADD", "RUN"):
             for tok in _WS.split(rest):
                 if not tok.startswith("--"):
@@ -130,10 +228,10 @@ def dockerfile_images(text, buildargs=None):
                     refs = [kv["from"]] if "from" in kv else []
                 else:
                     refs = []
-                for ref in refs:
-                    ref = _subst(ref.strip("\"'"), env)
-                    if ref.lower() not in stages and not ref.isdigit() and ref.lower() != "scratch":
-                        out.append((instr, ref))
+                for raw in refs:
+                    for ref in resolve(raw.strip("\"'")):
+                        if ref.lower() not in stages and not ref.isdigit() and ref.lower() != "scratch":
+                            out.append((instr, ref))
     return out
 
 
@@ -228,7 +326,6 @@ def normalize_ref(ref):
     ref = ref.strip()
     if ref.startswith("docker://"):
         ref = ref[len("docker://"):]
-    first = ref.split("/", 1)[0]
-    if "/" in ref and ("." in first or ":" in first or first == "localhost"):
+    if has_registry(ref):
         return ref
     return f"docker.io/{ref}" if "/" in ref else f"docker.io/library/{ref}"

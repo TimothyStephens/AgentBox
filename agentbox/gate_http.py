@@ -69,7 +69,19 @@ def read_head(sock):
     return head.decode("latin-1"), rest
 
 
-TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")       # RFC 9110 token: header and method names
+# RFC 9110 token: header and method names. Used with fullmatch: `$` with match let a trailing "\n" through
+# (review 21 Nov, #18).
+TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_CHUNK_SIZE = re.compile(rb"([0-9A-Fa-f]{1,16})(;.*)?", re.S)
+
+
+def chunk_size(line):
+    """A chunk-size line's size: plain hex digits, then optional extensions. int(x, 16) also took `1_0`,
+    `+3`, `0x3` and ` 3 `, sizes another parser could read differently; refused (review 21 Nov)."""
+    m = _CHUNK_SIZE.fullmatch(line)
+    if not m:
+        raise ValueError(f"malformed chunk size {line[:20]!r}")
+    return int(m.group(1), 16)
 
 
 def parse_head(head):
@@ -80,7 +92,7 @@ def parse_head(head):
     HTTP/1.x."""
     lines = head.split("\r\n")
     parts = lines[0].split(" ")
-    if len(parts) != 3 or not TOKEN.match(parts[0]) or not re.fullmatch(r"HTTP/1\.[01]", parts[2]) \
+    if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or not re.fullmatch(r"HTTP/1\.[01]", parts[2]) \
             or not parts[1] or any(c.isspace() or ord(c) < 32 or c == "\x7f" for c in parts[1]):
         raise Deny("malformed request line")
     method, target, version = parts
@@ -89,7 +101,7 @@ def parse_head(head):
         if not line:
             continue
         k, sep, v = line.partition(":")
-        if not sep or not TOKEN.match(k):
+        if not sep or not TOKEN.fullmatch(k):
             raise Deny(f"malformed header line {line[:40]!r}")
         v = v.strip(" \t")
         if any(c in "\r\n\0" for c in v):
@@ -147,7 +159,7 @@ def read_chunked(sock, data):
     while True:
         fill(lambda: b"\r\n" in data)
         line, data = data.split(b"\r\n", 1)
-        size = int(line.split(b";")[0].strip(), 16)
+        size = chunk_size(line)
         if size == 0:
             while True:
                 fill(lambda: b"\r\n" in data)
@@ -157,6 +169,8 @@ def read_chunked(sock, data):
         if len(body) + size > MAX_BODY:              # before reading the chunk, not after (item 43)
             raise ValueError("request body too large")
         fill(lambda: len(data) >= size + 2)
+        if data[size:size + 2] != b"\r\n":           # the CRLF after the payload (review 21 Nov)
+            raise ValueError("malformed chunk")
         body += data[:size]
         data = data[size + 2:]
         if len(body) > MAX_BODY:
@@ -197,7 +211,7 @@ def spool_body(client, headers, rest, out, limit=MAX_BUILD_BODY):
         while b"\r\n" not in buf:
             buf += more()
         line, after = buf.split(b"\r\n", 1)
-        n = int(line.split(b";")[0].strip(), 16)
+        n = chunk_size(line)
         if n == 0:
             end = len(line) + 2
             while True:
