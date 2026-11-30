@@ -135,7 +135,7 @@ real config.
 | Launcher | `~/.local/bin/agentbox`, `~/.local/bin/ab` | `BINDIR=` (make install) | the CLI and its `ab` alias |
 | cgroup slice | `~/.config/systemd/user/agentbox.slice` | — | the memory/swap/task cap unit |
 | Base image | `localhost/agentbox-base:latest` (+`:<date>`) | — | the shared toolchain the agent images build on |
-| Agent images | `localhost/agentbox-{claude,omp}:latest` (+`:<date>`) | — | the session images (podman storage) |
+| Agent images | `localhost/agentbox-{claude,omp,pi}:latest` (+`:<date>`) | — | the session images (podman storage) |
 | Your own layer | `localhost/agentbox-<agent>-user:<key>` | — | optional, built by `ab image build <agent>` from a `Containerfile` in your profile; the key covers the harness image and that file |
 | Config | `~/.config/agentbox` | `AB_CONFIG_DIR` | `projects.toml`, `agentbox.toml`, `presets/`, `keys/`, `<agent>-oauth-token`, per agent `<agent>/profile/` (deployed profile clone), `<agent>/plugins/` (installed tree), OMP's seed files (`omp/{config.yml,models.yml,mcp.json}`) |
 | Data | `~/.local/share/agentbox` | `AB_DATA_DIR` | `projects/<name>/` (each project's agent state `<agent>/`, `backups/`, `built-images.json`, `project.json`), `logs/`, `profiles/`, `tmp/`, `ephemeral/` |
@@ -161,5 +161,6 @@ used in a session: what an agent loads comes from `~/.config/agentbox/<agent>/` 
 - `make test` — fast unit checks, no podman.
 - `make itest` — real podman, `abt-` names, cleans up after itself; ends with a warning if `make claude-live`
   needs rerunning.
-- `make claude-live`, `make omp-live` — run by you, with your real token, keys and installed plugin tree.
+- `make claude-live`, `make omp-live`, `make pi-live` — run by you, with your real token or keys and installed
+  plugin tree.
 - `make verify-sockguard` — checks the pinned sockguard image's signature (needs cosign).

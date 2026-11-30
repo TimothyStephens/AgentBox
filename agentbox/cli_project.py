@@ -839,17 +839,17 @@ def cmd_selftest(s, a):
     return 1 if fails else 0
 
 
-# The argparse help's form of project.TRUST_WARNING, worded as the user asked for it to appear (19 Nov 2026).
 # The --data-env help's two lists, from the masks' own (22 Nov 2026, review nit): what it unmasks, what it keeps.
 _ENV_HELP = ", ".join(f"`{p}`" for p in mounts.ENV_FILES)
 _KEPT_HELP = ", ".join([*(f"`{p}`" for p in mounts.MASK_FILES if p not in mounts.ENV_FILES),
                         *(f"`{d}/`" for d in mounts.MASK_DIRS)])
+# The argparse help's form of project.TRUST_WARNING, worded as the user asked for it to appear (19 Nov 2026).
 _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these secrets; masks are the safety net "
                "you are turning off")
 
 
 def _add_project_setting_args(x, *, preset_required, preset_default=None, preset_choices=None,
-                              preset_note="", presets_map=None):
+                              preset_note="", presets_map=None, show_reviews=True):
     """The override flags shared by `ab project init`, `ab project add` and `ab project set`: same flag spellings,
     choices and help text everywhere, so they cannot drift (one shared definition instead of three)."""
     catalog = presets_map if presets_map is not None else dict(presets.BUILTIN)
@@ -940,11 +940,13 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                         "mounts your checkout, its .git or anything untracked (the default when --toulmin "
                         "is on and the root is a git repository; the clone stays under the project's "
                         "directory until `ab project clean`)")
+    # `ab project init` still parses it, so its refusal can say to use `ab project add`, but does not offer it
+    # (review 23 Nov, #14)
     x.add_argument("--reviews", metavar="BUILDER",
-                   help="make this a reviewer of project BUILDER: its root is a clone of BUILDER's repository "
-                        "(`ab project add` makes one next to BUILDER's root when no root is given), which "
-                        "`ab project sync` brings to BUILDER's last commit, handing the reviewer's reviews/*.md "
-                        "to BUILDER's .review/")
+                   help=("make this a reviewer of project BUILDER: its root is a clone of BUILDER's repository "
+                         "(`ab project add` makes one next to BUILDER's root when no root is given), which "
+                         "`ab project sync` brings to BUILDER's last commit, handing the reviewer's reviews/*.md "
+                         "to BUILDER's .review/") if show_reviews else argparse.SUPPRESS)
     x.add_argument("--observe-logs", action=argparse.BooleanOptionalAction, default=None,
                    help="let the observe tier read the live stack's logs (default: off; logs can hold "
                         "secrets, and what the agent reads goes to its model provider)")
@@ -1015,7 +1017,8 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                         ".env or the data volume)")
     _add_project_setting_args(x, preset_required=False, preset_choices=preset_choices,
                               presets_map=presets_map,
-                              preset_note=" (default: the template's own — pod: build, python: script)")
+                              preset_note=" (default: the template's own — pod: build, python: script)",
+                              show_reviews=False)
     _add_identity_args(x)
     x.set_defaults(fn=cmd_init)
 

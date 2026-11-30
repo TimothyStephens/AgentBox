@@ -85,5 +85,6 @@ session).
 - `make test` — fast unit checks, no podman.
 - `make itest` — real podman, `abt-` names, cleans up after itself; warns when `make claude-live` needs
   rerunning.
-- `make claude-live`, `make omp-live` — run by you, with your real token, keys and installed plugin tree.
+- `make claude-live`, `make omp-live`, `make pi-live` — run by you, with your real token or keys and installed
+  plugin tree.
 - `make verify-sockguard` — checks the pinned sockguard image's signature (needs cosign).

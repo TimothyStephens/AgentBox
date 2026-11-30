@@ -185,7 +185,8 @@ malicious/injected agent) is at the top of `docs/design.md`; Track 1 (the grant 
 
 ## Next
 
-1. The user reruns the host gates on the 16 Nov tree and records the passes in decisions.md.
+1. The user runs the host checks on the 22 Nov tree and the 30 Nov fixes (Waiting on Tim) and records the passes
+   in decisions.md.
 2. The **first real project** — one of the user's own stacks, registered `lockdown`, run supervised, its live
    stack untouched (design.md, Host migration).
 3. Optional and deferred work lives in `docs/TODO.md`; nothing there blocks either step.
@@ -206,6 +207,12 @@ malicious/injected agent) is at the top of `docs/design.md`; Track 1 (the grant 
 
 ## Waiting on Tim
 
+- **Host checks for the 22 Nov tree (51151d8) and the 30 Nov fixes on it**, none run yet (no podman in the
+  sessions that made them): `make check`, `make base-image`, `make claude-image omp-image pi-image` (OMP now
+  installs with `--ignore-scripts`, 22 Nov #25), `make itest`, `make claude-live`, `make omp-live` (with
+  `AB_LIVE_MODEL=openrouter/z-ai/glm-5.3-flash`), `make pi-live`; then `./build.sh deploy` in each profile repo,
+  `ab profile install claude|omp|pi`, and `ab project selftest <agent> <name>` for each agent. decisions.md
+  (22 and 30 Nov) names what each one checks.
 - **Host gates on the 16 Nov tree:** `make check`, `make itest`, `make claude-live` and `make omp-live`
   (with `AB_LIVE_MODEL=openrouter/z-ai/glm-5.3-flash`) pass at d074d80 (decisions.md, 16 Nov). Still Tim's:
   deploy both profiles, `ab profile install claude|omp`, both `ab project selftest`s.

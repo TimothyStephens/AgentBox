@@ -247,6 +247,18 @@ class SettingsCheckedBeforeScaffoldTest(InitCase):
         self.assertIn("ab project add rev --reviews fine", err.getvalue())
         self.assertFalse(os.path.exists(os.path.join(self.repos, "rev")))
 
+    def test_init_help_does_not_offer_reviews(self):
+        """Review 23 Nov, #14: `ab project init --help` (and USAGE.md) offered --reviews, which init refuses."""
+        from agentbox import cli
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["project", "init", "--help"])
+        self.assertNotIn("--reviews", out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["project", "add", "--help"])
+        self.assertIn("--reviews", out.getvalue())
+
     def test_good_settings_still_scaffold_and_register(self):
         rc, _ = self.init("pod", "fine", "--egress", "locked", "--build-memory", "3g")
         self.assertEqual(rc, 0)

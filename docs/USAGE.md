@@ -125,7 +125,6 @@ usage: ab project init [-h] [--upstream URL] [--preset PRESET] [--data-ro DIR]
                        [--compose-project NAME] [--dev-image PATTERN]
                        [--swap TARGET=STANDIN] [--toulmin | --no-toulmin]
                        [--data-env on|off] [--data-bind on|off] [--mount MODE]
-                       [--reviews BUILDER]
                        [--observe-logs | --no-observe-logs] [--lan-addr ADDR]
                        [--deploy-port PORT] [--deploy-bind DIR]
                        [--deploy-file PATH] [--deploy-compose PATH]
@@ -269,12 +268,6 @@ options:
                         untracked (the default when --toulmin is on and the
                         root is a git repository; the clone stays under the
                         project's directory until `ab project clean`)
-  --reviews BUILDER     make this a reviewer of project BUILDER: its root is a
-                        clone of BUILDER's repository (`ab project add` makes
-                        one next to BUILDER's root when no root is given),
-                        which `ab project sync` brings to BUILDER's last
-                        commit, handing the reviewer's reviews/*.md to
-                        BUILDER's .review/
   --observe-logs, --no-observe-logs
                         let the observe tier read the live stack's logs
                         (default: off; logs can hold secrets, and what the

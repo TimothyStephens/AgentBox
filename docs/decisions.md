@@ -4138,6 +4138,59 @@ INSTALL.md, RUNTIME.md, progress.md, TODO.md and design.md's command table now m
 `always` is the intended policy (18 Nov), the doc was wrong. The Makefile version-label check fails on an empty
 label (nit).
 
+## 30 Nov 2026: the 23 Nov review's launcher findings (gate, mounts, scan, grantcheck, docs)
+
+The review of 701065e..51151d8 (23 Nov) found gaps in the 22 Nov fixes. Each behavioural fix has a unit test that
+failed before it.
+
+**Gate: ARG scoping (#1, #2, #3, #7).** Read against `openshift/imagebuilder` v1.2.19 (the version podman 5.7.0
+vendors; read, not run). The eight proxy build args (`HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `NO_PROXY`, both
+cases) count as declared in every stage and for `FROM`, as both builders take them (`builtinAllowedBuildArgs`), so a
+client's `FTP_PROXY=localhost/foreign` is checked as the image it names; client values are still forwarded, not
+dropped (a deploy build behind a proxy needs them). A bare `ARG X` takes the global value when the global has
+one, otherwise keeps what the stage had. buildah's inheritance is modelled as imagebuilder does it: the ARG lines
+of the base stage are replayed as text at the start of the stage (a replayed `X=$Y` stays literal, which the gate
+refuses as unreadable). A reference that either reading cannot resolve is refused; the 22 Nov code fell back to
+the buildkit reading when buildah's failed, against this log's "a reference the gate cannot resolve is refused".
+The 22 Nov comment that the old `rewrite_build` let the gate check build args podman never got was wrong: the
+image check reads the rewritten query, so that fix was functional (#13).
+
+**Mounts and grantcheck (#5, #10, #12, and a gap behind nit #15).**
+- A read-only repo's config is read whenever its git dir was not covered by the writable pass. `g in git_dirs`
+  alone skipped it when a worktree or `--separate-git-dir` checkout in the writable root put that git dir in the
+  set, so a hooks path it named in the root went uncovered; git ran a hook planted there (#5).
+- An unreadable `.git` file is a blocking grantcheck finding of its own (`gitfile:<path>`; in a read-only grant
+  too, when a writable grant exists, as for an unreadable config), and the walk goes on, so the other repos'
+  escapes are still checked; it used to turn the whole grant's check into a warning. A `.git` file is read as
+  bytes and decoded as file names are: a non-UTF-8 one crashed the plan and the scan (#12). The read-only half of
+  the symlinked-config test is added (#10, test only: it already refused).
+- The 22 Nov entry above says a relative `core.hooksPath` resolves "against the checkout the git dir belongs to
+  (..., linked worktree)". That overclaimed: the common config was read only for the main checkout, and git in a
+  linked worktree resolves the same relative path against that worktree (checked with git: `.husky` ran
+  `<worktree>/.husky/pre-commit`). Each linked worktree's git dir now reads the common config against its own
+  work tree, so `<worktree>/.husky` is covered (or created empty and covered) like the main one.
+
+**Scan (#6, #9, #16).** The start refs are checked with one `git cat-file --batch-check` (one `cat-file -e` per
+ref took 17.9 s for 2,000 tags); a failing batch is reported like a failing `rev-list`. A failing `git log` has a
+test (#9). The agent-state report covers Claude's `commands/`, `agents/` and `rules/` and Pi/OMP's
+`agent/web-search.json`; the last by name and hash only, since it can hold search provider keys (#16).
+
+**Registry, keys, session, selftest.** The lock tests now let the holder save a change before it releases and
+check both edits survive, for `add`, `set`, `rm`, both `accept-*` and both deploy writers; dropping the decorator
+or loading before the lock fails them (#11). A failed registry save removes its temporary (each has a unique name,
+so nothing else would). `ab keys set` checks name clashes on the file names only, so a broken key file, the one
+being replaced included, no longer refuses it before it asks; sessions and `ab keys ls` still refuse a broken one.
+A signal during `prepare` ends the session with exit reason `signal` (Toulmin got `error`). The selftest's backup
+check takes the snapshot path `backup.snapshot` returned to the session instead of re-deriving it from names with a
+local-time floor, which failed across a DST change. The signal tests compare against the handler they found, not
+`SIG_DFL` (they failed under `nohup`).
+
+**Docs and help (#14, #15).** RUNTIME.md's upgrade steps rebuild and live-test Pi too; INSTALL.md's image table
+and the live-test lists in INSTALL.md and README.md name Pi; progress.md lists the host checks the 22 Nov tree and
+these fixes still need. `ab project init --help` (and USAGE.md, regenerated) no longer offers `--reviews`, which
+init refuses; it still parses it, so the refusal names `ab project add`. design.md's first-deploy review text says
+what the review shows (every key file in full, the rest by name).
+
 ## 30 Nov 2026: /dev/shm is a small writable tmpfs (review 30 Nov, launcher #9)
 
 - **What:** every container built from `hardening.fixed_flags` (sessions, `ab profile install`, the deploy runner)

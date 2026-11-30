@@ -31,8 +31,8 @@ older than `BASE_WARN_DAYS` (default 14).
 Until 4 Nov 2026 the agent images were `FROM localhost/{claudecode,omp-env}` — bases built outside this
 repo — so a session ran whatever CLI those happened to hold (56 and 59 days old when it was last checked,
 and in OMP's case a version its own Containerfile had not asked for). They install the CLI themselves now.
-Node lives in the base rather than in each layer: both agents need it (Claude Code declares
-`engines.node >= 22`, OMP installs with npm), and taking it from the official node image means there is no
+Node lives in the base rather than in each layer: every agent needs it (Claude Code declares
+`engines.node >= 22`, OMP installs with npm, Pi runs on it), and taking it from the official node image means there is no
 node checksum of ours to keep current.
 
 ## Where each executable lives
@@ -79,19 +79,21 @@ To see what a built image carries:
 ```bash
 podman run --rm --entrypoint "" localhost/agentbox-claude:latest claude --version
 podman run --rm --entrypoint "" localhost/agentbox-omp:latest    omp   --version
+podman run --rm --entrypoint "" localhost/agentbox-pi:latest     pi    --version
 podman image inspect localhost/agentbox-base:latest --format '{{index .Config.Labels "agentbox.base"}}'
 podman image inspect localhost/agentbox-claude:latest --format '{{index .Config.Labels "agentbox.playwright"}}'
 ```
 
 ## Upgrading
 
-### An agent CLI (`claude` / `omp`)
+### An agent CLI (`claude` / `omp` / `pi`)
 
-Edit `CLAUDE_VERSION` or `OMP_VERSION` in the `Makefile` and rebuild that image. The build fails if the
+Edit `CLAUDE_VERSION`, `OMP_VERSION` or `PI_VERSION` in the `Makefile` and rebuild that image. The build fails if the
 installed binary does not report the new pin, so a typo is caught at build time rather than in a session.
 
 ```bash
-make claude-image        # or: make omp-image
+make claude-image        # or: make omp-image, make pi-image
+make claude-live         # or: make omp-live, make pi-live (the agent against its real model)
 ```
 
 `:latest` is retagged, and `ab session start` picks it up on the next session. The image ID changes, so a personal
@@ -104,8 +106,8 @@ image until `ab image build <agent>` is run again. Images agentbox built earlier
 ```bash
 podman pull docker.io/library/node:26-bookworm-slim
 podman image inspect docker.io/library/node:26-bookworm-slim --format '{{index .RepoDigests 0}}'
-make base-image OS_BASE_DIGEST=sha256:<that>   # then rebuild both agent images
-make claude-image omp-image
+make base-image OS_BASE_DIGEST=sha256:<that>   # then rebuild every agent image
+make claude-image omp-image pi-image
 ```
 
 Bun's version and checksum are `BUN_VERSION`/`BUN_SHA256` in the `Makefile`; the checksum comes from the
@@ -135,8 +137,8 @@ is taken on the host and later builds are held to it.
 # in the Makefile:
 #   PODMAN_REMOTE_VERSION := <new version>
 #   PODMAN_REMOTE_SHA256  := <that release's shasums entry for podman-remote-static-linux_amd64.tar.gz>
-make base-image          # it lives in the base now, so one rebuild serves both agents
-make claude-image omp-image
+make base-image          # it lives in the base now, so one rebuild serves every agent
+make claude-image omp-image pi-image
 ```
 
 The `ADD --checksum` step fails the build if the download does not match the SHA256, so the version and
@@ -146,4 +148,5 @@ checksum must be changed together. Keep it on the host podman service's major ve
 
 Edit the version **and its `--hash` line** — the shared entries in `images/base/requirements.txt`, OMP's
 `debugpy` in `images/omp/requirements.txt` (`pip install --require-hashes` refuses a mismatch) — then
-rebuild the image that holds it (`make base-image` for the shared ones, then both agent images).
+rebuild the image that holds it (`make base-image` for the shared ones, then every agent image: `make claude-image
+omp-image pi-image`).
