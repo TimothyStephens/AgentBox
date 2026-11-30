@@ -298,7 +298,9 @@ class Step3(unittest.TestCase):
                         # agent/config.yml is OMP's to save by write-and-rename (EBUSY when it was a mount)
                         "touch ~/.omp/agentbox-config.yml 2>/dev/null && echo WRITABLE:config-overlay; "
                         "grep -q ABT_AGENTBOX_CONFIG ~/.omp/agentbox-config.yml && echo CONFIG_FROM_AGENTBOX; "
-                        "test \"$PI_CONFIG_FILES\" = \"$HOME/.omp/agentbox-config.yml\" && echo CONFIG_OVERLAY_ENV; "
+                        # agentbox's privacy overlay is named first since 20 Nov (93d6907), the config after it
+                        "test \"$PI_CONFIG_FILES\" = \"$HOME/.omp/agentbox-privacy.yml:$HOME/.omp/agentbox-config.yml\" "
+                        "&& echo CONFIG_OVERLAY_ENV; "
                         "echo 'theme: {dark: titanium}' > ~/.omp/agent/config.yml.tmp "
                         "&& mv ~/.omp/agent/config.yml.tmp ~/.omp/agent/config.yml && echo CONFIG_RENAME_OK; "
                         "touch ~/.omp/agent/models.yml 2>/dev/null && echo WRITABLE:models; "

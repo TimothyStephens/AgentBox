@@ -132,7 +132,9 @@ class OmpIsolation(unittest.TestCase):
         self.assertNotEqual(out.get("OVERLAY_RC"), "0",
                             "agentbox's config.yml overlay must be read-only -- the host's settings win over "
                             "anything a session saves")
-        self.assertEqual(out.get("OVERLAY_ENV"), omp.CONFIG_OVERLAY, "PI_CONFIG_FILES names the overlay")
+        # The privacy overlay comes first since 20 Nov (93d6907); the config overlay ranks above it.
+        self.assertEqual(out.get("OVERLAY_ENV"), f"{omp.PRIVACY_OVERLAY}:{omp.CONFIG_OVERLAY}",
+                         "PI_CONFIG_FILES names both overlays, privacy first")
         self.assertNotEqual(out.get("MARKETPLACES_RC"), "0", "marketplaces.json must be read-only")
         # agent/config.yml is the project's own state since 12 Nov: OMP saves its settings there (by
         # write-and-rename, which a bind mount refused with EBUSY). The write must land in the project's

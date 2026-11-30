@@ -76,6 +76,29 @@ except Exception as e:
     print("error:" + type(e).__name__ + ": " + " ".join(str(e).split())[:160])
 '
 
+# playwright_probe -> PWPY's last line; with no line, why: a timeout, a kill (exit 137: SIGKILL, the memory
+# limit's OOM killer among them) or another exit status, with the last line Python or Chromium wrote to stderr.
+# The itest of 30 Nov saw two launches of the same image and spec say nothing, and one between them pass; the
+# old "(timed out?)" could not tell a hang from a kill.
+playwright_probe() {
+  local out err rc line why
+  out=$(mktemp) err=$(mktemp)
+  timeout 120 python3 -c "$PWPY" >"$out" 2>"$err"; rc=$?
+  line=$(tail -n 1 "$out")
+  if [ -z "$line" ]; then
+    case $rc in
+      124) why="timed out after 120s" ;;
+      137) why="killed (SIGKILL; out of memory?)" ;;
+      *)   why="exit $rc" ;;
+    esac
+    line="error:no output ($why)"
+    why=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1 | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//' | cut -c1-160)
+    [ -n "$why" ] && line="$line: $why"
+  fi
+  rm -f "$out" "$err"
+  printf '%s' "$line"
+}
+
 # direct HOST PORT -> connected | refused | unreachable | timeout | noresolve | error:<msg>
 direct() {
   local out rc
@@ -115,7 +138,7 @@ while read -r id op a b c d; do
     connect)  t0=$(date +%s%N); r=$(proxy_req CONNECT "$a" "$a"); r="$r $(( ($(date +%s%N) - t0) / 1000000 ))ms" ;;
     direct)   r=$(direct "$a" "$b") ;;
     api)      r=$(timeout 40 node -e "$SOCKJS" "$a" "$b" "$c" "$d" 2>&1 | tail -1) ;;
-    playwright) r=$(timeout 120 python3 -c "$PWPY" 2>/dev/null | tail -1); r="${r:-error:no output (timed out?)}" ;;
+    playwright) r=$(playwright_probe) ;;
     *)        r="unknown-op" ;;
   esac
   printf '%s %s\n' "$id" "$r"

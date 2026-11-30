@@ -14,6 +14,8 @@ What is held here:
 import io
 import json
 import os
+import subprocess
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -123,6 +125,27 @@ class TheSelftestLine(unittest.TestCase):
         self.assertIn("crashed", bad.detail)
         [silent] = runner.score(b.cases, "__done__ ok\n")
         self.assertEqual(silent.verdict, "FAIL", "a present Playwright the probe did not answer for is not a pass")
+
+    def run_probe_op(self, fake_python):
+        """The probe's playwright op with `python3` on PATH replaced by a shell script."""
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "python3")
+            with open(exe, "w") as f:
+                f.write("#!/bin/sh\n" + fake_python)
+            os.chmod(exe, 0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], TMPDIR=d)
+            p = subprocess.run(["bash", runner.PROBE], input="s000 playwright\n", capture_output=True,
+                               text=True, env=env, timeout=60)
+            left = sorted(set(os.listdir(d)) - {"python3"})
+        self.assertEqual(left, [], "the probe removes its temp files")
+        return p.stdout.splitlines()[0]
+
+    def test_a_silent_launch_says_how_it_ended_and_what_stderr_said(self):
+        """30 Nov itest: "no output (timed out?)" could not tell a hang from a kill."""
+        self.assertEqual(self.run_probe_op("echo 'chrome: shm\n  failed  here' >&2; exit 3\n"),
+                         "s000 error:no output (exit 3): failed here")
+        self.assertEqual(self.run_probe_op("kill -9 $$\n"), "s000 error:no output (killed (SIGKILL; out of memory?))")
+        self.assertEqual(self.run_probe_op("echo 'ok abt-selftest'\n"), "s000 ok abt-selftest")
 
     def test_the_probe_knows_the_op(self):
         with open(runner.PROBE) as f:
