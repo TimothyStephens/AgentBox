@@ -195,6 +195,27 @@ class InASession(unittest.TestCase):
         self.assertIn("not valid YAML", out)
 
 
+    def test_without_a_stored_path_it_takes_the_first_compose_file_in_order(self):
+        """Review 23 Nov (possible): the in-session selection (no `compose` in the contract) had no test. With
+        compose.yml and docker-compose.yaml both at the root it reads compose.yml, and says so."""
+        import json
+        with open(deploycheck.CONTRACT_PATH, "w") as f:
+            json.dump({"root": self.root, "lan_addr": LAN, "ports": [8090]}, f)
+        with open(f"{self.root}/docker-compose.yaml", "w") as f:
+            f.write("services: [\n")
+        code, out = self.run_main()
+        self.assertIn("docker-compose.yaml is not valid YAML", out)
+        with open(f"{self.root}/compose.yml", "w") as f:
+            f.write("services: [\n")
+        code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("compose.yml is not valid YAML", out)
+        self.assertNotIn("docker-compose.yaml", out)
+        # an argument still wins
+        code, out = self.run_main("docker-compose.yaml")
+        self.assertIn("docker-compose.yaml is not valid YAML", out)
+
+
 class OneComposeOrder(unittest.TestCase):
     """21 Nov review #12: the in-session check tried compose.yaml first, `ab deploy` compose.yml first. Both
     now look in design.md's order, and this pins them together."""

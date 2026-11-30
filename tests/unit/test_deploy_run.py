@@ -742,3 +742,6 @@ class TheArgvsAreAudited(RunCase):
             code, out = self.ab("deploy", "web", "--check")
         self.assertTrue(audit.called)
         self.assertEqual(self.check_runs(), [], out)
+        # refused as an error (review 23 Nov: no exit code was asserted, so a refusal that exited 0 passed)
+        self.assertEqual(code, 2, out)
+        self.assertIn("audit: refused", out)

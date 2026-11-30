@@ -88,7 +88,13 @@ def _clash(names):
 def set_key(settings, provider, read=getpass.getpass, out=None):
     out = out or sys.stderr
     path = key_file(settings, provider)
-    taken = [p for p in present(settings) if p != provider and env_name(p) == env_name(provider)]
+    # The names only, not present(): that checks every key file, so one broken file -- the very one this
+    # replaces, say, at a wrong mode -- refused `ab keys set` before it asked (review 23 Nov). Sessions and
+    # `ab keys ls` still refuse a broken one.
+    d = keys_dir(settings)
+    names = [fn for fn in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
+             if not fn.startswith(".") and not fn.endswith(".new") and PROVIDER.fullmatch(fn)]
+    taken = [p for p in names if p != provider and env_name(p) == env_name(provider)]
     if taken:
         raise AgentboxError(f"provider {provider!r} would be {env_name(provider)} in sessions, which is already "
                             f"{taken[0]!r}'s key; use that name (`ab keys set {taken[0]}`), or "

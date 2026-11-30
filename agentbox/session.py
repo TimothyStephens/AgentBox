@@ -112,6 +112,7 @@ class Session:
         self.podman_live = None          # compose project the agent may observe through sockguard
         self.podman_dev = False          # the dev tier: a stack of the agent's own, through the gate
         self.started = time.time()       # reset when the session is reserved; names its kept logs
+        self.snapshot_path = None        # the pre-session snapshot backup.snapshot made (the selftest checks it)
         self.egress = project.value("egress")
         self.toulmin = None              # the start message (toulmin.start), once `tm session start` answered
         self.clone = None                # clone mode: {"clone", "branch", "base"} (clone_root)
@@ -320,10 +321,12 @@ class Session:
         self.reserve_name()
         try:
             self._prepare_reserved(do_backup)
-        except BaseException:
+        except BaseException as e:
             # nothing is running yet; remove the run dir it reserved -- with the signals held off, as
-            # _guarded does, so a second Ctrl-C cannot cut the teardown short and strand a sidecar (item 36)
-            self._teardown_shielded("error")
+            # _guarded does, so a second Ctrl-C cannot cut the teardown short and strand a sidecar (item 36).
+            # Ctrl-C, SIGTERM and SIGHUP (prepare() turns both into KeyboardInterrupt) end it as a signal, as
+            # _guarded says, not as an error: Toulmin got "error" for a session stopped mid-prepare (review 23 Nov).
+            self._teardown_shielded("signal" if isinstance(e, KeyboardInterrupt) else "error")
             raise
 
     profile = None                       # set by _prepare_reserved (profile.Loaded)
@@ -527,11 +530,13 @@ class Session:
         if p.data_bind == "on":
             self.warn(f"agentbox: {mounts.data_dir(p.root)} is not in the pre-session snapshot (data_bind is on; "
                       "the snapshot is not a data backup): it is yours to back up")
-        backup.snapshot(self.settings.project_backups_dir(p.name), self.name, self.writable_grants(),
-                        skip_rel_for=lambda g: mounts._rel_skips(p.root, g, p.mask_skip),
-                        exclude_rel_for=covers_rel,
-                        warn_mb=int(self.settings.backup_warn_mb), warn=self.warn,
-                        step=lambda g: self._step(f"backup {g}", f"backing up {g} (the pre-session snapshot)"))
+        self.snapshot_path = backup.snapshot(self.settings.project_backups_dir(p.name), self.name,
+                                             self.writable_grants(),
+                                             skip_rel_for=lambda g: mounts._rel_skips(p.root, g, p.mask_skip),
+                                             exclude_rel_for=covers_rel,
+                                             warn_mb=int(self.settings.backup_warn_mb), warn=self.warn,
+                                             step=lambda g: self._step(f"backup {g}", f"backing up {g} (the "
+                                                                       "pre-session snapshot)"))
         with self._step("retain", "removing old pre-session snapshots"):
             backup.retain(self.settings.project_backups_dir(p.name), keep=int(self.settings.backup_keep),
                           daily_days=int(self.settings.backup_daily_days))

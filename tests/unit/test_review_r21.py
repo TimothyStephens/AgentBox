@@ -95,6 +95,84 @@ class RegistryEditsAreLocked(SettingsCase):
                 self.assertEqual(code, 0, out)
         self.assertEqual(seen, ["locked", "locked"], cli_project)
 
+    def holder_edits_while_waiting(self, run):
+        """Review 23 Nov, #11: another editor holds the lock, having loaded the registry; while `run` (in this
+        thread) waits, it saves its own change to p2 and releases. Both edits must survive: a command that
+        loads before taking the lock, or takes none, writes back a registry without the holder's change, or
+        has its own change overwritten by the holder's stale copy."""
+        held, done = threading.Event(), threading.Event()
+        err = []
+
+        def holder():
+            try:
+                fd = self.hold()
+                reg = registry.load(self.settings.registry_path)
+                held.set()
+                time.sleep(0.5)
+                reg["p2"]["preset"] = "lockdown"
+                registry.save(self.settings.registry_path, reg)
+                self.release(fd)
+            except Exception as e:          # noqa: BLE001 -- reported below
+                err.append(e)
+                held.set()
+            finally:
+                done.set()
+        t = threading.Thread(target=holder, daemon=True)
+        t.start()
+        self.assertTrue(held.wait(10))
+        result = run()
+        self.assertTrue(done.wait(10))
+        t.join(10)
+        self.assertEqual(err, [])
+        reg = registry.load(self.settings.registry_path)
+        self.assertEqual(reg["p2"]["preset"], "lockdown", "the lock holder's edit was lost")
+        return result, reg
+
+    def test_every_registry_command_keeps_the_lock_holders_edit(self):
+        self.project("p2")
+        cases = (
+            (("project", "add", "p3", self.mkdir("projects", "p3"), "--preset", "script"),
+             lambda reg: "p3" in reg),
+            (("project", "set", "p1", "--preset", "script"), lambda reg: reg["p1"]["preset"] == "script"),
+            (("project", "accept-grant-exposure", "p1"), lambda reg: "grant_exposure_accepted" not in reg["p1"]),
+            (("project", "accept-history-secrets", "p1"), lambda reg: "history_secrets_accepted" not in reg["p1"]),
+            (("project", "rm", "p1"), lambda reg: "p1" not in reg),
+        )
+        for argv, edited in cases:
+            with self.subTest(cmd=argv[1]):
+                self.project("p1", grant_exposure_accepted=["x"], history_secrets_accepted=["y"])
+                reg = registry.load(self.settings.registry_path)
+                reg["p2"]["preset"] = "python"
+                reg.pop("p3", None)
+                registry.save(self.settings.registry_path, reg)
+                (code, out), reg = self.holder_edits_while_waiting(lambda: self.ab(*argv))
+                self.assertEqual(code, 0, out)
+                self.assertIn("waiting for another command", out)
+                self.assertTrue(edited(reg), (argv, reg))
+
+    def test_the_deploy_writers_keep_the_lock_holders_edit(self):
+        from agentbox import deployrun
+        self.project("web")
+        self.project("p2")
+        _r, reg = self.holder_edits_while_waiting(
+            lambda: deployrun.store_lan(self.settings, "web", "192.0.2.10", 8095))
+        self.assertEqual(reg["web"]["lan_addr"], "192.0.2.10")
+        reg["p2"]["preset"] = "python"
+        registry.save(self.settings.registry_path, reg)
+        _r, reg = self.holder_edits_while_waiting(lambda: deployrun.store_adopted(self.settings, "web", ["web_data"]))
+        self.assertEqual(reg["web"]["deploy_adopted"], ["web_data"])
+        self.assertEqual(reg["web"]["lan_addr"], "192.0.2.10")
+
+    def test_a_failed_save_leaves_no_temporary(self):
+        """Review 23 Nov (possible, confirmed): each save has a temporary of its own, so one a failed write left
+        behind was never cleaned up."""
+        self.project("p1")
+        reg = registry.load(self.settings.registry_path)
+        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                registry.save(self.settings.registry_path, reg)
+        self.assertEqual([n for n in os.listdir(self.cfg) if n.endswith(".tmp")], [])
+
     def test_the_temporary_is_unique_and_keys_are_quoted(self):
         import tomllib
         suffixes = []
@@ -152,6 +230,30 @@ class HandEditedTypes(SettingsCase):
             f.write("agent_cpus = 3\nagent_memory = 4294967296\nready_timeout = 2.5\nslice_warn_fraction = 1\n")
         s = config.load()
         self.assertEqual((s.agent_cpus, s.ready_timeout), (3, 2.5))
+
+
+class KeysSetWithABrokenKeyFile(SettingsCase):
+    """Review 23 Nov (possible, confirmed): `ab keys set` ran every key file through the checks before it asked,
+    so a broken one -- even the one it was about to replace -- refused the command that would fix it."""
+
+    def test_a_broken_key_file_can_be_replaced(self):
+        import io
+        keys.set_key(self.settings, "openai", read=lambda _p: "k1", out=io.StringIO())
+        path = keys.key_file(self.settings, "openai")
+        os.chmod(path, 0o644)                      # broken: group/world readable
+        with self.assertRaises(AgentboxError):
+            keys.present(self.settings)
+        asked = []
+        keys.set_key(self.settings, "openai", read=lambda p: asked.append(p) or "k2", out=io.StringIO())
+        self.assertTrue(asked)
+        self.assertEqual(keys.present(self.settings), {"openai": path})
+
+    def test_another_broken_key_file_does_not_block_setting_a_key(self):
+        import io
+        keys.set_key(self.settings, "openai", read=lambda _p: "k1", out=io.StringIO())
+        os.chmod(keys.key_file(self.settings, "openai"), 0o644)
+        keys.set_key(self.settings, "groq", read=lambda _p: "k2", out=io.StringIO())
+        self.assertTrue(os.path.isfile(keys.key_file(self.settings, "groq")))
 
 
 class KeyNamesThatShareAnEnvVar(SettingsCase):

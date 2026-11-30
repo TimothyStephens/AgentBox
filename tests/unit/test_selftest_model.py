@@ -4,6 +4,8 @@ import unittest
 
 from agentbox.selftest import runner
 
+from .helpers import SettingsCase
+
 
 def build(model_live):
     b = runner.Builder()
@@ -172,9 +174,9 @@ class UnconfiguredHost(unittest.TestCase):
 
 
 class SessionSnapshot(unittest.TestCase):
-    """21 Nov review #26: the backup check was `sess.name in d`, so an old `<stamp>-proj10` (or one left by an
-    earlier session of the same reused name) passed for session `proj1`. Only this session's own snapshot,
-    by its exact name and taken no earlier than the session started, counts."""
+    """The backup check takes the path backup.snapshot returned to the session (review 23 Nov, possible: the
+    name re-derived with a local-time floor failed across a DST change). 21 Nov review #26: an old
+    `<stamp>-proj10`, or an earlier snapshot of a reused name, never counts, since neither is that path."""
 
     def setUp(self):
         import os
@@ -182,26 +184,41 @@ class SessionSnapshot(unittest.TestCase):
         import tempfile
         self.d = tempfile.mkdtemp(prefix="abt-unit-")
         self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
-        self.mk = lambda n: os.mkdir(os.path.join(self.d, n))
+        self.mk = lambda n: os.mkdir(os.path.join(self.d, n)) or os.path.join(self.d, n)
 
-    def started(self, stamp):
-        import datetime
-        return datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S").timestamp() + 0.4
+    def sess(self, path):
+        import types
+        return types.SimpleNamespace(name="proj1", started=0, snapshot_path=path)
 
-    def test_a_longer_session_name_does_not_count(self):
+    def test_the_sessions_own_snapshot_counts_whatever_its_stamp(self):
+        from agentbox import selftest
+        # stamped an hour before the session "started": what a DST fall-back does to a local-time name
+        path = self.mk("20261025-020500-proj1")
+        self.assertEqual(selftest._session_snapshot(self.sess(path)), path)
+
+    def test_other_snapshots_do_not_count(self):
         from agentbox import selftest
         self.mk("20261121-100000-proj10")
-        self.assertIsNone(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")))
+        self.mk("20261121-100000-proj1")
+        self.assertIsNone(selftest._session_snapshot(self.sess(None)))
 
-    def test_an_older_snapshot_of_a_reused_name_does_not_count(self):
-        from agentbox import selftest
-        self.mk("20261120-100000-proj1")
-        self.assertIsNone(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")))
-
-    def test_this_sessions_snapshot_counts_even_with_a_dot_suffix(self):
+    def test_a_snapshot_removed_since_does_not_count(self):
         import os
         from agentbox import selftest
-        self.mk("20261121-100000-proj1.2")
-        self.mk("20261121-100001-proj1.incomplete")
-        self.assertEqual(selftest._session_snapshot(self.d, "proj1", self.started("20261121-100000")),
-                         os.path.join(self.d, "20261121-100000-proj1.2"))
+        self.assertIsNone(selftest._session_snapshot(self.sess(os.path.join(self.d, "gone"))))
+
+
+class SessionRecordsItsSnapshot(SettingsCase):
+    def test_prepare_records_the_path_backup_snapshot_returned(self):
+        import os
+        from agentbox import session
+        self.token()
+        self.project("p1")
+        s = session.make_session(self.settings, "claude", session.load_project(self.settings, "p1"),
+                                 warn=lambda m: None)
+        self.assertIsNone(s.snapshot_path)
+        s.prepare()
+        self.addCleanup(s.teardown)
+        self.assertTrue(s.snapshot_path and os.path.isdir(s.snapshot_path), s.snapshot_path)
+        self.assertEqual(os.path.dirname(s.snapshot_path), self.settings.project_backups_dir("p1"))
+

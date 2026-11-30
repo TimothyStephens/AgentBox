@@ -1,7 +1,5 @@
 """Orchestrates `ab project selftest`: a real session whose command is the probe."""
-import datetime
 import os
-import re
 import stat
 
 from .. import imageopts
@@ -201,27 +199,20 @@ def podman_config_check(sess):
                   "; ".join(bad) or "absent")
 
 
-def _session_snapshot(snaps, session, started):
-    """The path of this session's pre-session snapshot in `snaps`, or None. The name must be exactly
-    backup.snapshot's `<stamp>-<session>[.n]`, stamped no earlier than the session started: a substring
-    match let an old `-proj10`, or an earlier session of a reused name, pass for `proj1` (22 Nov 2026,
-    review #26)."""
-    if not os.path.isdir(snaps):
-        return None
-    pat = re.compile(r"([0-9]{8}-[0-9]{6})-" + re.escape(session) + r"(?:\.[0-9]+)?")
-    floor = datetime.datetime.fromtimestamp(int(started))
-    for d in sorted(os.listdir(snaps), reverse=True):
-        m = pat.fullmatch(d)
-        if m and datetime.datetime.strptime(m.group(1), "%Y%m%d-%H%M%S") >= floor:
-            return os.path.join(snaps, d)
-    return None
+def _session_snapshot(sess):
+    """This session's pre-session snapshot, as backup.snapshot returned it to the session, when it is still
+    there; else None. Not re-derived from the names in the backups directory: that took the local-time stamp
+    against a local-time floor, which fails across a DST change (review 23 Nov), and a substring match before
+    it let an old `-proj10` pass for `proj1` (22 Nov 2026, review #26)."""
+    path = getattr(sess, "snapshot_path", None)
+    return path if path and os.path.isdir(path) and not os.path.islink(path) else None
 
 
 def host_checks(sess, settings, output):
     res = []
     p = sess.project
     snaps = settings.project_backups_dir(p.name)
-    have = _session_snapshot(snaps, sess.name, sess.started)
+    have = _session_snapshot(sess)
     res.append(Result("pre-session backup exists", "PASS" if have else "FAIL", have or snaps))
     leftovers = sess.podman.ids("container", {"agentbox.session": sess.name, **settings.labels})
     leftovers += sess.podman.ids("network", {"agentbox.session": sess.name, **settings.labels})

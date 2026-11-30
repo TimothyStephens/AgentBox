@@ -50,7 +50,8 @@ _local = threading.local()
 def locked(path):
     """Hold the registry's edit lock (an flock on `<registry>.lock`, next to it) for a load-modify-save, so two
     commands editing it at once -- `ab project set` here, `ab deploy` storing its address there -- cannot lose
-    an update (22 Nov 2026, review #20). Re-entrant within this process. Readers take no lock: save() replaces
+    an update (22 Nov 2026, review #20). Re-entrant within one thread (the depth is per thread; another
+    thread of this process takes the flock on its own fd, and waits). Readers take no lock: save() replaces
     the file atomically."""
     lock = path + ".lock"
     _held = _local.__dict__.setdefault("held", {})
@@ -133,7 +134,16 @@ def save(path, projects):
     # power cut leaves the old file or the new one, never an empty one (item 49).
     # A temporary of its own per write: a shared `.tmp` let one writer's rename take the other's file away
     # (ENOENT) even outside the lock (22 Nov 2026, review #20).
-    write_private(path, text, tmp_suffix=f".{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    suffix = f".{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    try:
+        write_private(path, text, tmp_suffix=suffix)
+    except BaseException:
+        # a unique name is never reused, so a failed write (disk full, an interrupt) would leave it for good
+        try:
+            os.unlink(path + suffix)
+        except OSError:
+            pass
+        raise
 
 
 def check_name(name):
