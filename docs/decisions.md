@@ -4163,3 +4163,66 @@ label (nit).
   site dir; an inherited `PYTHONPATH` with an empty entry would have put the current directory back. The warning
   covers the other half: a checkout inside a grant means a session's uncommitted launcher edits run on the host.
 - **Re-run `make install`** after this (and after changing the Python the launcher should use).
+
+## 30 Nov 2026: Claude's settings.json is reset when the profile does not supply it; profile files are read, never cleaned (review 30 Nov, #7, #8)
+
+- **#7:** with `--no-profile` (or `profile = "off"`, or a profile without `settings.json`) the state's
+  `settings.json` was left as the last session wrote it, `hooks`, `enabledPlugins` and `extraKnownMarketplaces`
+  included, so a run meant to be bare ran what an earlier session planted. It is now reset to `{}` at start; the
+  launcher's own keys (`skipDangerousModePermissionPrompt`, the plugin keys) are written after, as before.
+- **#8 (from the 23 Nov review):** the state cleanup that removes a link or directory a session left at a state
+  path (`_unlink_if_link`, now `_drop_non_regular`) was also applied, through `_read_text`, to the host profile's
+  `CLAUDE.md`, so a `CLAUDE.md` directory in the live profile was deleted at session start. Profile files are read
+  with `_read_profile_text`, which never changes anything and ignores a link or non-file.
+
+## 30 Nov 2026: every profile load path is covered; agent-dir prompt files are moved aside (review 30 Nov, #4, #5, #6, #13)
+
+- **#4, empty covers.** The profile snapshot holds files only, so a load directory the profile lacked, or had
+  empty, got no mount, and the agent loaded that path from its writable per-project state (Claude `agents/`,
+  `commands/`; OMP `rules/`, `prompts/`, `agents/`, `commands/`; Pi `prompts/`). With the profile on, every load
+  directory an adapter declares in `profile_mounts` is now mounted read-only: the profile's, or the empty
+  `<data>/profiles/<agent>/.empty` (`profile.empty_cover`; outside every snapshot, so the hash still means "what
+  sessions get"). Also with no profile at all. With the profile off nothing is mounted, as before.
+- **#5.** Claude: `rules/` (Claude Code 2.1.318 loads `$CLAUDE_CONFIG_DIR/rules/**/*.md` as user memory) is a
+  profile load path, and `commands/` and `rules/` join the state paths migrated to the inbox. Pi: `agents/`
+  (pi-essentials' subagent tool loads `~/.pi/agent/agents`, with write tools) is a profile load path. OMP:
+  `SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `RULES.md`, `APPEND_SYSTEM.md`, `PERSONALITY.md`, `WATCHDOG.md` and
+  `TITLE_SYSTEM.md` in the agent dir are moved to the inbox at every start, as Pi's are (an empty read-only file
+  would itself be the prompt). Moved items get a provenance record (#14).
+- **#6.** pi-web-search 1.7.0 reads `PI_WEB_SEARCH_CONFIG` or `<agent dir>/web-search.json` and sends searches to
+  the model named there; Pi sessions set the variable to `/nonexistent/agentbox/web-search.json` (ENOENT, which it
+  treats as "use the current model"; the root is read-only, so it cannot be created). OMP does not load
+  pi-web-search, so it is not set there. pi-context-prune 2.2.0 reads `<agent dir>/context-prune/settings.json`,
+  which its `/pruner` command writes with the user's choices: moving it aside every start would wipe them, so a
+  `summarizerModel` other than `default` is **reported at start** (Pi and OMP) instead. It can only name a model in
+  the session's own registry, i.e. a provider with a key here.
+- **#13.** pi-rules 0.1.1 loads `<cwd>/.claude/rules` with no trust check; Pi sessions cover it as `.pi` is
+  (`REPO_CODE`). The Pi settings seed may no longer set `externalEditor`, or `skills`/`prompts`/`themes` entries
+  that are relative or inside `~/.pi/agent` (Pi resolves relative entries there, Guessing from its docs; refusing
+  them is the safe reading).
+- Unverified on host: `make itest`, `make pi-live`, `make omp-live`, `make claude-live` (a session starts with the
+  covers; the agents still find their skills).
+- **#15 (last item).** A missing `~/.config/agentbox/omp/models.yml` (OMP and Pi share it) was silent and the
+  session had no providers but the local model server; it is said at start now.
+
+## 30 Nov 2026: promote leaves a deployed profile alone; inbox review state lives on the host (review 30 Nov, #1, #2, #14, #15)
+
+- **#1 (Tim's decision).** When the live profile has an `origin`, `ab profile promote` commits nothing and prints
+  the steps instead: copy the item into a clone of the profile repository, `git add`, commit, push,
+  `./build.sh deploy`, then `ab profile dismiss`. It exits 1. A commit in the deployed clone made the next
+  deploy refuse it as diverged. `--resolve` points at the profile repository's `plugins.toml` the same way.
+- **#2.** Promote stages and commits only the promoted path (`git add -- <dest>`, `git commit -- <dest>`); `add -A`
+  had committed the user's other uncommitted profile edits under the item's provenance.
+- **#14.** The inbox (and so every sidecar) is writable by sessions, so a sidecar is a claim. The host's record --
+  provenance written at teardown, and the content id seen at review -- is a ledger beside the agent's state dir,
+  `<data>/projects/<project>/inbox-<agent>.json`, which no session mounts. An item is reviewed only while its
+  content still has the reviewed id; one rewritten after review is listed again. An item with no ledger entry is
+  shown with its sidecar's claims marked "unverified", and is never reviewed. Teardown overwrites a sidecar a
+  session wrote for a new item. Items moved to the inbox at start get a ledger record. Items dismissed before
+  today show up once more (their review was recorded only in the sidecar).
+- **#15.** Promote copies links as links and checks the copy again (the item can change between the check and
+  the copy); harvest escapes non-printable characters in agent-written names and fields and shell-quotes the
+  suggested command; a snapshot is named by the hash of what was copied, not of a separate earlier pass;
+  `content_id` reads in chunks and counts link targets; a user Containerfile may not COPY/ADD from the build
+  context (the whole profile), because the built layer is keyed on the harness and the Containerfile only and
+  would never see an edit to a copied file (`COPY --from=`, heredocs and `ADD <url>` stay allowed).

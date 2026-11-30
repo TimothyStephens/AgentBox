@@ -5,7 +5,7 @@ import os
 import stat
 from unittest import mock
 
-from agentbox import keys, miniyaml, session
+from agentbox import keys, miniyaml, profile, session
 from agentbox.adapters import omp
 from agentbox.config import HOME
 from agentbox.errors import AgentboxError
@@ -710,15 +710,18 @@ class OmpInboxAndProfile(OmpSessionBase):
         for d in ("skills", "rules"):
             self.assertTrue(os.path.isdir(os.path.join(agent, d)), d)
             self.assertEqual(os.stat(os.path.join(agent, d)).st_uid, os.getuid())
-        self.assertFalse(os.path.exists(os.path.join(agent, "prompts")), "not mounted, so not created")
+        # Review 30 Nov, #4: a load dir the profile lacks is an empty read-only cover, so its mount point is ours too.
+        self.assertTrue(os.path.isdir(os.path.join(agent, "prompts")), "covered, so created")
 
-    def test_a_profile_item_omp_does_not_have_is_not_mounted(self):
+    def test_a_profile_item_omp_does_not_have_is_covered_empty(self):
+        """Review 30 Nov, #4: it used to be left unmounted, so OMP loaded it from the writable agent dir."""
         self.profile_with("skills")
         s = self.make()
         argv = " ".join(self.argv(s))
         self.assertIn(f"dst={omp.C_OMP}/agent/skills,ro", argv)
+        empty = profile.empty_cover(s.settings, "omp")
         for d in ("rules", "prompts", "agents", "commands"):
-            self.assertNotIn(f"dst={omp.C_OMP}/agent/{d},ro", argv, d)
+            self.assertIn(f"src={empty},dst={omp.C_OMP}/agent/{d},ro", argv, d)
 
     def test_the_log_records_what_was_loaded(self):
         self.profile_with("skills", "commands")

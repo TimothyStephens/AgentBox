@@ -173,3 +173,27 @@ class FreeName(SettingsCase):
         open(os.path.join(d, "x"), "w").close()
         os.symlink(os.path.join(d, "nowhere"), os.path.join(d, "x.2"))
         self.assertEqual(session._free_name(d, "x"), os.path.join(d, "x.3"))
+
+
+class ProfileFilesAreNeverDeleted(SettingsCase):
+    """Review 23 Nov (launcher #8, 30 Nov round): the state cleanup that removes a directory or link a session
+    left at a state path was applied to the host profile's CLAUDE.md too, so a CLAUDE.md directory in the live
+    profile was deleted with its tree at session start."""
+
+    def test_a_claude_md_directory_in_the_profile_survives(self):
+        keep = self.write("config/claude/profile/CLAUDE.md/notes.txt", "the user's own\n")
+        text = claude.ADAPTER.session_instructions(self.settings, NOTES)
+        self.assertIn(NOTES, text)
+        self.assertTrue(os.path.isfile(keep), "the profile's CLAUDE.md directory was deleted")
+        state = self.write("state/CLAUDE.md", "x\n")
+        claude.ADAPTER.redundant_state_copy(self.settings, "CLAUDE.md", state)
+        self.assertTrue(os.path.isfile(keep), "the profile's CLAUDE.md directory was deleted")
+
+    def test_a_claude_md_symlink_in_the_profile_is_neither_followed_nor_removed(self):
+        target = self.write("outside/t.md", "OUTSIDE\n")
+        os.makedirs(self.settings.profile_src("claude"), exist_ok=True)
+        link = os.path.join(self.settings.profile_src("claude"), "CLAUDE.md")
+        os.symlink(target, link)
+        text = claude.ADAPTER.session_instructions(self.settings, NOTES)
+        self.assertNotIn("OUTSIDE", text)
+        self.assertTrue(os.path.islink(link))

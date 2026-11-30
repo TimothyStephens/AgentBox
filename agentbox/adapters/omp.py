@@ -16,7 +16,9 @@ with these mounted on top:
     above its own `agent/config.yml`; and `mcp.json`, mounted read-only at `agent/.mcp.json`. Neither is
     copied from ~/.omp, parsed or cleaned; a missing one is said out loud once per start.
   * **the host-owned profile** -- skills, rules, prompts, sub-agents, commands -- read-only at OMP's own
-    load paths under `agent/` (PROFILE_DIRS; profile.py), and the inbox read-write at `agent/inbox`.
+    load paths under `agent/` (PROFILE_DIRS; profile.py; a directory the profile lacks is covered empty and
+    read-only), and the inbox read-write at `agent/inbox`. Prompt files OMP loads from `agent/` (SYSTEM.md
+    and the like, LOADED_AT_START) are moved to the inbox before every start.
 
 Per project and persistent, read-write: ~/.omp/agent (sessions, OMP's databases) and ~/.omp/logs, from
 ~/.local/share/agentbox/projects/<project>/omp/, with the code-loading places under `agent/` covered empty
@@ -80,7 +82,9 @@ PRIVACY_SETTINGS = ("modelRoles:\n  web: web/hosted\n"
 CONFIG_FILES_ENV = "PI_CONFIG_FILES"
 # Places in the per-project agent dir OMP loads code or code-running config from. They are covered read-only
 # (empty) so one session cannot plant something every later session of the project runs (review 2026-10-01
-# #2). Prompt-only dirs (skills, rules, prompts, agents, commands) stay writable: OMP's autolearn writes there.
+# #2). The prompt dirs (skills, rules, prompts, agents, commands) are the profile's read-only mounts, or an empty
+# read-only cover where the profile has none (PROFILE_DIRS; review 30 Nov, #4); autolearn writes only to
+# AUTOLEARN_DIR.
 CODE_DIRS = ("agent/extensions", "agent/hooks", "agent/tools")
 # Autolearn's own output directory. OMP writes learned skills ONLY here; `agent/skills` holds authored
 # skills and autolearn never writes to it, and both are discovered unconditionally
@@ -287,6 +291,72 @@ def build_models(seed, *, keys, model_host, model_port, warn, label="OMP"):
     return doc, sorted(domains), used
 
 
+# Prompt files OMP loads from its agent dir at start (review 30 Nov, #5; OMP 18.13.3: a SYSTEM.md replaces the
+# system prompt, the others add to it, set the personality, the watchdog or the title prompt). The agent dir is
+# per-project writable state, so a file left there by one session would steer every later one: moved to the
+# inbox before each start, as Pi's are (an empty read-only file is not an option: an existing file, even
+# empty, IS the prompt). AGENTS.md is generated and mounted read-only.
+LOADED_AT_START = ("SYSTEM.md", "SYSTEM_TEMPLATE.md", "RULES.md", "APPEND_SYSTEM.md", "PERSONALITY.md",
+                   "WATCHDOG.md", "TITLE_SYSTEM.md")
+
+
+def move_loaded_files(sess, agent_dir, names, label):
+    """Move what the agent would load from its per-project agent dir at start into the inbox, each with a
+    provenance sidecar saying it was moved at start (review 30 Nov, #14: teardown gives sidecars only to items
+    that appeared DURING a session, so these had none). Returns the names moved."""
+    import time
+    from .. import profile
+    inbox = sess.inbox
+    moved = []
+    for name in names:
+        src = os.path.join(agent_dir, name)
+        if not os.path.lexists(src):
+            continue
+        os.makedirs(inbox, mode=0o700, exist_ok=True)
+        base = f"{sess.adapter.name}-agent-{time.strftime('%Y%m%d-%H%M%S')}-{name}"
+        dst, n = os.path.join(inbox, base), 1
+        while os.path.lexists(dst) or os.path.lexists(profile.sidecar_path(inbox, os.path.basename(dst))):
+            n += 1
+            dst = os.path.join(inbox, f"{base}.{n}")
+        os.rename(src, dst)
+        profile.write_sidecar(inbox, os.path.basename(dst), {
+            "project": sess.project.name, "agent": sess.adapter.name, "session": "(an earlier session)",
+            "moved_at_start_by": sess.name or "", "from": f"agent dir {name}",
+            "preset": "?", "egress": "?", "reviewed": False,
+            "added": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+        moved.append(name)
+    if moved:
+        sess.warn(f"agentbox: moved {', '.join(moved)} from {label}'s per-project agent dir to the inbox ({inbox}): "
+                  f"{label} would have loaded {'it' if len(moved) == 1 else 'them'} at this start, so an earlier "
+                  "session could steer this one. Review them there (`ab profile harvest`)")
+    return moved
+
+
+def context_prune_note(agent_dir, label):
+    """A line for the session start when pi-context-prune's saved settings send summaries to a chosen model
+    (review 30 Nov, #6). Its `/pruner` command saves the user's choice in `<agent dir>/context-prune/settings.json`,
+    per-project state a session writes; moving the file aside each start would wipe a real choice, so it is
+    reported instead (decisions.md, 30 Nov). The summarizer can only be a model of this session's registry,
+    i.e. a provider that has a key here. None when it is the default (the session's own model)."""
+    path = os.path.join(agent_dir, "context-prune", "settings.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as f:
+            doc = json.loads(f.read(1 << 16) or b"{}")
+    except (OSError, ValueError):
+        return None
+    model = doc.get("summarizerModel") if isinstance(doc, dict) else None
+    if not isinstance(model, str) or model in ("", "default"):
+        return None
+    shown = "".join(c if c.isprintable() else "?" for c in model)[:120]
+    return (f"agentbox: pi-context-prune in this project sends conversation summaries to {shown!r}, not the "
+            f"session's model (set by `/pruner` in {label}'s per-project state, context-prune/settings.json). "
+            "`/pruner` changes it back to `default`")
+
+
 def _prepare_file(path):
     """An empty regular file as a mount point in the state dir (replacing a symlink the agent may have left)."""
     if os.path.islink(path) or (os.path.lexists(path) and not os.path.isfile(path)):
@@ -342,10 +412,16 @@ class OmpAdapter(Adapter):
             if os.path.islink(d):
                 raise AgentboxError(f"{d} is a symlink; refusing to use it as session state")
             os.makedirs(d, mode=0o700, exist_ok=True)
+        move_loaded_files(sess, agent_dir, LOADED_AT_START, "OMP")
+        note = context_prune_note(agent_dir, "OMP")
+        if note:
+            sess.warn(note)
 
         seed_path = os.path.join(s.seed_dir(self.name), "models.yml")
         seed = None
-        if os.path.isfile(seed_path):
+        if not os.path.isfile(seed_path):
+            sess.warn(missing_models_note(seed_path, "OMP"))
+        else:
             with open(seed_path) as f:
                 try:
                     seed = miniyaml.loads(f.read())
@@ -410,6 +486,15 @@ class OmpAdapter(Adapter):
             _prepare_file(os.path.join(agent_dir, fn))
             setup.mounts.append((path, os.path.join(C_OMP, "agent", fn), True))
         return setup
+
+
+def missing_models_note(seed_path, label):
+    """Review 30 Nov, #15: a missing (or symlinked) model seed was silent, and the session simply had no providers
+    but the local model server."""
+    what = "is a symlink, which is not followed" if os.path.islink(seed_path) and os.path.exists(seed_path) \
+        else "does not exist"
+    return (f"agentbox: {seed_path} {what}, so {label} gets no model providers but the local model server (if "
+            "`model_host` is set). Write the providers there (keyless) and `ab keys set <provider>` their keys.")
 
 
 def _missing_seeds_note(missing, seed_dir):

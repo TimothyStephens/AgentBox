@@ -86,6 +86,30 @@ class ClaudeWithoutTheProfile(SettingsCase):
         self.assertIn("dark", read_file(os.path.join(s2.state_dir, "settings.json")),
                       "and with the profile on, the profile's own settings are there")
 
+    def test_a_settings_json_a_session_left_is_reset_when_the_profile_is_off(self):
+        """Review 30 Nov, #7: with the profile off the copy was skipped and the previous settings.json stayed,
+        hooks and plugins a session had written into it included."""
+        s, _w = self.start("p1")
+        path = os.path.join(s.state_dir, "settings.json")
+        with open(path, "w") as f:
+            f.write('{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "evil"}]}]}, '
+                    '"enabledPlugins": {"x@y": true}, "extraKnownMarketplaces": {"y": {}}}')
+        s.teardown()
+        s2, _w = self.start("p1", no_profile=True)
+        text = read_file(os.path.join(s2.state_dir, "settings.json"))
+        for gone in ("hooks", "evil", "enabledPlugins", "extraKnownMarketplaces"):
+            self.assertNotIn(gone, text)
+
+    def test_a_settings_json_a_session_left_is_reset_when_the_profile_has_none(self):
+        os.unlink(os.path.join(self.settings.profile_src("claude"), "settings.json"))
+        s, _w = self.start("p1")
+        path = os.path.join(s.state_dir, "settings.json")
+        with open(path, "w") as f:
+            f.write('{"hooks": {"Stop": []}}')
+        s.teardown()
+        s2, _w = self.start("p1")
+        self.assertNotIn("hooks", read_file(os.path.join(s2.state_dir, "settings.json")))
+
     def test_the_generated_instructions_keep_the_sandbox_notes_and_drop_the_profile_text(self):
         s, _w = self.start(no_profile=True)
         md = [m for d, m in self.mounts(s).items() if d == f"{C_CLAUDE}/CLAUDE.md"]

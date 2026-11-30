@@ -571,7 +571,7 @@ The OMP adapter needs nothing beyond the fixed hardening; its work is the `~/.om
 | `~/.omp` in the session | A tmpfs owned by the agent, with the pieces above mounted on it; `run/` and caches live there and vanish with the session |
 | Model config (`models.yml`) | Generated per session from a keyless seed (`~/.config/agentbox/omp/models.yml`): only providers with a key file (`ab keys set`), plus the local model server always; keys are named by variable, exported at start like the Claude token |
 | Key-handling contract (stated in the session's `AGENTS.md`) | Provider keys go through `ab keys` (regenerated into a keyless `models.yml` that is never mounted). `config.yml` (as the overlay above) and plugins are mounted read-only into every session — never put secrets there (the launcher does not scan them; keys staying out is a convention about where OMP keeps them, see decisions.md) |
-| Sessions, OMP's databases, logs | Per project, read-write: `~/.local/share/agentbox/projects/<project>/omp/{agent,logs}` at `~/.omp/agent` and `~/.omp/logs`; sessions are named after the project's real path. The places OMP loads code from (`agent/extensions`, `hooks`, `tools`, `.mcp.json`, `mcp.json`, `settings.json`) are covered read-only and empty, so a session cannot plant code for later ones |
+| Sessions, OMP's databases, logs | Per project, read-write: `~/.local/share/agentbox/projects/<project>/omp/{agent,logs}` at `~/.omp/agent` and `~/.omp/logs`; sessions are named after the project's real path. The places OMP loads code from (`agent/extensions`, `hooks`, `tools`, `.mcp.json`, `mcp.json`, `settings.json`) are covered read-only and empty, so a session cannot plant code for later ones; the prompt directories (`skills`, `rules`, `prompts`, `agents`, `commands`) are the profile's or an empty read-only cover, and the prompt files OMP loads from `agent/` (`SYSTEM.md`, `SYSTEM_TEMPLATE.md`, `RULES.md`, `APPEND_SYSTEM.md`, `PERSONALITY.md`, `WATCHDOG.md`, `TITLE_SYSTEM.md`) are moved to the inbox before every start, with a provenance sidecar (30 Nov 2026) |
 | Browser | The image's Chromium through `PUPPETEER_EXECUTABLE_PATH`, proxied with `PUPPETEER_PROXY`; its shared daemon runs in the session's `run` tmpfs |
 | Approval prompts | OMP's own `--approval-mode`: `yolo` when the preset turns approvals off, `always-ask` when on (OMP's default is `yolo`) |
 | `AGENTS.md` | Generated per session, read-only: the sandbox notes, then the profile's own `AGENTS.md` (unless the profile is off), as Claude's CLAUDE.md is |
@@ -584,10 +584,10 @@ The OMP adapter needs nothing beyond the fixed hardening; its work is the `~/.om
 | Security flags | Fixed hardening only; `pi --no-approve` always (the repo's `.pi`, its packages and `.agents/skills` are never trusted); `PI_OFFLINE=1` (no package auto-install, update check or tool download) and `PI_TELEMETRY=0`; the three `PI_LENS_DISABLE_*` variables, as for OMP |
 | Image | `localhost/agentbox-pi` (`make pi-image`, `images/pi/Containerfile`): `agentbox-base` plus Pi at the `PI_VERSION` pin, installed with `--ignore-scripts` and asserted by `pi --version`; node only (no Bun, no Chromium: Pi has no browser tool) |
 | `~/.pi` in the session | A tmpfs owned by the agent, with the pieces below mounted on it |
-| Per project, read-write | `~/.local/share/agentbox/projects/<project>/pi/agent` at `~/.pi/agent` (sessions, Pi's databases); `extensions`, `git`, `npm`, `bin`, `tools`, `tmp` in it covered empty and read-only; files Pi loads from it at start (SYSTEM.md, AGENTS.override.md, trust.json, ...) moved to the inbox before every session |
+| Per project, read-write | `~/.local/share/agentbox/projects/<project>/pi/agent` at `~/.pi/agent` (sessions, Pi's databases); `extensions`, `git`, `npm`, `bin`, `tools`, `tmp` in it covered empty and read-only; files Pi loads from it at start (SYSTEM.md, AGENTS.override.md, trust.json, ...) moved to the inbox before every session, each with a provenance sidecar; a `summarizerModel` other than `default` in pi-context-prune's `context-prune/settings.json` there is reported at start, not moved (its `/pruner` command saves the user's choice there; 30 Nov 2026). `PI_WEB_SEARCH_CONFIG` names a path that cannot exist, so pi-web-search never reads a `web-search.json` a session left and searches with the session's model; the repo's `.claude/rules` is covered as `.pi` is (pi-rules loads it without trust) |
 | Generated per session, read-only | `models.json` (the OMP seed through the same checks, keys as `${AB_KEY_<NAME>}`; when the seed lists no models for the local model server, the launcher asks that one `model_host:model_port` for `<baseUrl>/models` at start, directly, 3 s timeout, its key if set, and lists what it answers, because Pi needs a list and cannot discover one itself; if that fails the provider is left out with a note giving the seed entry to add), `AGENTS.md`, `auth.json` = `{}` (no `/login` key), `mcp.json` (empty, or Toulmin's server with `exposure: direct`) |
-| Settings | `~/.config/agentbox/pi/settings.json` if Tim creates it, copied in fresh each start (Pi writes it in place); code-running keys refused; project trust and install telemetry forced off |
-| Profile | Skills at `agent/skills`, prompt templates at `agent/prompts`, read-only; Pi packages kept in the profile (`packages/<name>/` with a `package.json`) at `~/.pi/profile-packages`, read-only, listed in `settings.json` `packages` after the installed tree's (nothing fetched; decisions.md, 20 Nov); the inbox at `agent/inbox` |
+| Settings | `~/.config/agentbox/pi/settings.json` if Tim creates it, copied in fresh each start (Pi writes it in place); code-running keys (and `externalEditor`) refused, as are `skills`/`prompts`/`themes` entries that point into the agent dir; project trust and install telemetry forced off |
+| Profile | Skills at `agent/skills`, prompt templates at `agent/prompts`, sub-agents at `agent/agents` (pi-essentials' subagent tool loads them), read-only, each one the profile lacks an empty read-only cover; Pi packages kept in the profile (`packages/<name>/` with a `package.json`) at `~/.pi/profile-packages`, read-only, listed in `settings.json` `packages` after the installed tree's (nothing fetched; decisions.md, 20 Nov); the inbox at `agent/inbox` |
 | Approval prompts | None in Pi: refused under a preset with approvals on (P1) |
 | Plugins | Pi packages (built 18 Nov 2026, step 2): the Pi profile's `plugins.toml` declares `[[npm]]` (exact version) and `[[repo]]` (https URL, 40-character sha, optional `extension_dir`) entries, validated as OMP's are, no marketplaces. `ab profile install pi` builds `~/.config/agentbox/pi/plugins/` in the same one hardened container as OMP's install (packages egress, the install proxy, no model host), with the Pi image's npm and git driven directly rather than `pi install`: npm packages into a prefix at `npm/` (`--ignore-scripts --legacy-peer-deps`: **no package install script ever runs**, so a package that needs one to build does not work here), git packages cloned to `git/<name>`, checked out at the sha, verified, and given their runtime dependencies (`npm install --omit=dev --ignore-scripts`) when they have a package.json; the installed npm version is checked against the declared one. A session mounts the tree read-only at `~/.pi/packages` and the generated settings.json lists each declared package the tree holds by its local path there (`packages`), which Pi loads in place and never modifies (`adapters/pi.package_setup`); the user's settings seed still cannot set `packages`. A missing tree or package is one note naming `ab profile install pi`; a tree built against another Pi or node major, or an edited plugins.toml, is said at start. `--no-profile` and `profile = "off"` load none |
 
@@ -598,7 +598,7 @@ The OMP adapter needs nothing beyond the fixed hardening; its work is the `~/.om
 | Security flags | Fixed hardening (the existing script's flags) |
 | Image | `localhost/agentbox-claude` (`make claude-image`, `images/claude/Containerfile`): `agentbox-base` (node 26, git, rsync, python3, the checksum-pinned podman-remote 5.7.0 client, the compose tool 1.5.0) plus the Claude Code CLI at the Makefile's `CLAUDE_VERSION`, asserted by the build; auto-update off in the image. Since 4 Nov 2026 it no longer derives from `claudecode` (docs/RUNTIME.md) |
 | Model access | Dedicated `claude setup-token` token, mounted read-only and exported as `CLAUDE_CODE_OAUTH_TOKEN` at start; the host's `~/.claude` is never mounted |
-| Per-project state | The whole `CLAUDE_CONFIG_DIR` per project at `~/.local/share/agentbox/projects/<project>/claude/`, read-write and persistent (history, `--resume`). What the agent loads comes from the host-owned profile `~/.config/agentbox/claude/profile/`: `skills/`, `agents/` and `commands/` mounted read-only from a content-hashed snapshot, `CLAUDE.md` generated per session (sandbox notes, then the profile's own) and mounted read-only, `settings.json` copied in at each start because Claude Code writes it (`profile.copy_into_state`); the plugin tree from `ab profile install claude` read-only at `/run/agentbox/claude/marketplaces` |
+| Per-project state | The whole `CLAUDE_CONFIG_DIR` per project at `~/.local/share/agentbox/projects/<project>/claude/`, read-write and persistent (history, `--resume`). What the agent loads comes from the host-owned profile `~/.config/agentbox/claude/profile/`: `skills/`, `agents/`, `commands/` and `rules/` mounted read-only from a content-hashed snapshot (each one the profile lacks covered empty and read-only, 30 Nov 2026), `CLAUDE.md` generated per session (sandbox notes, then the profile's own) and mounted read-only, `settings.json` copied in at each start because Claude Code writes it (`profile.copy_into_state`), or reset to `{}` when the profile is off or has none; the plugin tree from `ab profile install claude` read-only at `/run/agentbox/claude/marketplaces` |
 | User | `vmuser` via `keep-id` (Claude Code refuses to skip permissions as root) |
 | Network settings | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1`; model domain `api.anthropic.com` |
 | Approval prompts | Follow the preset: `--dangerously-skip-permissions` and a pre-trusted folder when off; when on, no pre-trust and a read-only managed policy (`/etc/claude-code/managed-settings.json`: bypass mode disabled, only managed hooks and permission rules; the profile's own `permissions.deny` list and `hooks` are carried into that managed file so they still apply, its `allow` rules are not), so a repo's own settings cannot switch approvals off |
@@ -661,7 +661,7 @@ Day to day you register a project once, then start sessions by agent and project
 | `ab project purge <name> --yes` | Delete a project's agent state and inbox outright; prints how many unreviewed inbox items would be lost first |
 | `ab profile install <claude\|omp\|pi> [--dry-run]` | Install the plugins (Pi: packages) the profile's `plugins.toml` declares, in a sandbox, into a tree sessions mount read-only |
 | `ab profile harvest [--agent A] [--all]` | Read-only: what sessions have put in their inboxes, across all projects, with provenance, open-egress items marked and near-duplicates grouped |
-| `ab profile promote <project>/<item> --as skills/<name>` | Copy an inbox item into the host-owned profile and commit it, with its provenance in the commit message |
+| `ab profile promote <project>/<item> --as skills/<name>` | Copy an inbox item into the host-owned profile and commit it, with its provenance in the commit message; for a deployed profile (one with an `origin`), print the steps to do that in the profile repository instead |
 | `ab profile dismiss <project>/<item>` | Mark an inbox item reviewed; deletes nothing |
 | `ab project accept-grant-exposure <name>` | Accept that the grant holds secrets or live data the agent can read (the primary rule's override) |
 | `ab project accept-history-secrets <name>` | Accept (after rotating) the masked file names found in a project's git history |
@@ -689,8 +689,10 @@ Users name **projects**: `ab session attach web`, `ab session kill web` (a sessi
 every session LOADS — `skills/`, `agents/`, `commands/`, `rules/`, and the agent's instruction file — and
 only the host writes it. At session start the tree is hashed, snapshotted to
 `<data>/profiles/<agent>/<hash>/`, and mounted **read-only** at the agent's own load paths (for Claude,
-under `CLAUDE_CONFIG_DIR`: `skills/`, `agents/`, `commands/`, and a `CLAUDE.md` generated per session as the
-sandbox notes followed by the profile's own). Four properties follow:
+under `CLAUDE_CONFIG_DIR`: `skills/`, `agents/`, `commands/`, `rules/`, and a `CLAUDE.md` generated per session as
+the sandbox notes followed by the profile's own). Every load directory an adapter declares is mounted: the
+profile's when it has one with files in it, otherwise an empty read-only cover (`profile.empty_cover`), so the
+agent never loads that path from its writable per-project state (30 Nov 2026). Four properties follow:
 
 - **Host-owned is trusted**, so it loads under *every* preset including `lockdown`, where a repo's own
   `.claude`/`.omp` are covered empty. The threat model separates what the user writes on the host from code
@@ -705,7 +707,9 @@ sandbox notes followed by the profile's own). Four properties follow:
   session, by name.
 
 `settings.json` is the one exception: Claude Code writes it itself, so it is **copied** from the profile into
-the per-project state at every start rather than mounted read-only.
+the per-project state at every start rather than mounted read-only. When the profile is off or has no
+`settings.json`, the state copy is reset to `{}` (then the launcher's own keys), so hooks or plugins a session
+wrote there do not reach the next session (30 Nov 2026).
 
 **Claude Code plugins** (9 Nov) are profile content of the same kind, pinned by `ab profile install claude`
 from the profile's `plugins.toml` (`[[plugin]]` entries only; the format is `plugins.py`'s, shared with OMP).
@@ -747,7 +751,9 @@ wants in every session without it entering agentbox's own images. Four things bo
 - **it is never stale.** The tag is keyed on the **harness image ID** and the Containerfile, so a rebuilt
   harness image gives a key nothing is tagged under: `ab session start` says `personal layer out of date:
   ab image build <agent>` and runs the plain harness image. A layer built on an older harness is never run.
-  Adding a skill does not invalidate it — the profile hash is not part of the key. A `Containerfile` that
+  Adding a skill does not invalidate it — the profile hash is not part of the key — and since nothing else is
+  in the key, the recipe may not `COPY`/`ADD` from the build context (the profile), whose edits would never
+  reach the image (`COPY --from=`, heredocs and `ADD <url>` are fine; 30 Nov 2026). A `Containerfile` that
   has never been built says *that* instead, naming the file: "out of date" about an image that never
   existed is a wrong answer, not a terse one.
 - **`--no-profile` never selects it**, since a layer is profile content like a skill is.
@@ -765,10 +771,16 @@ learned survives into the next session unpromoted. `omp.AUTOLEARN_DIR` is the si
 a path nothing loads from. It is per project and persistent, **except under `lockdown`**, where it
 sits inside the session's ephemeral state and is deleted with it: that preset keeps nothing, and the
 session notes tell the agent which of the two kinds of inbox it has. At teardown every new item in a
-persistent inbox gets a provenance sidecar
-(project, session, timestamp, preset, egress mode, agent) and the count is printed. `ab profile harvest`
+persistent inbox gets a provenance record
+(project, session, timestamp, preset, egress mode, agent) and the count is printed. The record that counts is
+the host's ledger, `<data>/projects/<project>/inbox-<agent>.json`, which no session mounts; the sidecar beside
+the item is a copy for people, and an item with only a sidecar is shown as unverified. A review (`promote`,
+`dismiss`) records the item's content id, and an item whose content has changed since is unreviewed again (30 Nov
+2026). `ab profile harvest`
 lists unreviewed items across all projects, registered or not, marks those from an open-egress session,
-groups near-duplicates, and `promote`/`dismiss` act on one. An item harvested from OMP's `managed-skills`
+groups near-duplicates, and `promote`/`dismiss` act on one. When the live profile is a deployed clone (it has an
+`origin`), `promote` commits nothing and prints the steps for the profile repository instead (copy, commit,
+push, `./build.sh deploy`); otherwise it commits the promoted path and nothing else. An item harvested from OMP's `managed-skills`
 is named `learned-<name>` and carries the same provenance as anything else. Claude's `#` memory shortcut still works for the
 *project's* CLAUDE.md (in the grant, and reported by the end-of-session scan); aimed at the user-level one it
 fails, and the session notes say so and point at the inbox.

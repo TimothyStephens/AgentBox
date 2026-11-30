@@ -19,9 +19,11 @@ profile, the inbox, keys only through `ab keys`, Toulmin through MCP -- with Pi'
   * **copied in fresh at each start:** `agent/settings.json`, from `~/.config/agentbox/pi/settings.json` when
     there is one, else `{}`, with the code-running keys refused and project trust and install telemetry forced
     off. Pi writes it in place, so it cannot be a read-only mount;
-  * **the host-owned profile:** skills at `agent/skills`, prompt templates at `agent/prompts`, and Pi packages
-    kept in the profile (`packages/<name>/`) at `~/.pi/profile-packages`, read-only; those packages are listed
-    in settings.json after the installed tree's (`profile_packages`);
+  * **the host-owned profile:** skills at `agent/skills`, prompt templates at `agent/prompts`, sub-agents at
+    `agent/agents`, and Pi packages kept in the profile (`packages/<name>/`) at `~/.pi/profile-packages`,
+    read-only (a directory the profile lacks is an empty read-only cover, so none of these is ever loaded from
+    the writable agent dir); those packages are listed in settings.json after the installed tree's
+    (`profile_packages`);
   * **Pi packages** (step 2): the tree `ab profile install pi` builds from the Pi profile's `plugins.toml`
     (installer.py), mounted read-only at `~/.pi/packages`; the generated settings.json lists each declared
     package the tree holds by its path there (`packages`), which Pi loads in place and never modifies. The
@@ -35,7 +37,6 @@ approvals, so it is refused under a preset with approvals on (P1).
 import http.client
 import json
 import os
-import time
 import urllib.error
 import urllib.request
 
@@ -45,7 +46,8 @@ from ..config import HOME
 from ..errors import AgentboxError
 from ..fsutil import write_private
 from . import Adapter, SessionSetup
-from .omp import PI_LENS_NO_INSTALL, _host_of, _ip, _prepare_file, build_models, profile_instructions
+from .omp import (PI_LENS_NO_INSTALL, _host_of, _ip, _prepare_file, build_models, context_prune_note,
+                  missing_models_note, move_loaded_files, profile_instructions)
 
 C_PI = os.path.join(HOME, ".pi")                       # ~/.pi inside the session
 C_AGENT = os.path.join(C_PI, "agent")
@@ -58,9 +60,20 @@ LOADED_AT_START = ("SYSTEM.md", "APPEND_SYSTEM.md", "AGENTS.override.md", "AGENT
 # settings.json keys that make Pi run, install or fetch something, or move its state: refused in the user's seed
 # (packages come from `ab profile install pi`, never from a settings file).
 CODE_SETTINGS = ("packages", "extensions", "shellPath", "shellCommandPrefix", "npmCommand", "selfUpdateCommand",
-                 "httpProxy", "sessionDir")
+                 "httpProxy", "sessionDir", "externalEditor")
+# Resource lists Pi loads prompts from (review 30 Nov, #13). Allowed in the seed, but not pointing into the
+# per-project agent dir (a relative entry is resolved against it), which a session writes: that would load what
+# an earlier session left there.
+RESOURCE_SETTINGS = ("skills", "prompts", "themes")
+# pi-web-search reads a model choice from `<agent dir>/web-search.json` (or this variable's path) and sends every
+# search to the model named there (review 30 Nov, #6; pi-web-search 1.7.0 src/utils.ts). Pointed at a path that
+# cannot exist on the read-only root, so a file a session leaves in the agent dir is never read and search uses
+# the session's own model, which is what the Pi profile's plugins.toml intends.
+WEB_SEARCH_CONFIG = {"PI_WEB_SEARCH_CONFIG": "/nonexistent/agentbox/web-search.json"}
 FORCED_SETTINGS = {"defaultProjectTrust": "never", "enableInstallTelemetry": False}
-REPO_CODE = (".pi",)                                   # a second layer behind --no-approve
+# A second layer behind --no-approve. `.claude/rules`: pi-rules (in the Pi profile) loads `<cwd>/.claude/rules`
+# with no trust check (review 30 Nov, #13; pi-rules 0.1.1 dist/discovery/index.js), `<cwd>/.pi/rules` is under `.pi`.
+REPO_CODE = (".pi", ".claude/rules")
 SETTINGS_SEED = "settings.json"
 # The installed package tree (installer.C_PI_TREE, the same path: the installer mounts it here too).
 TREE_DST = os.path.join(C_PI, "packages")
@@ -96,7 +109,26 @@ def settings_doc(seed_dir):
             raise AgentboxError(f"{path}: {', '.join(bad)} would make Pi run, install or fetch code, or move its "
                                 f"state; remove {'it' if len(bad) == 1 else 'them'} (Pi packages come from "
                                 "`ab profile install pi`)")
+        for key in RESOURCE_SETTINGS:
+            for entry in (doc.get(key) if isinstance(doc.get(key), list) else [doc.get(key)] if key in doc else []):
+                if not isinstance(entry, str) or _in_agent_dir(entry):
+                    raise AgentboxError(f"{path}: {key} entry {entry!r} points into Pi's per-project agent dir "
+                                        f"({C_AGENT}), which sessions write; name an absolute path elsewhere (the "
+                                        "profile's skills/ and prompts/ are loaded already)")
     return {**doc, **FORCED_SETTINGS}
+
+
+def _in_agent_dir(entry):
+    """Would Pi resolve this resource path into its agent dir? Relative paths are taken against it."""
+    e = entry.strip()
+    if e.startswith("!"):
+        e = e[1:]                    # an exclusion pattern names a path all the same
+    if e.startswith("~"):
+        e = HOME + e[1:]
+    if not os.path.isabs(e):
+        return True
+    e = os.path.normpath(e)
+    return e == C_AGENT or e.startswith(C_AGENT + "/")
 
 
 def pi_models(doc, warn, discover=None, seed="~/.config/agentbox/omp/models.yml"):
@@ -264,22 +296,6 @@ def profile_packages(snapshot_dir, warn):
     return paths
 
 
-def _move_loaded_files(agent_dir, inbox, warn):
-    """Move what Pi would load from its per-project agent dir at start into the inbox (LOADED_AT_START)."""
-    moved = []
-    for name in LOADED_AT_START:
-        src = os.path.join(agent_dir, name)
-        if not os.path.lexists(src):
-            continue
-        os.makedirs(inbox, mode=0o700, exist_ok=True)
-        dst = os.path.join(inbox, f"pi-agent-{time.strftime('%Y%m%d-%H%M%S')}-{name}")
-        os.rename(src, dst)
-        moved.append(name)
-    if moved:
-        warn(f"agentbox: moved {', '.join(moved)} from Pi's per-project agent dir to the inbox ({inbox}): Pi would "
-             "have loaded them at this start, so an earlier session could steer this one. Review them there")
-
-
 class PiAdapter(Adapter):
     def mcp_server(self, sess, setup, name, server):
         """Toulmin through Pi's built-in MCP: a per-session `mcp.json` with the server, `exposure: direct` so its
@@ -302,11 +318,16 @@ class PiAdapter(Adapter):
             if os.path.islink(d):
                 raise AgentboxError(f"{d} is a symlink; refusing to use it as session state")
             os.makedirs(d, mode=0o700, exist_ok=True)
-        _move_loaded_files(agent_dir, sess.inbox, sess.warn)
+        move_loaded_files(sess, agent_dir, LOADED_AT_START, "Pi")
+        note = context_prune_note(agent_dir, "Pi")
+        if note:
+            sess.warn(note)
 
         seed_path = os.path.join(s.seed_dir(MODELS_SEED[0]), MODELS_SEED[1])
         seed = None
-        if os.path.isfile(seed_path) and not os.path.islink(seed_path):
+        if os.path.islink(seed_path) or not os.path.isfile(seed_path):
+            sess.warn(missing_models_note(seed_path, "Pi"))
+        else:
             with open(seed_path) as f:
                 try:
                     seed = miniyaml.loads(f.read())
@@ -339,7 +360,8 @@ class PiAdapter(Adapter):
         write_private(sp, json.dumps(settings, indent=1) + "\n")
 
         setup = SessionSetup(mount_root=C_PI, tmpfs=[C_PI], model_domains=domains, keys=used)
-        setup.env.update({"PI_OFFLINE": "1", "PI_TELEMETRY": "0", "PIP_CACHE_DIR": "/tmp/pip-cache", **PI_LENS_NO_INSTALL})
+        setup.env.update({"PI_OFFLINE": "1", "PI_TELEMETRY": "0", "PIP_CACHE_DIR": "/tmp/pip-cache", **PI_LENS_NO_INSTALL,
+                          **WEB_SEARCH_CONFIG})
         setup.mounts.append((agent_dir, C_AGENT, False))
         setup.mounts += [(src, dst, True) for src, dst in pkg_mounts]
         for rel in CODE_DIRS:
@@ -382,7 +404,10 @@ ADAPTER = PiAdapter(
     required_tools=["bash", "git", "pi", "node", "rg", "fd"],
     approvals_off_args=[],
     approvals_on_args=[],                 # never used: prepare_session refuses approvals on (P1)
-    profile_mounts={"skills": f"{C_AGENT}/skills", "prompts": f"{C_AGENT}/prompts", "packages": PROFILE_PACKAGES_DST},
+    # Each one the profile lacks is an empty read-only cover (review 30 Nov, #4, #5): `agents` because
+    # pi-essentials' subagent tool loads user sub-agents from ~/.pi/agent/agents, with write tools.
+    profile_mounts={"skills": f"{C_AGENT}/skills", "prompts": f"{C_AGENT}/prompts", "agents": f"{C_AGENT}/agents",
+                    "packages": PROFILE_PACKAGES_DST},
     state_mirrors={C_AGENT: "agent"},     # ~/.pi/agent is a bind of <state>/agent
     inbox_mount=f"{C_AGENT}/inbox",
 )

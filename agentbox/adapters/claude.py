@@ -2,8 +2,9 @@
 
 State: the whole CLAUDE_CONFIG_DIR is per project and persistent. The host's ~/.claude is never used.
 
-What the agent LOADS comes from the host-owned profile (`profile.py`): `skills/`, `agents/` and
-`commands/` are mounted read-only from a snapshot of `~/.config/agentbox/claude/profile/`, and CLAUDE.md is
+What the agent LOADS comes from the host-owned profile (`profile.py`): `skills/`, `agents/`, `commands/` and
+`rules/` are mounted read-only from a snapshot of `~/.config/agentbox/claude/profile/` (each one the profile
+lacks is an empty read-only cover, so the writable state is never loaded from), and CLAUDE.md is
 generated per session (the sandbox notes, then the profile's CLAUDE.md) and mounted read-only too. So a
 session cannot change what later sessions load, and the same profile loads under every preset -- lockdown
 included, where a repo's own `.claude` is covered.
@@ -38,7 +39,7 @@ MARKETPLACES_DST = "/run/agentbox/claude/marketplaces"
 MARKETPLACES_NAME = "marketplaces"
 # Per-project state directories that used to be where skills and sub-agents accumulated: whatever a session
 # wrote there is moved to the project's inbox once, since those paths are read-only mounts now (profile.py).
-MIGRATE_TO_INBOX = ("skills", "agents", "CLAUDE.md")
+MIGRATE_TO_INBOX = ("skills", "agents", "commands", "rules", "CLAUDE.md")
 # The injected sandbox description is wrapped in these markers and the old block is stripped before the new
 # one is written, so it is refreshed each session instead of stacking up (audit 2026-10-15 #2).
 NOTES_BEGIN = "<!-- agentbox:sandbox-notes — regenerated each session, do not edit -->"
@@ -46,8 +47,8 @@ NOTES_END = "<!-- /agentbox:sandbox-notes -->"
 _NOTES_BLOCK = re.compile(re.escape(NOTES_BEGIN) + r".*?" + re.escape(NOTES_END) + r"\n*", re.DOTALL)
 
 
-def _unlink_if_link(path):
-    """Drop a symlink (or any non-regular file) a previous session may have left at a state path, so the read
+def _drop_non_regular(path):
+    """STATE paths only, never the host profile: drop a symlink (or any non-regular file) a previous session may have left at a state path, so the read
     or write below neither follows it to a host file the user owns (copying it into the next session, or
     truncating it) nor is fooled by it. A real regular file is kept — it is the agent's own persisted state.
     Session prepare runs before the agent container starts, so nothing races this (audit 2026-10-15 #1).
@@ -61,11 +62,23 @@ def _unlink_if_link(path):
 
 
 def _read_text(path):
-    _unlink_if_link(path)
+    """A per-project STATE file's text. Drops whatever non-regular entry a session left there first
+    (`_drop_non_regular`), so it must never be given a path in the host profile."""
+    _drop_non_regular(path)
     if os.path.isfile(path):
         with open(path) as f:
             return f.read()
     return ""
+
+
+def _read_profile_text(path):
+    """A host PROFILE file's text, or "" when it is missing, a symlink or not a regular file. Never changes
+    anything: the profile is the user's (review 23 Nov, launcher #8: `_read_text` applied the state cleanup to
+    the profile's CLAUDE.md, so a CLAUDE.md directory in the live profile was deleted at session start)."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return ""
+    with open(path, errors="replace") as f:
+        return f.read()
 
 
 def _read_json(path):
@@ -78,7 +91,7 @@ def _read_json(path):
 
 def _write_atomic(path, text):
     """Write `text` to `path` via a .tmp sibling, following a symlink at neither (O_EXCL|O_NOFOLLOW)."""
-    _unlink_if_link(path)
+    _drop_non_regular(path)
     write_private(path, text)
 # With approvals on (lockdown), Claude Code's managed policy: bypass mode cannot be entered, and only managed
 # hooks and permission rules apply, so a repo's own .claude/settings.json hooks and allow rules do nothing
@@ -131,12 +144,20 @@ class ClaudeAdapter(Adapter):
         skills, sub-agents, commands and CLAUDE.md come from the profile as read-only mounts.
 
         settings.json is a profile item too -- copied rather than mounted only because Claude Code writes to
-        it -- so with the profile off it is not copied either, and Claude starts on its own defaults."""
+        it -- so with the profile off it is not copied either, and Claude starts on its own defaults.
+
+        Whenever the profile does not supply settings.json (off, or the profile has none), the state copy is
+        reset to `{}` rather than left as the last session wrote it (review 30 Nov, #7): a session can write
+        `hooks`, `enabledPlugins` or `extraKnownMarketplaces` there, and a `--no-profile` run meant to be bare
+        then ran them. The launcher's own keys (`skipDangerousModePermissionPrompt`, the plugin keys) are
+        written after this, in prepare_session."""
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        if not profile_on:
-            return
-        from .. import profile
-        profile.copy_into_state(settings, self, state_dir)
+        copied = []
+        if profile_on:
+            from .. import profile
+            copied = profile.copy_into_state(settings, self, state_dir)
+        if "settings.json" not in copied:
+            _write_atomic(os.path.join(state_dir, "settings.json"), "{}")
 
     def extra_profile_notes(self, inbox, kept=True):
         """Claude's memory shortcuts: one of the two targets still works, and the other now fails."""
@@ -158,7 +179,7 @@ class ClaudeAdapter(Adapter):
         if name != "CLAUDE.md":
             return False
         own = _NOTES_BLOCK.sub("", _read_text(path)).strip()
-        seed = _read_text(os.path.join(settings.profile_src(self.name), "CLAUDE.md")).strip()
+        seed = _read_profile_text(os.path.join(settings.profile_src(self.name), "CLAUDE.md")).strip()
         return own == seed
 
     def session_instructions(self, settings, sandbox_notes, profile_on=True):
@@ -174,7 +195,7 @@ class ClaudeAdapter(Adapter):
         if not profile_on:
             return block
         md = os.path.join(settings.profile_src(self.name), "CLAUDE.md")
-        own = _NOTES_BLOCK.sub("", _read_text(md)).lstrip()
+        own = _NOTES_BLOCK.sub("", _read_profile_text(md)).lstrip()
         return block + ("\n" + own if own.strip() else "")
 
     def mcp_server(self, sess, setup, name, server):
@@ -343,9 +364,13 @@ ADAPTER = ClaudeAdapter(
     # CLAUDE_CONFIG_DIR at the state mount, and `commands/` seeded there has been the working mechanism
     # since step 1, so this is where Claude Code reads a user-level skill, sub-agent and command from in an
     # agentbox session. CLAUDE.md is generated per session (notes + the profile's own) and mounted here too.
+    # Every directory Claude Code loads from the config dir is here, so each one is the profile's or an empty
+    # read-only cover, never the writable state (review 30 Nov, #4, #5): `rules/**/*.md` is loaded as user
+    # memory by Claude Code 2.1.318, as CLAUDE.md is.
     profile_mounts={"skills": "/run/agentbox/claude/skills",
                     "agents": "/run/agentbox/claude/agents",
-                    "commands": "/run/agentbox/claude/commands"},
+                    "commands": "/run/agentbox/claude/commands",
+                    "rules": "/run/agentbox/claude/rules"},
     profile_copies=("settings.json",),
     instructions_name="CLAUDE.md",
     inbox_mount="/run/agentbox/claude/inbox",

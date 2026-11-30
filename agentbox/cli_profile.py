@@ -1,6 +1,7 @@
 """`ab profile` and `ab image`: the host-owned profile, the inbox it feeds, and the personal image layer (split out
 of cli.py; the parser scaffolding stays there)."""
 import os
+import shlex
 
 from . import adapters, registry
 from .cli_common import warn
@@ -42,6 +43,7 @@ def _inbox_rows(s, agent):
                          "registered": project in reg, "reviewed": bool(doc.get("reviewed")),
                          "added": doc.get("added", ""), "egress": doc.get("egress", ""),
                          "preset": doc.get("preset", ""), "session": doc.get("session", ""),
+                         "unverified": bool(doc.get("unverified")),
                          "content": profile.content_id(os.path.join(inbox, name)),
                          "link": _link_in(os.path.join(inbox, name))})
     return sorted(rows, key=lambda r: (r["added"], r["project"], r["name"]), reverse=True)
@@ -94,17 +96,36 @@ def cmd_profile_harvest(s, a):
             if any(r["link"] for r in same):
                 flags.append("HOLDS A SYMLINK or special file (promote refuses it): "
                              + next(r["link"] for r in same if r["link"]))
-            print(f"    {name}  [{content}]  {where}")
-            print(f"      added {same[0]['added'] or '?'}  preset {same[0]['preset'] or '?'}  "
-                  f"egress {same[0]['egress'] or '?'}  session {same[0]['session'] or '?'}")
+            if any(r["unverified"] for r in same):
+                flags.append("provenance from the item's own sidecar, which a session can write")
+            print(f"    {_shown(name)}  [{content}]  {_shown(where)}")
+            print(f"      added {_shown(same[0]['added']) or '?'}  preset {_shown(same[0]['preset']) or '?'}  "
+                  f"egress {_shown(same[0]['egress']) or '?'}  session {_shown(same[0]['session']) or '?'}")
             if flags:
-                print(f"      ** {'; '.join(flags)}")
-            print(f"      promote: ab profile promote {same[0]['project']}/{name} --as skills/{name}")
+                print(f"      ** {_shown('; '.join(flags))}")
+            print(_shown(f"      promote: ab profile promote {shlex.quote(same[0]['project'] + '/' + name)} "
+                         f"--as {shlex.quote('skills/' + name)}"))
         print()
     if total:
         print("Nothing above is loaded by any session. `promote` copies an item into the profile and commits "
               "it; `dismiss` marks it reviewed and leaves it where it is.")
     return 0
+
+
+def _shown(text):
+    """Agent-written text (an inbox item's name, its sidecar's fields) made safe for a terminal: every
+    non-printable character, escape sequences included, is shown as its escape (review 30 Nov, #15)."""
+    text = str(text if text is not None else "")
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
+
+
+def _origin(prof):
+    """The profile repository's `origin` URL, or "" when it has none (or is not a repository)."""
+    from . import profile
+    if not os.path.isdir(os.path.join(prof, ".git")):
+        return ""
+    p = profile._git(prof, "remote", "get-url", "origin", check=False)
+    return (p.stdout or "").strip() if p.returncode == 0 else ""
 
 
 def _find_item(s, agent, spec):
@@ -139,6 +160,26 @@ def cmd_profile_promote(s, a):
     if row["link"]:                   # refused before anything is copied: the copy would follow it (item 4)
         raise profile._link_refused(row["link"])
     dst = os.path.join(prof, dest)
+    origin = _origin(prof)
+    if origin:
+        # Review 30 Nov, #1: the live profile is a deployed clone of a profile repository, and `./build.sh deploy`
+        # refuses a clone that has diverged from it, so a commit here would block the next deploy. The item goes
+        # into the source repository instead, by the user.
+        q = shlex.quote
+        print(f"{prof} is a deployed clone of {origin}; agentbox does not commit there (the next "
+              "`./build.sh deploy` would refuse the diverged clone). Promote it in the profile repository:\n")
+        print(f"  cd <your clone of {origin}>")
+        print(f"  mkdir -p {q(os.path.dirname(dest) or '.')}")
+        print(f"  cp -R {q(src)} {q(dest)}")
+        print(f"  # check it: no symlinks, nothing you would not want every session to load")
+        print(f"  git add -- {q(dest)}")
+        what = f"profile: add {dest} (promoted from {row['project']}/{row['name']})"
+        print(f"  git commit -m {q(what)}")
+        print("  git push")
+        print("  ./build.sh deploy")
+        print(f"\nThen `ab profile dismiss {q(row['project'] + '/' + row['name'])} --agent {a.agent}` marks the "
+              "inbox copy reviewed.")
+        return 1
     if os.path.lexists(dst):
         raise AgentboxError(f"{dst} already exists; remove it or choose another --as")
     # The profile directory first: ensure_repo makes a repository only of a directory that exists, so on a
@@ -150,16 +191,26 @@ def cmd_profile_promote(s, a):
     msg = (f"profile: add {dest} (promoted from {row['project']}/{row['name']})\n\n"
            f"project: {row['project']}\nagent: {a.agent}\nsession: {doc.get('session', '?')}\n"
            f"added: {doc.get('added', '?')}\npreset: {doc.get('preset', '?')}\n"
-           f"egress: {doc.get('egress', '?')}\n")
+           f"egress: {doc.get('egress', '?')}\n"
+           + ("provenance: unverified (from the item's own sidecar, which a session can write)\n"
+              if doc.get("unverified") else ""))
     try:
-        if os.path.isdir(src):
-            shutil.copytree(src, dst, symlinks=False,
+        # Links are copied AS links and the copy is checked again (review 30 Nov, #15): the item is agent-written
+        # and can change between the check above and this copy, and a copy that followed a link planted in that
+        # window would publish its target.
+        if os.path.isdir(src) and not os.path.islink(src):
+            shutil.copytree(src, dst, symlinks=True,
                             ignore=shutil.ignore_patterns("*" + profile.SIDECAR))
         else:
-            shutil.copyfile(src, dst)
-        profile._git(prof, "add", "-A")
+            shutil.copyfile(src, dst, follow_symlinks=False)
+        link = _link_in(dst)
+        if link:
+            raise profile._link_refused(link)
+        # Only the promoted path is staged and committed (review 30 Nov, #2): `add -A` also committed whatever
+        # else was uncommitted in the profile, under this item's provenance.
+        profile._git(prof, "add", "--", dest)
         profile._git(prof, "-c", "user.name=agentbox", "-c", "user.email=agentbox@localhost",
-                     "commit", "-qm", msg)
+                     "commit", "-qm", msg, "--", dest)
     except BaseException:
         # An uncommitted copy would be loaded by every session with no history behind it (the profile reads
         # as dirty). Take it back out, and unstage it, so the profile is as it was.
@@ -235,8 +286,13 @@ def _profile_resolve(s, a, installer):
           + (f", {failed} could not be checked" if failed else "")
           + ". Git sources are compared with their default branch's HEAD, npm packages with `latest`.")
     if newer:
-        print(f"Nothing was changed. To move a pin, edit {path} (or the profile repo it comes from), "
-              f"then `ab profile install {a.agent}`.")
+        origin = _origin(s.profile_src(a.agent))
+        if origin:
+            print(f"Nothing was changed. To move a pin, edit plugins.toml in the profile repository ({origin}), "
+                  f"commit and push, `./build.sh deploy` there, then `ab profile install {a.agent}`. "
+                  f"{path} is its deployed copy; an edit there would make the next deploy refuse.")
+        else:
+            print(f"Nothing was changed. To move a pin, edit {path}, then `ab profile install {a.agent}`.")
     return 1 if failed else 0
 
 

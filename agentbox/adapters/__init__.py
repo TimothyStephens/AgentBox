@@ -18,8 +18,9 @@ class Adapter:
     approvals_off_args: list = field(default_factory=list)
     approvals_on_args: list = field(default_factory=list)
     proxy_url_env: list = field(default_factory=list)  # extra variables set to the session proxy's URL
-    # The host-owned profile (profile.py): {profile item -> container path it is mounted READ-ONLY at}, and
-    # the items that cannot be read-only and are copied into the per-project state instead.
+    # The host-owned profile (profile.py): {profile load DIRECTORY -> container path it is mounted READ-ONLY at;
+    # one the profile lacks gets an empty read-only cover there, so list every directory the agent loads from},
+    # and the items that cannot be read-only and are copied into the per-project state instead.
     profile_mounts: dict = field(default_factory=dict)
     profile_copies: tuple = ()
     instructions_name: str = ""        # the generated per-session instruction file, under state_mount

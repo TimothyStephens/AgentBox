@@ -135,8 +135,17 @@ def snapshot(settings, agent, src=None):
     for rel, full in _walk(src):
         out = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
-        shutil.copyfile(full, out)
-        shutil.copymode(full, out)
+        shutil.copyfile(full, out, follow_symlinks=False)
+        shutil.copymode(full, out, follow_symlinks=False)
+    # Named by the hash of what was COPIED (review 30 Nov, #15): the profile can change between the hash above
+    # and the copy, and a snapshot whose name is another content's hash would be reused for that content.
+    digest = tree_hash(tmp)
+    dst = os.path.join(base, digest)
+    if not digest or os.path.isdir(dst):
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not digest:
+            return None, ""
+        return dst, digest
     try:
         os.rename(tmp, dst)
     except OSError:
@@ -206,34 +215,89 @@ def sidecar_path(inbox, name):
     return os.path.join(inbox, name + SIDECAR)
 
 
-def read_sidecar(inbox, name):
+# Review 30 Nov, #14: the inbox and its sidecars are written by sessions (the inbox is mounted read-write), so a
+# sidecar is a claim, not a record. What the host decided -- the provenance it wrote at teardown, and the content
+# it saw when an item was reviewed -- lives in a ledger beside the agent's state dir, which no session mounts:
+# `<data>/projects/<project>/inbox-<agent>.json`. The sidecar is still written, for a person reading the inbox.
+
+def ledger_path(inbox):
+    """The host-only ledger for an inbox at `<project dir>/<agent>/inbox`."""
+    agent_dir = os.path.dirname(os.path.abspath(inbox))
+    return os.path.join(os.path.dirname(agent_dir), f"inbox-{os.path.basename(agent_dir)}.json")
+
+
+def _read_ledger(inbox):
     try:
-        with open(sidecar_path(inbox, name)) as f:
+        fd = os.open(ledger_path(inbox), os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as f:
             doc = json.load(f)
         return doc if isinstance(doc, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
+def read_sidecar(inbox, name):
+    """An item's provenance and review state, as the HOST recorded them.
+
+    From the ledger when it has the item; otherwise from the item's own sidecar, marked `unverified` and never
+    reviewed (a session can write a sidecar saying anything). `reviewed` holds only while the item's content is
+    what was reviewed: an item rewritten after review is unreviewed again."""
+    entry = _read_ledger(inbox).get(name)
+    if isinstance(entry, dict):
+        doc = dict(entry)
+    else:
+        try:
+            with open(sidecar_path(inbox, name)) as f:
+                doc = json.load(f)
+            doc = doc if isinstance(doc, dict) else {}
+        except (OSError, ValueError):
+            doc = {}
+        doc = {**doc, "unverified": bool(doc)}
+        doc.pop("reviewed_content", None)
+    seen = doc.get("reviewed_content")
+    doc["reviewed"] = bool(seen) and os.path.lexists(os.path.join(inbox, name)) and \
+        seen == content_id(os.path.join(inbox, name))
+    return doc
+
+
 def write_sidecar(inbox, name, doc):
-    write_private(sidecar_path(inbox, name), json.dumps(doc, indent=1, sort_keys=True))
+    """Record an item's provenance and review state in the host ledger (and its sidecar, for people). With
+    `reviewed` true, the item's current content is what is recorded as reviewed."""
+    doc = {k: v for k, v in doc.items() if k != "unverified"}
+    if doc.get("reviewed"):
+        doc["reviewed_content"] = content_id(os.path.join(inbox, name))
+    else:
+        doc.pop("reviewed_content", None)
+    ledger = _read_ledger(inbox)
+    ledger[name] = doc
+    write_private(ledger_path(inbox), json.dumps(ledger, indent=1, sort_keys=True))
+    side = sidecar_path(inbox, name)
+    if os.path.islink(side) or (os.path.lexists(side) and not os.path.isfile(side)):
+        if os.path.isdir(side) and not os.path.islink(side):
+            shutil.rmtree(side)
+        else:
+            os.unlink(side)
+    if os.path.isdir(inbox):
+        write_private(side, json.dumps(doc, indent=1, sort_keys=True))
 
 
 def record_new_items(settings, project, agent, before, *, session, preset, egress, now=None):
-    """Give every inbox item this session added a provenance sidecar, and return their names.
+    """Give every inbox item this session added a provenance record, and return their names.
 
     Written at teardown from the before/after difference, which is the only moment the host knows which
     items are new: nothing hooks the agent's individual writes. Provenance matters because an item is
     reviewed later, out of context -- and `egress` in particular says whether the session that produced it
-    could reach the whole internet."""
+    could reach the whole internet. A sidecar the session wrote itself for a new item is overwritten: only the
+    ledger's own earlier record (a second teardown of the same session) is kept."""
     inbox = settings.inbox_dir(project, agent)
     new = [n for n in items(inbox) if n not in set(before or ())]
+    ledger = _read_ledger(inbox)
     for name in new:
         doc = {"project": project, "agent": agent, "session": session, "preset": preset, "egress": egress,
                "added": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now or time.time())),
                "reviewed": False}
-        existing = read_sidecar(inbox, name)
-        if existing.get("added"):
+        existing = ledger.get(name)
+        if isinstance(existing, dict) and existing.get("added") and existing.get("session") == session:
             continue                        # a second teardown of the same session: keep the first record
         write_sidecar(inbox, name, doc)
     return new
@@ -250,21 +314,36 @@ def all_inboxes(settings, agent):
     return out
 
 
+def _hash_file(h, path):
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 16)
+            if not chunk:
+                break
+            h.update(chunk)
+
+
 def content_id(path):
-    """A hash of an inbox item's content, so two sessions that produced the same skill group together."""
+    """A hash of an inbox item's content, so two sessions that produced the same skill group together, and a
+    review is tied to the content it saw. Read in chunks (an inbox item can be large); links are not followed,
+    but a link's target text counts, so retargeting one changes the id."""
     h = hashlib.sha256()
+    if os.path.islink(path):
+        h.update(b"L" + os.readlink(path).encode())
+        return h.hexdigest()[:12]
     if os.path.isfile(path):
-        with open(path, "rb") as f:
-            h.update(f.read())
+        _hash_file(h, path)
         return h.hexdigest()[:12]
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         dirnames[:] = sorted(dirnames)
-        for fn in sorted(filenames):
+        for fn in sorted(filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]):
             full = os.path.join(dirpath, fn)
             h.update(os.path.relpath(full, path).encode() + b"\0")
-            if os.path.isfile(full) and not os.path.islink(full):
-                with open(full, "rb") as f:
-                    h.update(f.read())
+            if os.path.islink(full):
+                h.update(b"L" + os.readlink(full).encode() + b"\0")
+            elif os.path.isfile(full):
+                _hash_file(h, full)
+                h.update(b"\0")
     return h.hexdigest()[:12]
 
 
@@ -278,12 +357,13 @@ class Loaded:
         self.agent, self.src, self.dir, self.hash, self.commit = agent, src, dir, hash, commit
         self.dirty = dirty                          # the profile tree differs from its own last commit
         self.mounts = list(mounts)                  # (host src, container dst, read_only)
+        self.covers = []                            # the dsts among `mounts` that are empty covers
         self.notes = list(notes)
         self.off_reason = off_reason                # "flag" | "project" when the profile is not loaded
 
     @property
     def names(self):
-        return [os.path.basename(dst) for _src, dst, _ro in self.mounts]
+        return [os.path.basename(dst) for _src, dst, _ro in self.mounts if dst not in self.covers]
 
     @property
     def off(self):
@@ -371,7 +451,8 @@ def user_image_key(harness_id, recipe):
     """The tag a user layer built on THIS harness image from THIS recipe carries.
 
     Keyed on the harness image ID and the Containerfile, deliberately NOT on the profile hash: adding a
-    skill must not invalidate a built image, and a new harness image must. The image ID rather than the
+    skill must not invalidate a built image, and a new harness image must. The build context adds nothing:
+    `check_user_containerfile` refuses a COPY/ADD from it (review 30 Nov, #15). The image ID rather than the
     `:latest` tag it was built from, because that tag moves -- which is the entire staleness this exists to
     notice."""
     h = hashlib.sha256()
@@ -420,14 +501,39 @@ def check_user_containerfile(recipe):
     if not any(w == "ARG" and r.split("=")[0].strip() == "BASE" for w, r in before):
         raise AgentboxError(f"{CONTAINERFILE}: `ARG BASE` must be declared above the FROM that uses it, "
                             f"or ${{BASE}} is empty; {CONTRACT}")
+    for word, rest in ds[i + 1:]:
+        if word in ("COPY", "ADD") and _local_sources(word, rest):
+            raise AgentboxError(f"{CONTAINERFILE}: `{word} {rest[:60]}` copies from the build context. The "
+                                "context is the whole profile, and the built layer is reused as long as the "
+                                "harness and this file are unchanged (`user_image_key`), so an edit to a "
+                                "copied file would never reach the image. Put the content in the file "
+                                "(`COPY <<EOF`), fetch it with `ADD --checksum=... <url>`, or install it in a RUN")
     return ds
+
+
+def _local_sources(word, rest):
+    """The build-context sources of a COPY/ADD line ([] for a heredoc, a `--from=` copy, or ADD of URLs)."""
+    parts = rest.split()
+    flags = [p for p in parts if p.startswith("--")]
+    args = [p for p in parts if not p.startswith("--")]
+    if word == "COPY" and any(f.startswith("--from=") for f in flags):
+        return []
+    if args and args[0].startswith("["):
+        try:
+            args = json.loads(rest[rest.index("["):])
+        except ValueError:
+            return [rest]
+    srcs = [a for a in args[:-1] if not a.startswith("<<")]
+    if word == "ADD":
+        srcs = [a for a in srcs if not a.startswith(("https://", "http://", "git@"))]
+    return srcs
 
 
 def load_for_session(settings, adapter, *, out=None, off_reason=""):
     """Snapshot the agent's profile and work out what to mount read-only where.
 
-    `adapter.profile_mounts` maps a profile item to the container path the agent loads it from; an item the
-    profile does not have is simply not mounted. `adapter.profile_copies` are the exceptions that cannot be
+    `adapter.profile_mounts` maps a profile load DIRECTORY to the container path the agent loads it from; one
+    the profile does not have (or has empty) gets an empty read-only cover there instead (`empty_cover`). `adapter.profile_copies` are the exceptions that cannot be
     read-only (Claude Code writes its own settings.json), copied into the per-project state instead.
 
     With `off_reason` set (`ab session start --no-profile`, or `profile = "off"` on the project) nothing is read at
@@ -442,13 +548,31 @@ def load_for_session(settings, adapter, *, out=None, off_reason=""):
     dir, digest = snapshot(settings, adapter.name)
     commit, dirty = commit_state(src)
     loaded = Loaded(adapter.name, src, dir=dir, hash=digest, commit=commit, dirty=dirty)
-    if not dir:
-        return loaded
     for item, dst in sorted((adapter.profile_mounts or {}).items()):
-        path = os.path.join(dir, item)
-        if os.path.exists(path):
+        path = os.path.join(dir, item) if dir else ""
+        if path and os.path.exists(path):
             loaded.mounts.append((path, dst, True))
+        else:
+            # Review 30 Nov, #4: the snapshot holds files only, so a load directory the profile lacks, or has
+            # empty, used to get no mount at all -- and the agent then loaded that path from its writable
+            # per-project state, where one session could plant a sub-agent or command for every later one.
+            # Every load directory the adapter declares is therefore mounted: the profile's, or empty.
+            loaded.mounts.append((empty_cover(settings, adapter.name), dst, True))
+            loaded.covers.append(dst)
     return loaded
+
+
+def empty_cover(settings, agent):
+    """`<data>/profiles/<agent>/.empty`: an empty directory only the host writes, bind-mounted read-only over
+    each profile load directory the profile does not supply. Made afresh when anything is in it or it is not a
+    plain directory (gc sweeps only hash-named snapshots, so it is never removed under a session)."""
+    path = os.path.join(settings.profiles_dir, agent, ".empty")
+    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+        os.unlink(path)
+    elif os.path.isdir(path) and os.listdir(path):
+        shutil.rmtree(path)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
 
 
 def copy_into_state(settings, adapter, state_dir):

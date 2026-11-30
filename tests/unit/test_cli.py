@@ -386,7 +386,7 @@ class FailuresLeaveNothingHalfDone(SettingsCase):
         real = profile._git
 
         def failing(src, *args, **kw):
-            if "commit" in args and "-qm" in args and "profile: add" in args[-1]:
+            if "commit" in args and "-qm" in args and any("profile: add" in str(x) for x in args):
                 raise E("git commit failed (simulated)")
             return real(src, *args, **kw)
         with mock.patch.object(profile, "_git", failing):

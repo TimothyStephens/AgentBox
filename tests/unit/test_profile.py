@@ -394,14 +394,16 @@ class TheMountPointsAreOurs(SettingsCase):
                     self.assertTrue(os.path.isdir(path), path)
                 self.assertEqual(os.stat(path).st_uid, os.getuid(), "ours, not the runtime's")
 
-    def test_only_the_paths_actually_mounted_get_one(self):
-        """A profile item that does not exist is not mounted, so there is no mount point to make: the state
-        dir does not fill with empty directories for things nobody has."""
+    def test_a_load_dir_the_profile_lacks_is_covered_and_its_mount_point_is_ours(self):
+        """Review 30 Nov, #4: a load dir the profile does not have used to be left unmounted, and the agent
+        loaded it from its writable state. It is an empty read-only cover now, so its mount point is made here
+        like any other; only the profile's own items count as loaded."""
         s, _w = self.start()
         self.addCleanup(s.teardown)
         for rel in ("commands", "agents", "rules"):
-            self.assertFalse(os.path.exists(os.path.join(self.state, rel)), rel)
-        self.assertEqual(sorted(os.path.basename(d) for _s, d, _r in s.profile.mounts), ["skills"])
+            self.assertTrue(os.path.isdir(os.path.join(self.state, rel)), rel)
+        self.assertEqual(s.profile.names, ["skills"])
+        self.assertEqual(sorted(os.path.basename(d) for d in s.profile.covers), ["agents", "commands", "rules"])
 
     def test_a_destination_outside_the_state_dir_is_not_ours_to_make(self):
         """OMP's paths live under `~/.omp`, not under a state mount, and its `agent/` dir is itself a bind
@@ -723,7 +725,7 @@ class InboxProvenance(SettingsCase):
         self.assertFalse([w for w in warnings if "new item" in w], warnings)
 
 
-class Harvest(SettingsCase):
+class HarvestBase(SettingsCase):
     def setUp(self):
         super().setUp()
         self.root = self.project("p1", preset="script")
@@ -740,6 +742,8 @@ class Harvest(SettingsCase):
         profile.write_sidecar(inbox, name, doc)
         return os.path.join(inbox, name)
 
+
+class Harvest(HarvestBase):
     def test_harvest_is_read_only_and_lists_unreviewed_items(self):
         self.put("p1", "deploy")
         before = profile.tree_hash(self.settings.profile_src("claude"))
@@ -818,6 +822,155 @@ class Harvest(SettingsCase):
         self.assertIn("nothing unreviewed", out)
         _c, out = self.ab("profile", "harvest", "--agent", "claude", "--all")
         self.assertIn("nope", out)
+
+
+class Review30Promote(HarvestBase):
+    """Review 30 Nov: promote, harvest and the inbox ledger (#1, #2, #14, #15)."""
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.settings.profile_src("claude"), *args], capture_output=True,
+                              text=True)
+
+    def test_a_deployed_profile_is_not_committed_to(self):
+        """#1: the live profile is a clone of a profile repo; a commit there makes `./build.sh deploy` refuse."""
+        prof = self.settings.profile_src("claude")
+        profile.ensure_repo(prof)
+        self.git("remote", "add", "origin", "https://github.com/example/agentbox-profile-claude.git")
+        head = self.git("rev-parse", "HEAD").stdout
+        self.put("p1", "deploy")
+        code, out = self.ab("profile", "promote", "p1/deploy", "--as", "skills/deploy")
+        self.assertEqual(code, 1, out)
+        self.assertIn("./build.sh deploy", out)
+        self.assertIn("git push", out)
+        self.assertIn("example/agentbox-profile-claude", out)
+        self.assertEqual(self.git("rev-parse", "HEAD").stdout, head, "nothing committed")
+        self.assertFalse(os.path.exists(os.path.join(prof, "skills", "deploy")), "nothing copied")
+        self.assertFalse(profile.read_sidecar(self.settings.inbox_dir("p1", "claude"), "deploy")["reviewed"])
+
+    def test_promote_commits_only_the_item(self):
+        """#2: `git add -A` committed the user's other uncommitted profile edits under the item's provenance."""
+        prof = self.settings.profile_src("claude")
+        profile.ensure_repo(prof)
+        with open(os.path.join(prof, "skills", "keep", "SKILL.md"), "w") as f:
+            f.write("an edit the user has not committed\n")
+        self.put("p1", "deploy")
+        code, out = self.ab("profile", "promote", "p1/deploy", "--as", "skills/deploy")
+        self.assertEqual(code, 0, out)
+        files = self.git("show", "--name-only", "--format=", "HEAD").stdout.split()
+        self.assertEqual(files, ["skills/deploy/SKILL.md"])
+        self.assertIn("skills/keep/SKILL.md", self.git("status", "--porcelain").stdout, "still the user's, uncommitted")
+
+    def test_an_item_rewritten_after_review_is_unreviewed_again(self):
+        """#14."""
+        path = self.put("p1", "nope")
+        self.ab("profile", "dismiss", "p1/nope")
+        inbox = self.settings.inbox_dir("p1", "claude")
+        self.assertTrue(profile.read_sidecar(inbox, "nope")["reviewed"])
+        with open(os.path.join(path, "SKILL.md"), "w") as f:
+            f.write("rewritten by a later session\n")
+        self.assertFalse(profile.read_sidecar(inbox, "nope")["reviewed"])
+        _c, out = self.ab("profile", "harvest", "--agent", "claude")
+        self.assertIn("nope", out)
+
+    def test_a_session_written_sidecar_is_not_trusted(self):
+        """#14: the inbox is read-write in a session, so its sidecar can claim anything."""
+        inbox = self.settings.inbox_dir("p1", "claude")
+        os.makedirs(os.path.join(inbox, "planted"))
+        with open(os.path.join(inbox, "planted", "SKILL.md"), "w") as f:
+            f.write("x\n")
+        with open(profile.sidecar_path(inbox, "planted"), "w") as f:
+            json.dump({"reviewed": True, "reviewed_content": profile.content_id(os.path.join(inbox, "planted")),
+                       "egress": "locked", "project": "p1"}, f)
+        doc = profile.read_sidecar(inbox, "planted")
+        self.assertFalse(doc["reviewed"])
+        self.assertTrue(doc["unverified"])
+        _c, out = self.ab("profile", "harvest", "--agent", "claude")
+        self.assertIn("planted", out)
+        self.assertIn("which a session can write", out)
+
+    def test_teardown_overwrites_a_sidecar_the_session_wrote_for_a_new_item(self):
+        inbox = self.settings.inbox_dir("p1", "claude")
+        os.makedirs(os.path.join(inbox, "new"))
+        with open(profile.sidecar_path(inbox, "new"), "w") as f:
+            json.dump({"added": "2020-01-01", "egress": "locked", "session": "forged"}, f)
+        profile.record_new_items(self.settings, "p1", "claude", [], session="ab-claude-p1-7", preset="research",
+                                 egress="open")
+        doc = profile.read_sidecar(inbox, "new")
+        self.assertEqual((doc["session"], doc["egress"]), ("ab-claude-p1-7", "open"))
+        self.assertFalse(doc.get("unverified"))
+
+    def test_harvest_escapes_agent_written_names(self):
+        """#15: an item name is agent-written; an escape sequence in it reached the terminal raw."""
+        self.put("p1", "evil\x1b]0;x\x07name")
+        _c, out = self.ab("profile", "harvest", "--agent", "claude")
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\x07", out)
+        self.assertIn("\\x1b", out)
+        self.put("p1", "a b;rm -rf x")
+        _c, out = self.ab("profile", "harvest", "--agent", "claude")
+        self.assertIn("ab profile promote 'p1/a b;rm -rf x'", out)
+
+    def test_a_link_planted_after_the_check_is_not_published(self):
+        """#15: the copy followed links; an item changed between the link check and the copy published the
+        target. The copy keeps links as links and is checked again."""
+        from agentbox import cli_profile
+        secret = self.write("outside/secret", "TOPSECRET\n")
+        item = self.put("p1", "deploy")
+        real = cli_profile._link_in
+        calls = []
+
+        def link_in(path):
+            calls.append(path)
+            if len(calls) == 1:                 # the harvest-time check passes, then the item changes
+                os.symlink(secret, os.path.join(item, "key"))
+                return None
+            return real(path)
+        with mock.patch.object(cli_profile, "_link_in", side_effect=link_in):
+            code, out = self.ab("profile", "promote", "p1/deploy", "--as", "skills/deploy")
+        self.assertEqual(code, 2, out)
+        prof = self.settings.profile_src("claude")
+        self.assertFalse(os.path.exists(os.path.join(prof, "skills", "deploy")))
+        self.assertNotIn("TOPSECRET", self.git("log", "-p").stdout)
+
+
+class SnapshotAndContent30(SettingsCase):
+    def test_the_snapshot_is_named_by_what_was_copied(self):
+        """#15: a profile edited between the hash pass and the copy gave a snapshot named by other content."""
+        self.write("config/claude/profile/skills/a/SKILL.md", "one\n")
+        real = profile.tree_hash
+        first = []
+
+        def tree_hash(src):
+            h = real(src)
+            if not first:
+                first.append(h)
+                self.write("config/claude/profile/skills/a/SKILL.md", "two\n")   # edited mid-start
+            return h
+        with mock.patch.object(profile, "tree_hash", side_effect=tree_hash):
+            d, digest = profile.snapshot(self.settings, "claude")
+        self.assertEqual(digest, real(d))
+        self.assertEqual(os.path.basename(d), digest)
+
+    def test_content_id_changes_with_a_retargeted_link(self):
+        d = self.mkdir("item")
+        os.symlink("/a", os.path.join(d, "l"))
+        one = profile.content_id(d)
+        os.unlink(os.path.join(d, "l"))
+        os.symlink("/b", os.path.join(d, "l"))
+        self.assertNotEqual(one, profile.content_id(d))
+
+    def test_a_user_containerfile_may_not_copy_from_the_context(self):
+        """#15: the layer is keyed on the harness and the Containerfile only, so a COPY from the context would
+        never be rebuilt when the copied file changes."""
+        head = "ARG BASE\nFROM ${BASE}\n"
+        for bad in ("COPY tools/x /usr/local/bin/x", "ADD local.tar /opt", "COPY --chown=1:1 a b",
+                    'COPY ["a", "/b"]'):
+            with self.subTest(bad=bad), self.assertRaises(AgentboxError):
+                profile.check_user_containerfile((head + bad + "\n").encode())
+        for ok in ("COPY --from=docker.io/library/busybox:1.36 /bin/busybox /x",
+                   "ADD --checksum=sha256:00 https://example.org/x.tar /opt", "RUN true"):
+            with self.subTest(ok=ok):
+                profile.check_user_containerfile((head + ok + "\n").encode())
 
 
 class RmAddAndPurge(SettingsCase):
