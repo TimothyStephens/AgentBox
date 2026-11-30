@@ -4151,3 +4151,15 @@ label (nit).
   runs. Counted against the container's memory limit like `/tmp`.
 - **Unverified on host:** that podman 5.7.0 lets the user tmpfs replace its own `/dev/shm` under `--read-only`.
   Check: `make itest` (`tests.integration.test_step1_core`, `test_dev_shm_is_a_small_writable_noexec_tmpfs`).
+
+## 30 Nov 2026: the launcher runs a pinned interpreter with the current directory off sys.path (review 30 Nov, #3)
+
+- **What:** `make install` writes `exec env PYTHONPATH=<checkout> <the interpreter it ran under> -P -s -m agentbox`
+  (absolute path; refuses below Python 3.11). An inherited `PYTHONPATH` is no longer appended. It also warns when
+  the checkout is inside a registered project's grant (root or `data_rw`).
+- **Why:** `python3 -m` puts the current directory first on `sys.path`, and `ab` is run from inside grants agents
+  write: a `json.py`, `types.py` or `queue.py` an agent left in a project root ran on the host, as the user, at the
+  next `ab` (checked 30 Nov: a planted `json.py` ran under the old launcher). `-P` drops that entry, `-s` the user
+  site dir; an inherited `PYTHONPATH` with an empty entry would have put the current directory back. The warning
+  covers the other half: a checkout inside a grant means a session's uncommitted launcher edits run on the host.
+- **Re-run `make install`** after this (and after changing the Python the launcher should use).

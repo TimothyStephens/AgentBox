@@ -3,18 +3,47 @@
 Writes <bindir>/agentbox (a two-line shell launcher for this checkout, marked as ours) and <bindir>/ab, a
 symlink to it. It never overwrites an `ab` or `agentbox` that is not ours (ApacheBench installs `ab`), and
 it says when another `ab` earlier on PATH would shadow ours, or ours would shadow one later on PATH.
+
+The launcher runs the interpreter `make install` ran under, by absolute path, as `python -P -s -m agentbox` with
+PYTHONPATH set to the checkout alone (review 30 Nov, #3). `python3 -m` puts the CURRENT DIRECTORY first on
+sys.path, and `ab` is run from inside grants an agent writes: a `json.py` or `queue.py` an agent left in the
+project root ran on the host as the user at the next `ab`. `-P` drops that entry, `-s` the user site-packages
+dir, and an inherited PYTHONPATH (whose empty entry also means the current directory) is not carried over.
 """
 import argparse
 import os
+import shlex
 import shutil
 import sys
 
 MARKER = "# agentbox launcher, installed by `make install`"
 
 
-def launcher(repo):
+def launcher(repo, python=None):
+    python = python or sys.executable
     return (f"#!/bin/sh\n{MARKER} from {repo}\n"
-            f'exec env PYTHONPATH="{repo}${{PYTHONPATH:+:$PYTHONPATH}}" python3 -m agentbox "$@"\n')
+            f"exec env PYTHONPATH={shlex.quote(repo)} {shlex.quote(python)} -P -s -m agentbox \"$@\"\n")
+
+
+def grants_holding(repo, registry_path):
+    """[(project, grant)] for each registered project whose grant (root, data_rw) holds the checkout. A session
+    of such a project can edit the launcher, and its uncommitted edits run on the host at the next `ab`. Never
+    raises: an unreadable registry is a missing note, not a failed install."""
+    try:
+        from . import registry
+        projects = registry.load(registry_path)
+    except Exception:
+        return []
+    real = os.path.realpath(repo)
+    out = []
+    for name, entry in sorted(projects.items()):
+        grants = [entry.get("root")] + list(entry.get("data_rw") or [])
+        for g in grants:
+            if isinstance(g, str) and g:
+                gr = os.path.realpath(os.path.expanduser(g))
+                if real == gr or real.startswith(gr.rstrip("/") + "/"):
+                    out.append((name, g))
+    return out
 
 
 def ours(path, bindir):
@@ -29,12 +58,16 @@ def ours(path, bindir):
         return False
 
 
-def install(bindir, repo, out=sys.stdout, path_env=None):
+def install(bindir, repo, out=sys.stdout, path_env=None, python=None, registry_path=None):
     if os.environ.get("AGENTBOX_SESSION"):
         # Host-only: inside a session ~/.local/bin is a throwaway home, so an install would only look done.
         raise SystemExit(f"host-only target; run on the host (this is agentbox session "
                          f"{os.environ['AGENTBOX_SESSION']})")
     bindir, repo = os.path.abspath(os.path.expanduser(bindir)), os.path.abspath(repo)
+    python = os.path.abspath(python or sys.executable)
+    if sys.version_info < (3, 11) and python == os.path.abspath(sys.executable):
+        raise SystemExit(f"{python} is Python {sys.version.split()[0]}; agentbox needs 3.11 or later "
+                         "(tomllib, and `-P` to keep the current directory off sys.path)")
     target, alias = os.path.join(bindir, "agentbox"), os.path.join(bindir, "ab")
     for p in (target, alias):
         if os.path.lexists(p) and not ours(p, bindir):
@@ -44,14 +77,25 @@ def install(bindir, repo, out=sys.stdout, path_env=None):
     os.makedirs(bindir, exist_ok=True)
     tmp = target + ".new"
     with open(tmp, "w") as f:
-        f.write(launcher(repo))
+        f.write(launcher(repo, python))
     os.chmod(tmp, 0o755)
     os.replace(tmp, target)
     if not os.path.islink(alias):
         if os.path.lexists(alias):
             os.unlink(alias)                     # our own old copy
         os.symlink("agentbox", alias)
-    print(f"installed {target} and {alias} -> agentbox (running {repo})", file=out)
+    print(f"installed {target} and {alias} -> agentbox (running {repo} with {python})", file=out)
+    if registry_path is None:
+        try:
+            from . import config
+            registry_path = config.load().registry_path
+        except Exception:
+            registry_path = ""
+    for name, grant in grants_holding(repo, registry_path) if registry_path else []:
+        print(f"WARNING: {repo} is inside the grant {grant} of project {name!r}. A session of that project can "
+              "edit this checkout, and whatever it leaves there, committed or not, runs on the host the next "
+              "time you run `ab`. Install from a checkout no project's grant holds (a clone you pull into).",
+              file=out)
     path_env = os.environ.get("PATH", "") if path_env is None else path_env
     dirs = [os.path.abspath(os.path.expanduser(d)) for d in path_env.split(os.pathsep) if d]
     if bindir not in dirs:

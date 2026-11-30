@@ -20,10 +20,56 @@ class Install(TempCase):
         self.addCleanup(patcher.stop)
         os.environ.pop("AGENTBOX_SESSION", None)
 
-    def run_install(self, bindir, path_env=None):
+    def run_install(self, bindir, path_env=None, registry_path=None):
         out = io.StringIO()
-        install.install(bindir, REPO, out=out, path_env=path_env if path_env is not None else bindir)
+        install.install(bindir, REPO, out=out, path_env=path_env if path_env is not None else bindir,
+                        registry_path=registry_path or os.path.join(self.tmp, "no-registry.toml"))
         return out.getvalue()
+
+    def test_a_module_in_the_current_directory_does_not_run(self):
+        """Review 30 Nov, #3: `python3 -m agentbox` put the current directory first on sys.path, and `ab` runs
+        from inside grants an agent writes, so an agent's `json.py` ran on the host at the next `ab`."""
+        b = self.mkdir("bin")
+        self.run_install(b)
+        cwd = self.mkdir("grant")
+        marker = os.path.join(self.tmp, "PLANTED-RAN")
+        for mod in ("json", "types", "queue", "argparse", "agentbox"):
+            body = f"open({marker!r}, 'w').write({mod!r})\n"
+            if mod == "agentbox":
+                os.makedirs(os.path.join(cwd, "agentbox"), exist_ok=True)
+                with open(os.path.join(cwd, "agentbox", "__init__.py"), "w") as f:
+                    f.write(body)
+                with open(os.path.join(cwd, "agentbox", "__main__.py"), "w") as f:
+                    f.write(body)
+            else:
+                with open(os.path.join(cwd, mod + ".py"), "w") as f:
+                    f.write(body)
+        for pp in ("", ":", cwd):           # an inherited PYTHONPATH (an empty entry is the cwd) is not used
+            with self.subTest(PYTHONPATH=pp):
+                p = subprocess.run([os.path.join(b, "ab"), "--help"], capture_output=True, text=True, cwd=cwd,
+                                   env=dict(os.environ, PYTHONPATH=pp))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertFalse(os.path.exists(marker), "a module planted in the current directory ran")
+
+    def test_launcher_names_the_interpreter_and_isolates_it(self):
+        text = install.launcher("/r e/po", "/usr/bin/python3.12")
+        self.assertIn("/usr/bin/python3.12 -P -s -m agentbox", text)
+        self.assertIn("PYTHONPATH='/r e/po' ", text)
+        self.assertNotIn("$PYTHONPATH", text)
+
+    def test_warns_when_a_grant_holds_the_checkout(self):
+        b = self.mkdir("bin")
+        reg = os.path.join(self.tmp, "projects.toml")
+        parent = os.path.dirname(REPO)
+        with open(reg, "w") as f:
+            f.write(f'[project.dev]\nroot = "{parent}"\n\n[project.other]\nroot = "{self.tmp}"\n')
+        out = self.run_install(b, registry_path=reg)
+        self.assertIn("WARNING", out)
+        self.assertIn("'dev'", out)
+        self.assertNotIn("'other'", out)
+        with open(reg, "w") as f:
+            f.write(f'[project.other]\nroot = "{self.tmp}"\n')
+        self.assertNotIn("WARNING", self.run_install(b, registry_path=reg))
 
     def test_refuses_inside_a_session(self):
         """`make install` writes into the user's ~/.local/bin: a host-only action. Inside an agentbox session
