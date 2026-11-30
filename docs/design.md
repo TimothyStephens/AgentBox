@@ -147,7 +147,7 @@ Applied to every session; no adapter or profile can override it.
 - `--cap-drop=ALL`, `--security-opt=no-new-privileges`, podman's default seccomp profile.
 - `--http-proxy=false`: podman's default copies the host's proxy variables (`ftp_proxy`, `no_proxy`, ...) into the container; the session sets its own.
 - Never `--privileged`, never `seccomp=unconfined` or `apparmor=unconfined`, never `--network=host`.
-- Read-only root filesystem with tmpfs for `/tmp`; PID and memory limits.
+- Read-only root filesystem with tmpfs for `/tmp`, and a 64 MB writable, noexec tmpfs at `/dev/shm` (POSIX shared memory for Python's multiprocessing and the like; decisions.md, 30 Nov 2026); PID and memory limits.
 - `--userns=keep-id`, so the agent runs as `vmuser` and written files stay owned by `vmuser`; `HOME` is a tmpfs at the host home path.
 - Limits: `--memory=4g --memory-swap=4g --cpus=3 --pids-limit=4096 --oom-score-adj=500` (sized from the host's RAM and cores). The OOM score makes the kernel kill agent containers before live services (host-wide, 500 is worth about 17 GB of RAM plus swap); containers the gate creates get 1000, so inside the slice a dev stack dies before the agent unless the agent uses more than 2.2 GB beyond it (see decisions.md).
 - Every agentbox container, including the ones the gate creates for the agent, runs under `--cgroup-parent=agentbox.slice`, one kernel-enforced memory, swap and task cap for all sessions together (`deploy/agentbox.slice`, installed with `make install-slice`).

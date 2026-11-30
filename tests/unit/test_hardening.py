@@ -170,5 +170,29 @@ class MaskFile(unittest.TestCase):
                             mask_file="/run/s/mask-empty")
 
 
+class DevShm(unittest.TestCase):
+    """30 Nov 2026: `--read-only` with `--read-only-tmpfs=false` left podman's /dev/shm read-only, and Python's
+    multiprocessing (Lock, Queue, Pool) failed with EROFS in every session. The fixed flags now mount a small
+    writable tmpfs there, and the audit accepts that one spec and no other /dev tmpfs."""
+
+    def test_fixed_flags_mount_a_capped_noexec_shm(self):
+        f = hardening.fixed_flags(S, cgroup_parent="")
+        shm = [o for o in f if o.startswith("--tmpfs=/dev/shm:")]
+        self.assertEqual(len(shm), 1, f)
+        opts = shm[0].split(":", 1)[1].split(",")
+        for want in ("rw", "nosuid", "nodev", "noexec", "size=64m", "notmpcopyup"):
+            self.assertIn(want, opts)
+        self.assertTrue(audit(base()))
+
+    def test_only_the_fixed_shm_spec_passes(self):
+        for bad in ("--tmpfs=/dev/shm:rw,nosuid,nodev,size=64m,notmpcopyup",          # executable
+                    "--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=8g,notmpcopyup",     # larger
+                    "--tmpfs=/dev/shm:rw,notmpcopyup", "--tmpfs=/dev/shm",
+                    "--tmpfs=/dev/mqueue:rw,nosuid,nodev,noexec,size=64m,notmpcopyup",
+                    "--tmpfs=/dev:rw,nosuid,noexec,notmpcopyup"):
+            with self.subTest(bad=bad), self.assertRaises(AgentboxError):
+                audit(base([bad]))
+
+
 if __name__ == "__main__":
     unittest.main()

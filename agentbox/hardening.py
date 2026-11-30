@@ -15,6 +15,13 @@ from .fsutil import inside
 # gate configs cannot drift (review 21 Nov, #29). Not a setting: a project's own knob is `build_memory`.
 GATE_LIMITS = {"memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096}
 
+# /dev/shm, writable and small (30 Nov 2026, decisions.md). `--read-only` with `--read-only-tmpfs=false` leaves
+# podman's own /dev/shm mounted READ-ONLY, so every POSIX semaphore and shared-memory segment failed: Python's
+# multiprocessing (Lock, Queue, Pool, ProcessPoolExecutor) raised EROFS in every session. This one tmpfs is the
+# exception to "no tmpfs but /tmp and the agent's home": capped (64 MB is podman's default --shm-size), nosuid,
+# nodev and noexec, so it holds shared memory and nothing that runs. The audit accepts exactly this spec.
+SHM_TMPFS = "--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=64m,notmpcopyup"
+
 
 def fixed_flags(settings, *, cgroup_parent):
     flags = [
@@ -23,6 +30,7 @@ def fixed_flags(settings, *, cgroup_parent):
         "--read-only",
         "--read-only-tmpfs=false",
         "--tmpfs=/tmp:rw,nosuid,nodev,mode=1777,notmpcopyup",
+        SHM_TMPFS,
         "--userns=keep-id",
         # podman copies the HOST's http_proxy/https_proxy/no_proxy into every container by default; the
         # session sets its own proxy variables explicitly (start_infra), so the host's must not come along
@@ -106,6 +114,12 @@ def audit(argv, *, allowed_mount_srcs, allowed_mount_dsts, networks, tmpfs_dirs=
             _audit_mount(o[len("--mount="):], allowed_mount_srcs, allowed_mount_dsts, allowed_sockets, mask_file)
         if o.startswith("--tmpfs="):
             dst, _, tmpfs_opts = o[len("--tmpfs="):].partition(":")
+            if os.path.normpath(dst) == "/dev/shm" or dst.startswith("/dev/"):
+                # The one tmpfs outside the caller's dirs, and only as fixed_flags writes it: not larger, not
+                # executable, not with devices or setuid.
+                if o != SHM_TMPFS:
+                    raise AgentboxError(f"audit: {o} is not the fixed /dev/shm ({SHM_TMPFS})")
+                continue
             if dst not in tmpfs_dirs:
                 raise AgentboxError(f"audit: unexpected tmpfs {o}")
             if "notmpcopyup" not in tmpfs_opts.split(","):

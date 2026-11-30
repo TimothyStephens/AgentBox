@@ -4137,3 +4137,17 @@ omp-live` on the host). The Claude image is unchanged (its postinstall places th
 INSTALL.md, RUNTIME.md, progress.md, TODO.md and design.md's command table now match the code (#15, #29); restart
 `always` is the intended policy (18 Nov), the doc was wrong. The Makefile version-label check fails on an empty
 label (nit).
+
+## 30 Nov 2026: /dev/shm is a small writable tmpfs (review 30 Nov, launcher #9)
+
+- **What:** every container built from `hardening.fixed_flags` (sessions, `ab profile install`, the deploy runner)
+  gets `--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=64m,notmpcopyup` (`hardening.SHM_TMPFS`). The audit accepts a
+  tmpfs on `/dev/shm` only in exactly that spec, and no other tmpfs under `/dev`.
+- **Why:** `--read-only` with `--read-only-tmpfs=false` leaves podman's own `/dev/shm` mounted read-only. Checked
+  inside a session on 30 Nov: `shm on /dev/shm type tmpfs (ro,...,size=64000k)`, and `multiprocessing.Lock()` failed
+  with `OSError: [Errno 30] Read-only file system`, so Python's Lock, Queue, Pool and ProcessPoolExecutor broke in
+  every session. A writable shm adds no reach outside the container: it is private to the container's IPC
+  namespace (`--ipc` stays forbidden), capped at podman's default size, and noexec/nosuid/nodev, so nothing on it
+  runs. Counted against the container's memory limit like `/tmp`.
+- **Unverified on host:** that podman 5.7.0 lets the user tmpfs replace its own `/dev/shm` under `--read-only`.
+  Check: `make itest` (`tests.integration.test_step1_core`, `test_dev_shm_is_a_small_writable_noexec_tmpfs`).

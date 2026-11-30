@@ -64,6 +64,18 @@ class Step1(unittest.TestCase):
         self.assertIn(os.path.join(ENV.projects, "p2"), lines)
         self.assertNotIn(FAKE_TOKEN, p.stdout + p.stderr)
 
+    def test_dev_shm_is_a_small_writable_noexec_tmpfs(self):
+        """30 Nov 2026: /dev/shm was read-only, so Python's multiprocessing failed in every session."""
+        p = ENV.ab("session", "start", "claude", "p2", "--shell", "--no-tty", "--",
+                   "-c", "python3 -I -c 'import multiprocessing as m; m.Lock(); q=m.Queue(); q.put(1); "
+                         "print(\"MP_OK\", q.get())'; grep ' /dev/shm ' /proc/mounts", timeout=300)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("MP_OK 1", p.stdout)
+        line = next(x for x in p.stdout.splitlines() if " /dev/shm " in x)
+        opts = line.split()[3].split(",")
+        for want in ("rw", "nosuid", "nodev", "noexec"):
+            self.assertIn(want, opts, line)
+
     def test_agent_can_commit(self):
         root = os.path.join(ENV.projects, "p2")
         p = ENV.ab("session", "start", "claude", "p2", "--shell", "--no-tty", "--",
