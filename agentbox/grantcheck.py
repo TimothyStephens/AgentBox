@@ -271,17 +271,22 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
     # The config escape check runs over every git dir the plan's covers consider (mounts.find_git_dirs): bare
     # repos, separate git dirs and `.git/modules/*` too, which git_overlays leaves to this scan. Only `<dir>/.git`
     # was checked here before (review 21 Nov, #6). find_git_dirs reads the same Tree, so no directory is listed
-    # twice. Each git dir is checked once, by the grant it lies in.
+    # twice. Each git dir is checked by the grant it lies in.
     work_trees = {}
     git_dirs = {}
+    unreadable = {}
     for g in all_grants:
-        try:
-            git_dirs[g] = mounts.find_git_dirs(g, tree=tree, work_trees=work_trees)[0]
-        except AgentboxError as e:       # an unreadable `.git` file: mounts.plan refuses a writable grant first
-            warn.add(f"{e}; its git config was not checked")
+        # An unreadable `.git` file is a finding of its own, and the walk goes on: one used to turn the whole
+        # grant's escape check into a warning (review 23 Nov, #12). mounts.plan refuses a writable grant first.
+        errs = []
+        git_dirs[g] = mounts.find_git_dirs(g, tree=tree, work_trees=work_trees, errors=errs)[0]
+        unreadable[g] = errs
 
     def config_escapes(grant, found):
         real_grant = os.path.realpath(grant)
+        for path, text in unreadable.get(real_grant, ()):
+            # it may name a git dir whose config names a writable path: refused wherever a writable grant exists
+            (blocking if found is blocking or rw_grants else found)[text] = f"gitfile:{path}"
         for gd in sorted(git_dirs.get(real_grant, ())):
             if not inside(gd, real_grant):
                 continue

@@ -417,6 +417,29 @@ class GitConfigInReadOnlyGrant(TempCase):
             mounts.plan(root=self.ref)
         self.assertIn(cfg, str(cm.exception))
 
+    def test_a_worktree_in_the_root_does_not_hide_the_read_only_repos_config(self):
+        """Review 23 Nov, #5: a linked worktree in the writable root put the read-only repo's git dirs into the
+        writable walk's set, and `g in git_dirs` then skipped the read-only pass, so a hooksPath into the root
+        named by the read-only repo's config went uncovered (and real git ran a hook planted there)."""
+        hooks = self.mkdir("proj", ".githooks")
+        self.cfg("core.hooksPath", hooks)
+        subprocess.run(["git", "-C", self.ref, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        subprocess.run(["git", "-C", self.ref, "worktree", "add", "-q", os.path.join(self.root, "wt")], check=True)
+        m = self.dsts(mounts.plan(root=self.root, data_ro=[self.ref]))
+        self.assertIn(hooks, m)
+        self.assertTrue(m[hooks].ro)
+
+    def test_a_checkout_in_the_root_with_its_git_dir_in_the_read_only_grant(self):
+        """The same with `--separate-git-dir`: the checkout in the root, its git dir in the read-only grant."""
+        sep = os.path.join(self.ref, "sep.git")
+        subprocess.run(["git", "init", "-q", "--separate-git-dir", sep, os.path.join(self.root, "co")], check=True)
+        hooks = self.mkdir("proj", "hooks2")
+        subprocess.run(["git", "--git-dir", sep, "config", "core.hooksPath", hooks], check=True)
+        m = self.dsts(mounts.plan(root=self.root, data_ro=[self.ref]))
+        self.assertIn(hooks, m)
+        self.assertTrue(m[hooks].ro)
+
     def test_with_no_writable_grant_it_is_not_read(self):
         """A read-only root and nothing writable: there is no path in a writable grant it could name."""
         with open(os.path.join(self.ref, ".git", "config"), "a") as f:

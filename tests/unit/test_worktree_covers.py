@@ -63,5 +63,17 @@ class WorktreeCovers(TempCase):
         self.assertIn(os.path.join(self.root, ".git", "hooks"), self.ro_dsts(p), "the common hooks stay covered")
 
 
+    def test_a_relative_hooks_path_is_covered_in_each_linked_worktree(self):
+        """Review 23 Nov, #15: git in a linked worktree resolves the common config's relative `core.hooksPath`
+        against that worktree (checked with git 2.x: `.husky` ran `<wt>/.husky/pre-commit`), so the cover in the
+        main checkout alone left the worktree's hooks writable, while decisions.md said linked worktrees were
+        handled."""
+        self.git("-C", self.root, "config", "core.hooksPath", ".husky")
+        p = mounts.plan(root=self.root)
+        for work in (self.root, os.path.join(self.root, "wt")):
+            with self.subTest(work=work):
+                self.assertIn(os.path.join(work, ".husky"), self.ro_dsts(p))
+
+
 if __name__ == "__main__":
     unittest.main()

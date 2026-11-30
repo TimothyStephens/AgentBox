@@ -323,8 +323,10 @@ def _gitfile_target(path):
     pointer. Refuses when the file cannot be READ: that would leave the repository it names uncovered, so
     its hooks and config would be writable in the session and nothing would say so (audit F-10's class)."""
     try:
-        with open(path) as f:
-            line = f.readline().strip()
+        # bytes, decoded as the file system names are: git takes any bytes, and a `.git` file that is not UTF-8
+        # raised UnicodeDecodeError out of the plan and the grant scan (review 23 Nov, #12)
+        with open(path, "rb") as f:
+            line = os.fsdecode(f.readline()).strip()
     except OSError as e:
         raise AgentboxError(f"{path}: cannot read this .git file ({e}), so the git directory it names "
                             "cannot be covered read-only; fix its permissions or move it out of the grant")
@@ -334,12 +336,14 @@ def _gitfile_target(path):
     return os.path.realpath(os.path.join(os.path.dirname(path), target))
 
 
-def find_git_dirs(grant, skip_rel=(), tree=None, work_trees=None):
+def find_git_dirs(grant, skip_rel=(), tree=None, work_trees=None, errors=None):
     """Every git directory reachable from the grant: .git dirs of nested repos, the targets of .git files
     (worktrees, submodule checkouts, --separate-git-dir), bare repos, and submodule git dirs under modules/,
     plus each one's commondir. Returns (set of real paths, [(checkout, target outside this grant)]).
     `tree`: the start's shared listings (Tree), or a fresh one. `work_trees`, when given, is filled with
-    {git dir: the checkout whose `.git` file names it}, for `_git_work_tree` (review 21 Nov, #4)."""
+    {git dir: the checkout whose `.git` file names it}, for `_git_work_tree` (review 21 Nov, #4). `errors`,
+    when given (a list), collects (path, message) for each `.git` file that cannot be read, and the walk goes
+    on; without it the first one raises (review 23 Nov, #12)."""
     tree = tree if tree is not None else Tree()
     found, outside = set(), []
     skip_abs = {os.path.normpath(os.path.join(grant, s)) for s in skip_rel}
@@ -366,7 +370,13 @@ def find_git_dirs(grant, skip_rel=(), tree=None, work_trees=None):
         if ".git" in dirnames and ".git" not in links:
             add(dot)
         elif ".git" in filenames and ".git" not in links:
-            target = _gitfile_target(dot)
+            try:
+                target = _gitfile_target(dot)
+            except AgentboxError as e:
+                if errors is None:
+                    raise
+                errors.append((dot, str(e)))
+                target = None
             if target:
                 if work_trees is not None:
                     work_trees.setdefault(os.path.realpath(target), dirpath)
@@ -452,6 +462,11 @@ def git_config_targets(g, work_trees=None):
     dir's own tree of config files: [(config file, key, target)]. Raises when a config cannot be read."""
     work = _git_work_tree(g, work_trees)
     todo = [os.path.join(g, n) for n in ("config", "config.worktree")]
+    if _is_worktree_git_dir(g) and not _is_git_dir(g):
+        # A linked worktree has no `config` of its own: git there reads the common one, and resolves a relative
+        # hooksPath in it against THIS worktree, so `.husky` runs `<worktree>/.husky/*`; read here only from
+        # the common dir, that path went uncovered (review 23 Nov, #15).
+        todo.append(os.path.join(_common_dir(g), "config"))
     seen, out = set(), []
     while todo and len(seen) < CONFIG_DEPTH * 2:
         cfg = todo.pop(0)
@@ -484,10 +499,12 @@ def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
     todo = [(g, False) for g in sorted(git_dirs)] + [(g, True) for g in sorted(ro_git_dirs)]
     for g, in_ro in todo:
         if in_ro:
-            # nothing writable to name, or covered as one of the writable ones. `g in git_dirs`, not "inside a
-            # writable grant": a repo in a data_ro grant nested in the root is not walked as the root's any more
-            # (review 21 Nov, #7), and its config can still name a path in the root.
-            if not grants or g in git_dirs:
+            # nothing writable to name, or covered as one of the writable ones: only a git dir the writable
+            # pass handled, i.e. one in git_dirs AND inside a writable grant. A repo in a data_ro grant nested in
+            # the root is not walked as the root's (review 21 Nov, #7), and a worktree or `--separate-git-dir`
+            # checkout in the root puts a read-only repo's git dir into git_dirs, where the writable pass skips
+            # it as outside every writable grant: `g in git_dirs` alone left its config unread (review 23 Nov, #5).
+            if not grants or (g in git_dirs and any(inside(g, gr) for gr in grants)):
                 continue
             targets = git_config_targets(g, work_trees)  # raises on an unreadable config: refused, as in a writable grant
         else:

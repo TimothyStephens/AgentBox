@@ -2,6 +2,7 @@
 exposure is accepted. grantcheck.scan returns (findings, warnings); findings block, warnings only inform."""
 import os
 import subprocess
+import unittest
 
 from agentbox import cli, grantcheck, registry, session
 from agentbox.errors import AgentboxError
@@ -543,6 +544,50 @@ class GitConfigEscapes(TempCase):
         joined = "\n".join(texts(findings))
         self.assertIn(f"git config file is a symlink", joined)
         self.assertIn(cfg, joined)
+
+    def test_a_symlinked_config_in_a_read_only_repo_into_the_writable_root_is_a_finding(self):
+        """Review 23 Nov, #10: the read-only half. A read-only repo's config linked to a file in the writable
+        root: the session rewrites the file, the owner's git reads it. It refuses, not warns."""
+        ref = self.mkdir("ref")
+        subprocess.run(["git", "init", "-q", ref], check=True)
+        cfg = os.path.join(ref, ".git", "config")
+        target = os.path.join(self.root, "refcfg")
+        os.rename(cfg, target)
+        os.symlink(target, cfg)
+        findings, warnings = grantcheck.scan(self.root, [self.root], warn_grants=[ref])
+        joined = "\n".join(texts(findings))
+        self.assertIn("git config file is a symlink", joined)
+        self.assertIn(cfg, joined)
+        self.assertFalse(any("git config file is a symlink" in w for w in warnings), warnings)
+
+    @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 file")
+    def test_an_unreadable_git_file_is_a_finding_and_the_rest_is_still_checked(self):
+        """Review 23 Nov, #12: one unreadable `.git` file made find_git_dirs raise, so the whole grant's config
+        escape check became a warning. It is a finding of its own, and the other repos are still checked."""
+        sub = self.mkdir("proj", "sub")
+        gitfile = os.path.join(sub, ".git")
+        with open(gitfile, "w") as f:
+            f.write("gitdir: ../elsewhere\n")
+        os.chmod(gitfile, 0)
+        self.addCleanup(os.chmod, gitfile, 0o644)
+        outside = self.mkdir("elsewhere2")
+        self.cfg("core.hooksPath", outside)
+        findings, warnings = grantcheck.scan(self.root, [self.root])
+        joined = "\n".join(texts(findings))
+        self.assertIn(gitfile, joined)
+        self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}", joined)
+        self.assertFalse(any("was not checked" in w for w in warnings), warnings)
+
+    def test_a_non_utf8_git_file_does_not_crash_the_scan(self):
+        """Review 23 Nov, #12: a `.git` file that is not UTF-8 raised UnicodeDecodeError out of the scan."""
+        sub = self.mkdir("proj", "sub")
+        with open(os.path.join(sub, ".git"), "wb") as f:
+            f.write(b"gitdir: ../g\xff\xfe\n")
+        outside = self.mkdir("elsewhere3")
+        self.cfg("core.hooksPath", outside)
+        findings, _ = grantcheck.scan(self.root, [self.root])
+        self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}",
+                      "\n".join(texts(findings)))
 
     def test_a_bare_repo_and_a_submodule_git_dir_are_checked(self):
         """Review 21 Nov, #6: only `<dir>/.git` was checked; `mounts.git_overlays` leaves bare repos and
