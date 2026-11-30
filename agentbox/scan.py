@@ -440,6 +440,20 @@ def _movement(work, before, base_branch, regex):
     return lines, summary
 
 
+def _present_commits(work, refs):
+    """The refs that still name a commit in the repo, from one `git cat-file --batch-check` (one `cat-file -e`
+    per ref took 17.9 s for 2,000 tags; review 23 Nov, #6). Raises when git fails or answers out of step."""
+    refs = list(refs)
+    if not refs:
+        return refs
+    p = git(work, "cat-file", "--batch-check=%(objecttype)", input="".join(f"{r}^{{commit}}\n" for r in refs),
+            timeout=300)
+    answers = p.stdout.split("\n")[:len(refs)] if p.returncode == 0 else []
+    if len(answers) != len(refs):
+        raise subprocess.SubprocessError(f"git cat-file failed: {p.stderr.strip()[:200]}")
+    return [r for r, a in zip(refs, answers) if a == "commit"]
+
+
 def _new_commits(work, start_refs, regex):
     """(commit count, [(path, redacted match)], {paths touched}) for commits reachable from any ref now and
     from none at the start."""
@@ -447,7 +461,7 @@ def _new_commits(work, start_refs, regex):
     # history to remove a secret does) made rev-list fail on its `^<sha>`, and the ignored return code read as
     # "0 commits". Such a ref cannot exclude anything any more, so it is dropped; a failure after that is an
     # error the report names, not an empty scan.
-    start_refs = [r for r in start_refs if git(work, "cat-file", "-e", f"{r}^{{commit}}").returncode == 0]
+    start_refs = _present_commits(work, start_refs)
     neg = "".join(f"^{r}\n" for r in start_refs)
     rl = git(work, "rev-list", "--all", "--stdin", input=neg, timeout=300)
     if rl.returncode != 0:
@@ -573,14 +587,21 @@ STATE_TEXT_MAX = 64 << 10
 DIFF_LINES = 300
 
 
+# Claude reads commands, sub-agents and rules from these directories of its state; Pi and OMP read their web
+# search settings (provider keys among them, so names only) from agent/web-search.json (review 23 Nov, #16).
+STATE_DIRS = ("commands/", "agents/", "rules/")
+STATE_NAME_ONLY = {"agent/web-search.json"}
+
+
 def _state_watched(rel):
     base = os.path.basename(rel)
     return (base in STATE_NAMES or "/memory/" in "/" + rel or (base.startswith("settings") and base.endswith(".json"))
-            or (rel.startswith("agent/") and base.endswith((".md", ".yml", ".yaml"))))
+            or (rel.startswith("agent/") and base.endswith((".md", ".yml", ".yaml")))
+            or rel.startswith(STATE_DIRS) or rel in STATE_NAME_ONLY)
 
 
 def _credential_like(rel):
-    return any(h in rel.lower() for h in CREDENTIAL_HINTS)
+    return rel in STATE_NAME_ONLY or any(h in rel.lower() for h in CREDENTIAL_HINTS)
 
 
 def state_snapshot(state_dir):

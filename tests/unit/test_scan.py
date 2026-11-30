@@ -117,6 +117,55 @@ class Scan(TempCase):
         self.assertTrue(any("commits not scanned" in s and "bad object" in s for s in summary), summary)
         self.assertNotIn("commits added this session: 0", text)
 
+    def test_a_failing_log_is_reported_not_zero_commits(self):
+        """Review 23 Nov, #9: the return code of `git log` is checked too (rev-list succeeds here)."""
+        self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "add key")
+        real = scan.git
+
+        def failing(work, *args, **kw):
+            if args[:1] == ("log",):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: log broke")
+            return real(work, *args, **kw)
+        with mock.patch.object(scan, "git", side_effect=failing):
+            summary, text = self.report()
+        self.assertTrue(any("commits not scanned" in s and "log broke" in s for s in summary), summary)
+        self.assertNotIn("commits added this session: 0", text)
+
+    def test_start_refs_are_checked_with_one_git_call(self):
+        """Review 23 Nov, #6: one `cat-file -e` per start ref (2,000 tags: 17.9 s); now one batch call, which
+        still drops a ref whose commit is gone and keeps the others."""
+        calls = []
+        real = scan.git
+
+        def counting(work, *args, **kw):
+            calls.append(args[0])
+            return real(work, *args, **kw)
+        for i in range(50):
+            git(self.repo, "tag", f"t{i}")
+        head = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        gone = "0" * len(head)
+        with mock.patch.object(scan, "git", side_effect=counting):
+            kept = scan._present_commits(self.repo, [head] * 50 + [gone, head])
+        self.assertEqual(calls.count("cat-file"), 1, calls)
+        self.assertEqual(kept, [head] * 51)
+
+    def test_a_failing_batch_check_is_reported(self):
+        real = scan.git
+
+        def failing(work, *args, **kw):
+            if args[:1] == ("cat-file",):
+                return subprocess.CompletedProcess(args, 128, "", "fatal: cat-file broke")
+            return real(work, *args, **kw)
+        self.write("proj/x", "y\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "x")
+        with mock.patch.object(scan, "git", side_effect=failing):
+            summary, _text = self.report()
+        self.assertTrue(any("commits not scanned" in s and "cat-file broke" in s for s in summary), summary)
+
     def test_an_added_line_starting_with_plus_plus_is_not_a_file_header(self):
         """Item 45: a content line `++ Makefile` shows in the patch as `+++ Makefile`, which the parser took for
         a header: later secrets were attributed to "Makefile" and Makefile was reported as changed."""

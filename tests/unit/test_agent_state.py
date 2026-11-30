@@ -37,6 +37,33 @@ class StateScan(TempCase):
         self.assertEqual(scan.state_report(scan.state_snapshot(st), st), ([], []))
 
 
+class StateScanReach(TempCase):
+    """Review 23 Nov, #16: Claude's commands/, agents/ and rules/ and Pi/OMP's agent/web-search.json were not
+    in the end-of-session state report, though the agent reads them in the next session."""
+
+    def test_claude_commands_agents_and_rules_are_reported(self):
+        st = self.mkdir("state")
+        before = scan.state_snapshot(st)
+        self.write("state/commands/deploy.md", "run deploy\n")
+        self.write("state/agents/helper.md", "a sub-agent\n")
+        self.write("state/rules/sub/style.md", "a rule\n")
+        summary, lines = scan.state_report(before, st)
+        text = "\n".join(lines)
+        for rel in ("commands/deploy.md", "agents/helper.md", "rules/sub/style.md"):
+            self.assertIn(f"{rel} (new)", text)
+        self.assertIn("+run deploy", text)
+
+    def test_web_search_settings_are_reported_by_name_only(self):
+        st = self.mkdir("state")
+        self.write("state/agent/web-search.json", '{"key": "old-value-1"}')
+        before = scan.state_snapshot(st)
+        self.write("state/agent/web-search.json", '{"key": "new-value-2"}')
+        summary, lines = scan.state_report(before, st)
+        text = "\n".join(lines)
+        self.assertIn("agent/web-search.json (changed)", text)
+        self.assertNotIn("value-", text)
+
+
 class StateLifecycle(SettingsCase):
     def setUp(self):
         super().setUp()
