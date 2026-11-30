@@ -4279,3 +4279,36 @@ what the review shows (every key file in full, the rest by name).
   `content_id` reads in chunks and counts link targets; a user Containerfile may not COPY/ADD from the build
   context (the whole profile), because the built layer is keyed on the harness and the Containerfile only and
   would never see an edit to a copied file (`COPY --from=`, heredocs and `ADD <url>` stay allowed).
+
+## 30 Nov 2026: plugin installs record their resolved packages, check catalog sources, and run no Bun scripts (review 30 Nov, launcher #10, #11, #12)
+
+**#10, transitive npm dependencies float.** The entry of 5 Nov said that with every `ref` a sha "the declaration
+is the lock" and the install's lockfile is only a receipt. Wrong for what the declared packages pull in: npm (Pi)
+and Bun (OMP) resolve dependencies at install time, so two installs of the same plugins.toml can hold different
+transitive versions. Tim's decision for this round: no committed lockfile and no `--locked`; instead each install
+records every installed package -- name, version, integrity -- in `install.json` (`resolved`, `LOCK_VERSION` 2),
+read on the host from the lockfile the package manager left in the tree (Pi: `npm/package-lock.json` and each git
+package's own; OMP: `bun.lock` at the tree root, parsed allowing its trailing commas), without following links and
+capped at 64 MB. A lockfile that is there but unreadable fails the install and keeps the previous tree.
+`resolved_changes` is the difference from the previous install's set: added, removed, and the same version with a
+different integrity, which is listed first. The install prints it. At session start (where staleness is already
+reported) a session repeats a non-empty change for 7 days after the install (`RESOLVED_CHANGE_DAYS`), long enough
+for the next sessions to show it, short enough not to become a line nobody reads; a lockfile that predates the
+record says so, with the command that writes one. Claude's tree runs no package manager and records nothing.
+plugins.py's docstring is corrected. Not covered: an OMP `[[repo]]` checkout that Bun installs dependencies into
+outside the tree root's `bun.lock`, if OMP does that (unknown; the probe of 5 Nov saw one `bun.lock`).
+
+**#11, a catalog entry's `source`.** The sha pins the catalog clone, not what a plugin entry in it points at. A
+`source` that is an object (`github`, `url`, `npm`, ...) is fetched by Claude Code or OMP at whatever it holds that
+day. The install now refuses, before `omp plugin install` and in the Claude catalog check, a plugin whose `source`
+is not a relative path that resolves inside the clone (symlinks and `metadata.pluginRoot` applied), unless it is an
+object source with a 40-hex `sha`. OMP reads `.omp-plugin/marketplace.json` first, then the Claude one; the catalog
+name is checked for Claude only, as before.
+
+**#12, Bun's defaults (unverified on host).** `omp plugin install` runs `bun install` in the tree, and Bun runs the
+lifecycle scripts of its built-in "trusted" list and installs peers at their newest. The OMP script now writes the
+tree's `package.json` (`{"name": "omp-plugins", "private": true, "trustedDependencies": []}`; OMP adds its
+`dependencies` to it) and a `bunfig.toml` with `[install] peer = false` before the first OMP command. Whether OMP's
+install keeps both is not checked here (no bun or OMP in a session): `ab profile install omp` on the host, then
+`omp plugin list` in a session, is the check, and `cat ~/.config/agentbox/omp/plugins/package.json` after it should
+still show `trustedDependencies: []` (if OMP rewrites the file without it, the setting is lost silently).

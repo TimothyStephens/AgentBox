@@ -114,7 +114,7 @@ class TheScript(unittest.TestCase):
         text = self.script()
         check = [l for l in text.splitlines() if l.startswith("python3 -I -c") and installer.CLAUDE_MANIFEST in l]
         self.assertEqual(len(check), 1, text)
-        self.assertTrue(check[0].endswith(f"{C_TREE}/egm/{installer.CLAUDE_MANIFEST} egm egm"), check[0])
+        self.assertTrue(check[0].endswith(f"{C_TREE}/egm egm egm {installer.CLAUDE_MANIFEST}"), check[0])
         self.assertLess(text.index("rev-parse HEAD"), text.index(installer.CLAUDE_MANIFEST))
 
     def test_no_agent_command_runs(self):
@@ -135,7 +135,7 @@ class TheScript(unittest.TestCase):
                           f'source = "google/elephant-goldfish-model"\nref = "{SHA}"\n'
         text = self.script(same)
         self.assertEqual(text.count("git clone"), 1)
-        self.assertEqual(text.count(installer.CLAUDE_MANIFEST + " egm "), 2, text)
+        self.assertEqual(text.count(f"{C_TREE}/egm egm "), 2, text)
 
     def test_one_catalog_at_two_refs_is_refused(self):
         drift = DECLARED + f'\n[[plugin]]\nid = "second@egm"\nmarketplace = "egm"\n' \

@@ -86,7 +86,7 @@ def build(config_dir, *, agent="omp", cli_version=CLI_VERSION, node_major=NODE_M
                               "entries": [{"version": PLUGIN_VERSION, "installPath": inst}]}]}
     _write(os.path.join(tree, OURS, "state.json"), json.dumps(state) + "\n")
     _write(os.path.join(tree, LOCKFILE), json.dumps(
-        {"version": 1, "agent": agent, "installed_at": int(time.time()),
+        {"version": 2, "agent": agent, "resolved": [], "resolved_from": ["bun.lock"], "installed_at": int(time.time()),
          "profile_hash": "",
          "image": {"ref": f"localhost/agentbox-{agent}:latest", "id": "sha256:fake",
                    "cli_version": cli_version, "node_major": node_major},

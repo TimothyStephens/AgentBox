@@ -61,7 +61,8 @@ def fake_tree(settings, *, npm=True, repo=True, lock=True, cli_version="1.5.2", 
                "image": {"ref": HARNESS, "cli_version": cli_version, "node_major": "26"},
                "declared": [installer._declared(e) for e in entries(declared or DECLARED)],
                "state": {"npm": [{"name": "@example/pi-tools", "version": "1.2.3"}],
-                         "repo": [{"name": "review-kit", "commit": SHA}]}}
+                         "repo": [{"name": "review-kit", "commit": SHA}]},
+               "resolved": [{"name": "@example/pi-tools", "version": "1.2.3", "integrity": "", "where": "npm"}]}
         os.makedirs(os.path.join(tree, installer.OURS), exist_ok=True)
         with open(installer.lock_path(settings, "pi"), "w") as f:
             json.dump(doc, f)

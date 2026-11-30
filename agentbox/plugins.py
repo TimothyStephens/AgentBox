@@ -29,11 +29,16 @@ draft of this module allowed a branch for git entries, on the grounds that the s
 sha of every entry (17 Nov) -- not a reason to loosen the file. npm entries name an exact version for the
 same reason.
 
-**There is no lockfile for this file to need.** An earlier draft promised
-`ab profile install --locked` to reproduce a tree from recorded commits; with every `ref` already a sha,
-the declaration IS the lock, and re-running the install reproduces the tree. The lockfile
-`ab profile install` writes records what OMP reported and which image it was built against -- a receipt,
-not an input.
+**What the pins do not cover** (corrected 30 Nov 2026, review #10). An earlier draft promised
+`ab profile install --locked` to reproduce a tree from recorded commits, and this docstring then said that with
+every `ref` a sha "the declaration IS the lock". That holds for what the file names -- a catalog or checkout at
+its sha, an npm package at its exact version -- and not for what those pull in: npm (Pi) and Bun (OMP) resolve
+the dependencies at install time, so a re-run can install different transitive versions. There is still no
+committed lockfile and no `--locked`; instead the install records every installed package with its version and
+integrity in the tree's `install.json` (`resolved`, read from the tree's package-lock.json or bun.lock), and says
+what changed since the previous install, at install and at the next sessions' start (installer.py). A
+marketplace entry's own `source` is checked too: a relative path inside the pinned clone, or an object source
+with a 40-character `sha`, or the install is refused (review #11).
 
 **Why this is a validator rather than a loop over a TOML file.** Every string here becomes argv in a
 container that has network, and several become directory names in a tree every OMP session mounts

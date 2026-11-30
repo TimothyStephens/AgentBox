@@ -66,7 +66,8 @@ class TheScript(unittest.TestCase):
         self.assertIn(f"checkout --quiet {SHA}", lines[2])
         self.assertIn("rev-parse HEAD", lines[3])
         self.assertTrue(lines[4].startswith("omp plugin marketplace add "), lines[4])
-        self.assertIn("omp plugin install egm@egm", lines[5])
+        self.assertTrue(lines[5].startswith("python3 -I -c "), "the catalog's source is checked first")
+        self.assertIn("omp plugin install egm@egm", lines[6])
 
     def test_a_shared_marketplace_is_cloned_and_added_once(self):
         """21 Nov review #24: each plugin re-cloned (rm -rf, clone) and re-added its marketplace."""
@@ -131,6 +132,26 @@ class TheScript(unittest.TestCase):
         self.assertIn(f"cp {os.path.join(installer.C_OMP, 'marketplaces.json')} "
                       f"{installer.C_TREE}/{installer.MARKETPLACES_COPY}", self.script())
 
+    def test_bun_runs_no_package_scripts_and_installs_no_peers(self):
+        """Review 30 Nov, #12: before OMP's first `bun install` in the tree, a package.json with an empty
+        `trustedDependencies` (Bun otherwise runs the scripts of its built-in trusted list) and a bunfig.toml
+        with `peer = false` (otherwise peers come at their newest). The lines are run here as the container runs
+        them. Whether OMP's own install honours both is unverified until `ab profile install omp` on the host."""
+        import subprocess
+        import tempfile
+        import tomllib
+        text = self.script()
+        lines = text.splitlines()
+        first = next(i for i, ln in enumerate(lines) if ln.startswith("omp plugin"))
+        setup = [ln for ln in lines[:first] if "package.json" in ln or "bunfig.toml" in ln]
+        self.assertEqual(len(setup), 2, text)
+        with tempfile.TemporaryDirectory() as d:
+            script = "\n".join(ln.replace(installer.C_TREE, d) for ln in setup)
+            subprocess.run(["sh", "-ec", script], check=True)
+            self.assertEqual(json.load(open(os.path.join(d, "package.json")))["trustedDependencies"], [])
+            with open(os.path.join(d, "bunfig.toml"), "rb") as f:
+                self.assertIs(tomllib.load(f)["install"]["peer"], False)
+
     def test_it_stops_at_the_first_failure(self):
         self.assertTrue(self.script().startswith("set -eu\n"))
 
@@ -140,6 +161,88 @@ class TheScript(unittest.TestCase):
         text = self.script()
         self.assertLess(text.index("marketplace add"), text.index("pi-lens@4.4.9"))
         self.assertLess(text.index("pi-lens@4.4.9"), text.index("plugin link"))
+
+
+class TheCatalogCheck(SettingsCase):
+    """Review 30 Nov, #11: the pin covers the catalog clone, not what a catalog entry's `source` points at.
+    A plugin whose source is another repository, a URL or an npm package would be fetched at whatever it holds
+    today, so the check (run for real here, as the install container runs it) refuses anything but a relative
+    path inside the clone, or an object source carrying a 40-hex `sha`."""
+
+    def run_check(self, plugin_entry, *, manifest=installer.CLAUDE_MANIFEST, marketplace="egm",
+                  manifests=(installer.CLAUDE_MANIFEST,), extra=None):
+        import subprocess
+        self.n = getattr(self, "n", 0) + 1
+        root = self.mkdir(f"clone{self.n}")
+        os.makedirs(os.path.join(root, os.path.dirname(manifest)), exist_ok=True)
+        os.makedirs(os.path.join(root, "plugins", "egm"), exist_ok=True)
+        doc = {"name": "egm", "plugins": [plugin_entry], **(extra or {})}
+        with open(os.path.join(root, manifest), "w") as f:
+            json.dump(doc, f)
+        line = installer.catalog_check(root, marketplace, "egm", manifests)
+        return subprocess.run(["sh", "-c", line], capture_output=True, text=True)
+
+    def test_a_relative_source_inside_the_clone_passes(self):
+        for src in ("./", "./plugins/egm", "plugins/egm"):
+            with self.subTest(src=src):
+                p = self.run_check({"name": "egm", "source": src})
+                self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_source_outside_the_clone_or_remote_is_refused(self):
+        for src in ("/etc", "../other", "./plugins/../../x", "https://example.com/x.git", "github:o/r", "",
+                    None, 7):
+            with self.subTest(src=src):
+                p = self.run_check({"name": "egm", "source": src})
+                self.assertNotEqual(p.returncode, 0, f"{src!r} was accepted")
+                self.assertIn("egm", p.stderr)
+
+    def test_an_object_source_needs_a_full_sha(self):
+        sha = "a" * 40
+        ok = self.run_check({"name": "egm", "source": {"source": "github", "repo": "o/r", "sha": sha}})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for src in ({"source": "github", "repo": "o/r"}, {"source": "github", "repo": "o/r", "ref": "main"},
+                    {"source": "url", "url": "https://x/y.git", "sha": "abc123"},
+                    {"source": "npm", "package": "x", "version": "1.0.0"}):
+            with self.subTest(src=src):
+                p = self.run_check({"name": "egm", "source": src})
+                self.assertNotEqual(p.returncode, 0, f"{src!r} was accepted")
+                self.assertIn("sha", p.stderr)
+
+    def test_a_symlink_out_of_the_clone_is_refused(self):
+        import subprocess
+        root = self.mkdir("clone")
+        os.makedirs(os.path.join(root, ".claude-plugin"))
+        os.symlink("/etc", os.path.join(root, "out"))
+        with open(os.path.join(root, installer.CLAUDE_MANIFEST), "w") as f:
+            json.dump({"name": "egm", "plugins": [{"name": "egm", "source": "./out"}]}, f)
+        p = subprocess.run(["sh", "-c", installer.catalog_check(root, "egm", "egm")], capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("leaves the catalog", p.stderr)
+
+    def test_plugin_root_is_applied_to_a_bare_name_and_cannot_escape(self):
+        ok = self.run_check({"name": "egm", "source": "egm"}, extra={"metadata": {"pluginRoot": "./plugins"}})
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        bad = self.run_check({"name": "egm", "source": "egm"}, extra={"metadata": {"pluginRoot": "/etc"}})
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_the_name_and_the_plugin_are_still_checked(self):
+        p = self.run_check({"name": "egm", "source": "./"}, marketplace="other")
+        self.assertIn("does not name itself", p.stderr)
+        p = self.run_check({"name": "nope", "source": "./"})
+        self.assertIn("has no plugin", p.stderr)
+
+    def test_omp_reads_its_own_catalog_first_and_skips_the_name_check(self):
+        p = self.run_check({"name": "egm", "source": "/abs"}, manifest=".omp-plugin/marketplace.json",
+                           marketplace="", manifests=installer.OMP_MANIFESTS)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("not a relative path", p.stderr)
+        p = self.run_check({"name": "egm", "source": "./"}, marketplace="", manifests=installer.OMP_MANIFESTS)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        root = self.mkdir("empty")
+        import subprocess
+        p = subprocess.run(["sh", "-c", installer.catalog_check(root, "", "egm", installer.OMP_MANIFESTS)],
+                           capture_output=True, text=True)
+        self.assertIn("no marketplace catalog", p.stderr)
 
 
 class TheContainer(SettingsCase):
@@ -296,7 +399,8 @@ class TheRun(SettingsCase):
                 return write(argv, **kwargs)
             return real(argv, **kwargs)
         with mock.patch.object(pod, "run", side_effect=runner):
-            return installer.install(self.settings, "omp", podman=pod, warn=lambda m: None, **kw)
+            return installer.install(self.settings, "omp", podman=pod, warn=getattr(self, "warn_to", lambda m: None),
+                                     **kw)
 
     def test_the_install_container_gets_an_install_sized_timeout_not_the_question_sized_one(self):
         """13 Nov: the first `ab profile install omp` on a cold host died at `podman run --rm timed out`
@@ -609,6 +713,133 @@ class TheRun(SettingsCase):
         with self.assertRaises(AgentboxError) as cm:
             self.run_install()
         self.assertIn("make omp-image", str(cm.exception))
+
+
+def bun_lock(pkgs):
+    """A Bun text lockfile as Bun writes one: trailing commas included."""
+    body = "".join(f'    "{n}": ["{n}@{v}", "", {{}}, "{i}"],\n' for n, v, i in pkgs)
+    return '{\n  "lockfileVersion": 1,\n  "workspaces": {"": {"name": "omp-plugins",},},\n  "packages": {\n' + body + "  },\n}\n"
+
+
+class Resolved(SettingsCase):
+    """Review 30 Nov, #10: plugins.toml pins the packages it names, not what they pull in. Every install records
+    each installed package with its version and integrity, and says what changed since the install before."""
+    declare, seed_state, run_install = TheRun.declare, TheRun.seed_state, TheRun.run_install
+
+    def setUp(self):
+        super().setUp()
+        os.environ["FAKE_PODMAN_IMAGE_JSON"] = json.dumps(IMAGE_DOC)
+        self.addCleanup(os.environ.pop, "FAKE_PODMAN_IMAGE_JSON", None)
+        self.declare(DECLARED)
+
+    def install_with(self, pkgs):
+        self.warned = []
+        self.warn_to = self.warned.append
+        return self.run_install(plant=lambda tree: open(os.path.join(tree, "bun.lock"), "w").write(bun_lock(pkgs)))
+
+    def test_the_lockfile_records_every_package_bun_resolved(self):
+        doc = self.install_with([("pi-lens", "4.4.9", "sha512-AAA="), ("@scope/dep", "1.0.0", "sha512-BBB=")])
+        self.assertEqual(doc["resolved"], [
+            {"name": "@scope/dep", "version": "1.0.0", "integrity": "sha512-BBB=", "where": "bun.lock"},
+            {"name": "pi-lens", "version": "4.4.9", "integrity": "sha512-AAA=", "where": "bun.lock"}])
+        self.assertEqual(doc["resolved_from"], ["bun.lock"])
+        self.assertTrue([w for w in self.warned if "2 package(s) installed in all" in w], self.warned)
+        self.assertNotIn("resolved_changes", doc, "a first install has nothing to compare with")
+
+    def test_a_second_install_reports_what_moved_and_a_changed_integrity_first(self):
+        self.install_with([("pi-lens", "4.4.9", "sha512-AAA="), ("dep", "1.0.0", "sha512-BBB="),
+                           ("gone", "2.0.0", "sha512-CCC=")])
+        doc = self.install_with([("pi-lens", "4.4.9", "sha512-ZZZ="), ("dep", "1.1.0", "sha512-DDD=")])
+        ch = doc["resolved_changes"]
+        self.assertEqual(ch["added"], ["dep@1.1.0"])
+        self.assertEqual(ch["removed"], ["dep@1.0.0", "gone@2.0.0"])
+        self.assertEqual(ch["integrity"], ["pi-lens@4.4.9"])
+        text = "\n".join(self.warned)
+        self.assertIn("DIFFERENT INTEGRITY", text)
+        self.assertLess(text.index("! pi-lens@4.4.9"), text.index("+ dep@1.1.0"))
+        self.assertIn("- gone@2.0.0", text)
+        # and a session started now says so
+        lines = installer.staleness(self.settings, "omp", {}, declared=None)
+        self.assertTrue([ln for ln in lines if "changed 4 package version(s)" in ln], lines)
+
+    def test_an_unchanged_set_says_so_and_a_session_says_nothing(self):
+        pkgs = [("pi-lens", "4.4.9", "sha512-AAA=")]
+        self.install_with(pkgs)
+        self.install_with(pkgs)
+        self.assertTrue([w for w in self.warned if "same as the previous" in w], self.warned)
+        self.assertEqual(installer.staleness(self.settings, "omp", {}, declared=None), [])
+
+    def test_a_session_stops_repeating_the_change_after_a_week(self):
+        self.install_with([("a", "1.0.0", "sha512-A=")])
+        self.install_with([("a", "1.0.1", "sha512-B=")])
+        lock = installer.read_lock(self.settings, "omp")
+        now = lock["installed_at"] + installer.RESOLVED_CHANGE_DAYS * 86400 + 1
+        self.assertEqual(installer._resolved_notes("omp", lock, self.settings, now=now), [])
+        self.assertTrue(installer._resolved_notes("omp", lock, self.settings, now=lock["installed_at"] + 60))
+
+    def test_a_lockfile_from_before_the_record_is_named_at_session_start(self):
+        self.install_with([("a", "1.0.0", "sha512-A=")])
+        path = installer.lock_path(self.settings, "omp")
+        doc = read_json(path)
+        del doc["resolved"]
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        lines = installer.staleness(self.settings, "omp", {}, declared=None)
+        self.assertTrue([ln for ln in lines if "records no resolved package set" in ln], lines)
+        self.install_with([("a", "1.0.0", "sha512-A=")])
+        self.assertTrue([w for w in self.warned if "this install is the baseline" in w], self.warned)
+
+    def test_an_unreadable_bun_lock_fails_the_install_and_keeps_the_previous_tree(self):
+        first = self.install_with([("a", "1.0.0", "sha512-A=")])
+        with self.assertRaises(AgentboxError) as cm:
+            self.run_install(plant=lambda tree: open(os.path.join(tree, "bun.lock"), "w").write("{not json"))
+        self.assertIn("not readable as a lockfile", str(cm.exception))
+        self.assertEqual(installer.read_lock(self.settings, "omp"), first)
+
+    def test_a_bun_lock_that_is_a_link_is_not_read(self):
+        victim = self.write("victim.lock", bun_lock([("x", "1.0.0", "sha512-A=")]))
+        with self.assertRaises(AgentboxError):
+            self.run_install(plant=lambda tree: os.symlink(victim, os.path.join(tree, "bun.lock")))
+
+
+class ResolvedParsers(SettingsCase):
+    def test_npm_lockfile_v3_and_v1(self):
+        v3 = {"lockfileVersion": 3, "packages": {
+            "": {"name": "agentbox-pi-packages"},
+            "node_modules/@ex/tools": {"version": "1.2.3", "integrity": "sha512-T="},
+            "node_modules/@ex/tools/node_modules/dep": {"version": "0.1.0", "integrity": "sha512-D="},
+            "node_modules/linked": {"resolved": "../x", "link": True},
+            "../x": {"version": "9.9.9"}}}
+        self.assertEqual([(r["name"], r["version"], r["integrity"]) for r in installer.resolved_npm(v3, "npm")],
+                         [("@ex/tools", "1.2.3", "sha512-T="), ("dep", "0.1.0", "sha512-D="),
+                          ("linked", "link:../x", "")])
+        v1 = {"lockfileVersion": 1, "dependencies": {"a": {"version": "1.0.0", "integrity": "sha1-A=",
+                                                           "dependencies": {"b": {"version": "2.0.0"}}}}}
+        self.assertEqual([(r["name"], r["version"]) for r in installer.resolved_npm(v1, "npm")],
+                         [("a", "1.0.0"), ("b", "2.0.0")])
+
+    def test_a_pi_tree_is_read_from_the_prefix_and_each_git_package(self):
+        tree = self.mkdir("pitree")
+        entries = plugins.parse('[[npm]]\nname = "@ex/tools"\nversion = "1.2.3"\n\n[[repo]]\nname = "kit"\n'
+                                f'url = "https://example.com/kit.git"\nref = "{REPO_SHA}"\nextension_dir = "pkg"\n',
+                                plugins.sections_for("pi"))
+        os.makedirs(os.path.join(tree, "npm"))
+        os.makedirs(os.path.join(tree, "git", "kit", "pkg"))
+        with open(os.path.join(tree, "npm", "package-lock.json"), "w") as f:
+            json.dump({"packages": {"node_modules/@ex/tools": {"version": "1.2.3", "integrity": "sha512-T="}}}, f)
+        with open(os.path.join(tree, "git", "kit", "pkg", "package-lock.json"), "w") as f:
+            json.dump({"packages": {"node_modules/left-pad": {"version": "1.3.0", "integrity": "sha512-L="}}}, f)
+        rows, read = installer.resolved_set("pi", tree, entries)
+        self.assertEqual([(r["name"], r["where"]) for r in rows], [("@ex/tools", "npm"), ("left-pad", "git/kit")])
+        self.assertEqual(read, ["npm/package-lock.json", "git/kit/pkg/package-lock.json"])
+
+    def test_claude_records_nothing_and_says_nothing(self):
+        self.assertEqual(installer.resolved_set("claude", self.mkdir("t"), []), ([], []))
+        self.assertEqual(installer._resolved_notes("claude", {}, self.settings), [])
+
+    def test_a_bogus_integrity_is_not_recorded_as_one(self):
+        [r] = installer.resolved_bun({"packages": {"x": ["x@1.0.0", "", {}, "not-an-integrity"]}})
+        self.assertEqual(r["integrity"], "")
 
 
 class ReadLock(SettingsCase):

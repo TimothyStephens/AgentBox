@@ -52,6 +52,7 @@ settings.json it generates (adapters/pi.py). No `pi` command runs here (`_pi_scr
 import fcntl
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -70,7 +71,7 @@ SOURCES = f"{OURS}/sources"
 STATE = f"{OURS}/state.json"
 MARKETPLACES_COPY = f"{OURS}/marketplaces.json"
 LOCKFILE = f"{OURS}/install.json"
-LOCK_VERSION = 1
+LOCK_VERSION = 2          # 2 (30 Nov): `resolved`, every installed package with its version and integrity
 # The install container clones repositories and runs npm installs behind the proxy; the launcher's 120 s
 # podman timeout is for questions, not for that (13 Nov: the first `ab profile install omp` on a cold host
 # died at "podman run --rm timed out", the second got through in time).
@@ -156,13 +157,44 @@ def staleness(settings, agent, image_labels, declared=None):
         if [_declared(e) for e in declared] != (lock.get("declared") or []):
             out.append(f"plugins.toml has changed since the last install; the tree is what the previous "
                        f"one declared. `ab profile install {agent}`")
+    out += _resolved_notes(agent, lock, settings)
     return out
+
+
+def _resolved_notes(agent, lock, settings, now=None):
+    """What a session says about the tree's transitive packages (review 30 Nov, #10). The pins in plugins.toml
+    fix only the packages it names; what they pull in floats, so each install records the whole resolved set
+    and what changed since the install before it. A session repeats that change for RESOLVED_CHANGE_DAYS after
+    the install -- long enough to be seen by the next few sessions, short enough not to become a line nobody
+    reads -- and says when a tree's lockfile predates the record."""
+    if agent not in RESOLVED_AGENTS:
+        return []
+    if not isinstance(lock.get("resolved"), list):
+        return [f"the installed tree's lockfile records no resolved package set (installed before 30 Nov 2026), so "
+                f"which versions of its dependencies it holds cannot be told; `ab profile install {agent}` "
+                "records them"]
+    ch = lock.get("resolved_changes")
+    if not isinstance(ch, dict) or not _change_count(ch):
+        return []
+    when = lock.get("installed_at")
+    now = time.time() if now is None else now
+    if not isinstance(when, (int, float)) or now - when > RESOLVED_CHANGE_DAYS * 86400:
+        return []
+    return [f"the last `ab profile install {agent}` ({time.strftime('%Y-%m-%d', time.localtime(when))}) changed "
+            f"{_change_summary(ch)} among the tree's installed packages (direct and transitive); "
+            f"{lock_path(settings, agent)} lists them under resolved_changes"]
 
 
 def clone_url(source):
     """The https URL to clone a marketplace source from. GitHub shorthand (`owner/repo`) is what
     `/marketplace add` takes and what the profile uses; a URL is already one."""
     return source if source.startswith("https://") else f"https://github.com/{source}.git"
+
+
+# The tree's package.json and bunfig.toml, written before OMP's first `bun install` (review 30 Nov, #12;
+# _script says why).
+OMP_PACKAGE_JSON = {"name": "omp-plugins", "private": True, "trustedDependencies": []}
+OMP_BUNFIG = ("[install]", "peer = false")       # lines; printf repeats its format once per argument
 
 
 def _script(entries, *, tree=C_TREE):
@@ -179,6 +211,14 @@ def _script(entries, *, tree=C_TREE):
     src = f"{tree}/{SOURCES}"
     lines = ["set -eu",
              f"mkdir -p {q(src)}",
+             # Before the first `omp plugin install` (review 30 Nov, #12): OMP runs `bun install` in the tree,
+             # and Bun runs the lifecycle scripts of its built-in list of "trusted" packages and installs
+             # peer dependencies at their newest. An empty `trustedDependencies` runs no package's scripts;
+             # `peer = false` installs no peers (OMP supplies its own `@earendil-works/*` to plugins, as Pi
+             # does). The tree is fresh (`_fresh_tree`), so nothing of OMP's is overwritten; OMP adds its
+             # `dependencies` to this package.json. Unverified on the host until `ab profile install omp`.
+             f"printf '%s\\n' {q(json.dumps(OMP_PACKAGE_JSON))} > {q(f'{tree}/package.json')}",
+             f"printf '%s\\n' {' '.join(q(x) for x in OMP_BUNFIG)} > {q(f'{tree}/bunfig.toml')}",
              # `omp plugin list --json` is the only reliable report (install prints human text), so the
              # run ends by writing it where the host can read it.
              ]
@@ -195,6 +235,7 @@ def _script(entries, *, tree=C_TREE):
                           f"git -C {q(path)} checkout --quiet {q(e.ref)}",
                           f"git -C {q(path)} rev-parse HEAD | grep -Fxq {q(e.ref)}",
                           f"omp plugin marketplace add {q(path)}"]
+            lines.append(catalog_check(path, "", e.id.partition("@")[0], OMP_MANIFESTS))
             lines.append(f"omp plugin install {q(e.id)}")
         elif e.kind == "npm":
             lines.append(f"omp plugin install {q(e.name + '@' + e.version)}")
@@ -219,11 +260,46 @@ def _script(entries, *, tree=C_TREE):
 # would enable `egm@egm` from a marketplace calling itself something else -- and Claude Code would say so
 # only at startup, in a sandbox, to nobody.
 CLAUDE_MANIFEST = ".claude-plugin/marketplace.json"
-_CLAUDE_CHECK = ("import json,sys; d=json.load(open(sys.argv[1])); m,p=sys.argv[2],sys.argv[3]; "
-                 "ok=d.get('name')==m and any(isinstance(x,dict) and x.get('name')==p "
-                 "for x in d.get('plugins') or []); "
-                 "sys.exit(0 if ok else 'marketplace %r does not name itself %r or has no plugin %r' "
-                 "% (sys.argv[1], m, p))")
+# The check also refuses a plugin whose `source` could put code from outside the pinned clone into the tree
+# (review 30 Nov, #11): a catalog entry's `source` is either a relative path inside the clone -- which the sha
+# pins -- or an object naming another repository, URL or npm package, which Claude Code (and OMP) would fetch
+# at whatever that source holds today. An object source is accepted only with a 40-hex `sha`, which pins it;
+# a string that is absolute, a URL, or a path that leaves the clone is refused. Arguments: the clone's root,
+# the marketplace name the catalog must carry ("" skips that check: OMP names catalogs itself), the plugin,
+# and the manifest paths to try in order (OMP reads `.omp-plugin/` first, then the Claude-compatible one).
+_CATALOG_CHECK = ("import json,os,re,sys\n"
+                  "root,m,p=sys.argv[1],sys.argv[2],sys.argv[3]\n"
+                  "man=next((os.path.join(root,x) for x in sys.argv[4:] if os.path.isfile(os.path.join(root,x))),None)\n"
+                  "if man is None: sys.exit('%s has no marketplace catalog (%s)' % (root, ', '.join(sys.argv[4:])))\n"
+                  "d=json.load(open(man))\n"
+                  "d=d if isinstance(d,dict) else {}\n"
+                  "if m and d.get('name')!=m: sys.exit('marketplace %r does not name itself %r' % (man, m))\n"
+                  "x=next((x for x in d.get('plugins') or [] if isinstance(x,dict) and x.get('name')==p),None)\n"
+                  "if x is None: sys.exit('marketplace %r has no plugin %r' % (man, p))\n"
+                  "s=x.get('source')\n"
+                  "if isinstance(s,dict):\n"
+                  "    if not re.fullmatch('[0-9a-f]{40}',str(s.get('sha') or '')):\n"
+                  "        sys.exit('plugin %r in %r has a %r source without a 40-character sha; it would be fetched '\n"
+                  "                 'at whatever that source holds at install time, not at the pinned catalog commit' % (p, man, s.get('source')))\n"
+                  "    sys.exit(0)\n"
+                  "if not isinstance(s,str) or not s or s.startswith('/') or '://' in s or ':' in s.split('/')[0]:\n"
+                  "    sys.exit('plugin %r in %r: source %r is not a relative path inside the catalog' % (p, man, s))\n"
+                  "base=os.path.join(root,str(((d.get('metadata') or {}) if isinstance(d.get('metadata'),dict) else {}).get('pluginRoot') or '')) "
+                  "if not s.startswith(('./','../')) else root\n"
+                  "real=os.path.realpath(os.path.join(base,s)); top=os.path.realpath(root)\n"
+                  "if real!=top and not real.startswith(top+os.sep):\n"
+                  "    sys.exit('plugin %r in %r: source %r leaves the catalog clone' % (p, man, s))\n")
+OMP_MANIFESTS = (".omp-plugin/marketplace.json", CLAUDE_MANIFEST)
+
+
+def catalog_check(root, marketplace, plugin, manifests=(CLAUDE_MANIFEST,)):
+    """The shell line that runs `_CATALOG_CHECK` against one clone: one line, as every step of a script is
+    (the program goes in as `exec(<repr>)`, so its newlines are escapes inside a string)."""
+    q = shlex.quote
+    return (f"python3 -I -c {q('exec(' + repr(_CATALOG_CHECK) + ')')} {q(root)} {q(marketplace)} {q(plugin)} "
+            + " ".join(q(m) for m in manifests))
+
+
 # What a Claude tree's state.json says: each marketplace directory, the commit it is at, and the plugin
 # names its manifest lists. Written by the script, from the clones, so it reports what is in the tree and
 # not what was asked for.
@@ -260,8 +336,7 @@ def _claude_script(entries, *, tree=C_CLAUDE_TREE):
                       f"git clone --quiet {q(clone_url(e.source))} {q(path)}",
                       f"git -C {q(path)} checkout --quiet {q(e.ref)}",
                       f"git -C {q(path)} rev-parse HEAD | grep -Fxq {q(e.ref)}"]
-        lines.append(f"python3 -I -c {q(_CLAUDE_CHECK)} {q(f'{path}/{CLAUDE_MANIFEST}')} "
-                     f"{q(e.marketplace)} {q(plugin)}")
+        lines.append(catalog_check(path, e.marketplace, plugin))
     lines.append(f"mkdir -p {q(f'{tree}/{OURS}')}")
     lines.append(f"python3 -I -c {q(_CLAUDE_STATE)} {q(f'{tree}/{STATE}')} "
                  + " ".join(q(f"{m}={tree}/{m}") for m in seen))
@@ -546,6 +621,7 @@ def install(settings, agent, *, podman=None, warn=lambda m: None, dry_run=False)
         return {"dry_run": True, "script": script, "entries": [_declared(e) for e in entries]}
 
     pin = _image_pin(job)
+    previous = read_lock(settings, agent)
     # One install at a time per tree, for the whole of it: two at once would build in the same staging
     # directory and swap over each other. The lock file stays (removing it would reopen the race).
     held = _take_lock(job.tree, agent)
@@ -566,7 +642,7 @@ def install(settings, agent, *, podman=None, warn=lambda m: None, dry_run=False)
             finally:
                 job.teardown()
             _check_links(job.staging)
-            doc = _lock(settings, agent, entries, pin, job.staging)
+            doc = _lock(settings, agent, entries, pin, job.staging, previous=previous)
         except BaseException as e:
             # Whatever went wrong -- a refusal, a traceback, Ctrl-C -- the half-built staging tree goes,
             # or the next install would start from it, or a session would find `.building` beside the tree.
@@ -582,7 +658,31 @@ def install(settings, agent, *, podman=None, warn=lambda m: None, dry_run=False)
     counts = ", ".join(f"{len(v or [])} {kind}" for kind, v in sorted(doc["state"].items())
                        if isinstance(v, list))
     warn(f"agentbox: installed. The tree reports {counts or 'nothing'}")
+    for line in install_report(agent, doc, previous):
+        warn(line)
     return doc
+
+
+def install_report(agent, doc, previous):
+    """The install's lines about the resolved package set: how many, and what changed since the last install."""
+    if agent not in RESOLVED_AGENTS:
+        return []
+    rows = doc.get("resolved") or []
+    out = [f"agentbox: {len(rows)} package(s) installed in all, direct and transitive, recorded with their "
+           f"versions and integrity in {LOCKFILE}" + ("" if doc.get("resolved_from") else
+                                                       " (the package manager left no lockfile to read them from)")]
+    ch = doc.get("resolved_changes")
+    if isinstance(ch, dict):
+        if _change_count(ch):
+            out.append(f"agentbox: since the previous install: {_change_summary(ch)}. plugins.toml pins only the "
+                       "packages it names; these came with them:")
+            out += change_lines(ch)
+        else:
+            out.append("agentbox: the installed package set is the same as the previous install's")
+    elif previous is not None:
+        out.append("agentbox: the previous install recorded no package set, so nothing can be compared; "
+                   "this install is the baseline")
+    return out
 
 
 # ---- `ab profile install <agent> --resolve`: what each pinned entry would be pinned to today -------------
@@ -810,7 +910,175 @@ def _clear(path):
         raise AgentboxError(f"{path} is a directory; the install put it there, and the lockfile goes here")
 
 
-def _lock(settings, agent, entries, pin, tree):
+# ---- the resolved package set (review 30 Nov, #10) ---------------------------------------------------------
+# plugins.toml pins what it names: a sha for a git source, an exact version for an npm package. What those
+# packages depend on is resolved by npm (Pi) or Bun (OMP) at install time, so it floats between installs. Each
+# install records every installed package -- name, version, integrity -- from the lockfile the package manager
+# wrote in the tree, and the difference from the previous install, which is said at install and at session start.
+RESOLVED_AGENTS = ("omp", "pi")         # Claude's tree is catalog clones only: no package manager runs
+RESOLVED_CHANGE_DAYS = 7
+RESOLVED_MAX_BYTES = 64 << 20
+_INTEGRITY = re.compile(r"^sha(1|256|384|512)-[A-Za-z0-9+/=]+$")
+
+
+def _read_tree_file(path):
+    """A file the install container wrote, read without following a link and with a size cap; None if absent."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        raise AgentboxError(f"{path} is not a regular file; refusing to read it")
+    if st.st_size > RESOLVED_MAX_BYTES:
+        raise AgentboxError(f"{path} is larger than {RESOLVED_MAX_BYTES >> 20} MB; refusing to read it")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, encoding="utf-8", errors="replace") as f:
+        return f.read(RESOLVED_MAX_BYTES + 1)
+
+
+def loads_lenient(text):
+    """JSON with the trailing commas Bun's text lockfile (`bun.lock`) carries, and `//` comments: both are
+    dropped outside strings, then the text is parsed as JSON."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                in_str = False
+            i += 1
+            continue
+        if c == '"':
+            in_str = True
+        elif c == "/" and text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        elif c == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "]}":
+                i += 1
+                continue
+        out.append(c)
+        i += 1
+    return json.loads("".join(out))
+
+
+def _row(name, version, integrity, where):
+    return {"name": str(name), "version": str(version),
+            "integrity": integrity if isinstance(integrity, str) and _INTEGRITY.match(integrity) else "",
+            "where": where}
+
+
+def resolved_npm(doc, where):
+    """Rows from an npm `package-lock.json` (lockfileVersion 2/3 `packages`, or 1 `dependencies`)."""
+    rows = []
+    pkgs = doc.get("packages") if isinstance(doc, dict) else None
+    if isinstance(pkgs, dict):
+        for key, v in pkgs.items():
+            if not key.startswith("node_modules/") and "/node_modules/" not in key or not isinstance(v, dict):
+                continue                   # "" is the root; other keys are the targets of links
+            name = v.get("name") or key.rpartition("node_modules/")[2]
+            version = v.get("version") or (f"link:{v.get('resolved')}" if v.get("link") else "")
+            rows.append(_row(name, version, v.get("integrity"), where))
+        return rows
+
+    def walk(deps):
+        for name, v in (deps or {}).items():
+            if isinstance(v, dict):
+                rows.append(_row(name, v.get("version") or "", v.get("integrity"), where))
+                walk(v.get("dependencies"))
+    walk(doc.get("dependencies") if isinstance(doc, dict) else None)
+    return rows
+
+
+def resolved_bun(doc, where="bun.lock"):
+    """Rows from Bun's text lockfile: `packages` maps a key to `[<name>@<version>, ...]`, with the integrity as
+    a `sha512-...` string among the rest (absent for git, link and workspace packages)."""
+    rows = []
+    pkgs = doc.get("packages") if isinstance(doc, dict) else None
+    for _key, v in (pkgs.items() if isinstance(pkgs, dict) else ()):
+        if not isinstance(v, list) or not v or not isinstance(v[0], str):
+            continue
+        ident = v[0]
+        at = ident.find("@", 1)            # a scoped name starts with its own `@`
+        name, version = (ident[:at], ident[at + 1:]) if at > 0 else (ident, "")
+        integrity = next((x for x in v[1:] if isinstance(x, str) and _INTEGRITY.match(x)), "")
+        rows.append(_row(name, version, integrity, where))
+    return rows
+
+
+def resolved_set(agent, tree, entries):
+    """(rows sorted, [lockfiles read]) for the tree the install container left. Raises on a lockfile that is
+    there but unreadable: a tree whose contents cannot be told is not swapped in."""
+    rows, read = [], []
+    if agent == "pi":
+        sources = [("npm", os.path.join(tree, "npm", "package-lock.json"), resolved_npm)]
+        for e in entries:
+            if e.kind == "repo":
+                sources.append((f"git/{e.name}", os.path.join(pi_package_path(e, tree=tree), "package-lock.json"),
+                                resolved_npm))
+    elif agent == "omp":
+        sources = [("bun.lock", os.path.join(tree, "bun.lock"), resolved_bun)]
+    else:
+        return [], []
+    for where, path, parse in sources:
+        text = _read_tree_file(path)
+        if text is None:
+            continue
+        try:
+            doc = loads_lenient(text) if parse is resolved_bun else json.loads(text)
+        except ValueError as e:
+            raise AgentboxError(f"the install left {path}, but it is not readable as a lockfile ({e}); "
+                                "what the tree holds cannot be recorded")
+        rows += parse(doc, where)
+        read.append(os.path.relpath(path, tree))
+    rows = [dict(t) for t in sorted({tuple(sorted(r.items())) for r in rows})]
+    rows.sort(key=lambda r: (r["name"], r["version"], r["where"], r["integrity"]))
+    return rows, read
+
+
+def resolved_changes(before, after):
+    """{added, removed, integrity} between two resolved sets, as `name@version` strings. `integrity` is a
+    version present in both whose integrity differs -- the same version published twice, or a different tarball
+    served for it -- and is the one to read first."""
+    def index(rows):
+        out = {}
+        for r in rows or []:
+            if isinstance(r, dict):
+                out.setdefault(f"{r.get('name')}@{r.get('version')}", set()).add(r.get("integrity") or "")
+        return out
+    a, b = index(before), index(after)
+    return {"added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
+            "integrity": sorted(k for k in set(a) & set(b) if (a[k] - {""}) and (b[k] - {""}) and a[k] != b[k])}
+
+
+def _change_count(ch):
+    return sum(len(ch.get(k) or []) for k in ("added", "removed", "integrity"))
+
+
+def _change_summary(ch):
+    parts = [f"{len(ch.get('added') or [])} added", f"{len(ch.get('removed') or [])} removed"]
+    if ch.get("integrity"):
+        parts.append(f"{len(ch['integrity'])} with a DIFFERENT INTEGRITY for the same version")
+    return f"{_change_count(ch)} package version(s) ({', '.join(parts)})"
+
+
+def change_lines(ch, limit=20):
+    """The install's report of what moved, most alarming first, at most `limit` names."""
+    out = []
+    for key, mark in (("integrity", "!"), ("added", "+"), ("removed", "-")):
+        out += [f"  {mark} {x}" for x in ch.get(key) or []]
+    return out[:limit] + ([f"  ... and {len(out) - limit} more"] if len(out) > limit else [])
+
+
+def _lock(settings, agent, entries, pin, tree, previous=None):
     """Write `<tree>/.agentbox/install.json` from what was declared and what OMP reported.
 
     Both the read and the write refuse to follow a symlink: the tree was written by the install container,
@@ -827,9 +1095,14 @@ def _lock(settings, agent, entries, pin, tree):
     except (OSError, ValueError, AgentboxError) as e:
         raise AgentboxError(f"the install produced no readable state at {state_path} ({e}); "
                             "nothing is recorded, so the tree cannot be trusted")
+    rows, read = resolved_set(agent, tree, entries)
     doc = {"version": LOCK_VERSION, "agent": agent, "installed_at": int(time.time()),
            "profile_hash": profile.tree_hash(settings.profile_src(agent)),
-           "image": pin, "declared": [_declared(e) for e in entries], "state": state}
+           "image": pin, "declared": [_declared(e) for e in entries], "state": state,
+           "resolved": rows, "resolved_from": read}
+    if isinstance(previous, dict) and isinstance(previous.get("resolved"), list):
+        doc["resolved_changes"] = {"since": previous.get("installed_at"),
+                                   **resolved_changes(previous["resolved"], rows)}
     path = os.path.join(tree, LOCKFILE)
     _clear(path + ".tmp")
     _clear(path)
