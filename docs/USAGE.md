@@ -1375,7 +1375,9 @@ positional arguments:
     harvest   list what sessions have put in their inboxes, unreviewed first
               (read-only)
     promote   copy an inbox item into the profile and commit it, with its
-              provenance in the commit message
+              provenance in the commit message; a deployed profile (one with
+              an origin) is refused and the steps to add the item to the
+              profile repo are printed instead
     install   install the plugins the profile declares, in a sandbox, into a
               tree sessions mount read-only
     dismiss   mark an inbox item reviewed and leave it where it is (deletes
@@ -1414,7 +1416,7 @@ examples:
 ```text
 usage: ab profile promote [-h] [--agent {claude,omp,pi}] [--as PATH] item
 
-copy an inbox item into the profile and commit it, with its provenance in the commit message
+copy an inbox item into the profile and commit it, with its provenance in the commit message; a deployed profile (one with an origin) is refused and the steps to add the item to the profile repo are printed instead
 
 positional arguments:
   item                  the item, as <project>/<name> (or just <name> when

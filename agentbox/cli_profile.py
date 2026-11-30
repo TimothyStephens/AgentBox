@@ -315,7 +315,8 @@ def add_verbs(prof_p, add, ex):
     x.add_argument("--all", action="store_true", help="include items already reviewed")
     x.set_defaults(fn=cmd_profile_harvest)
     x = add(prof_p, "promote", "copy an inbox item into the profile and commit it, with its provenance in "
-                               "the commit message",
+                               "the commit message; a deployed profile (one with an origin) is refused and the "
+                               "steps to add the item to the profile repo are printed instead",
             ex("ab profile promote web/skills-deploy --as skills/deploy"))
     x.add_argument("item", help="the item, as <project>/<name> (or just <name> when unambiguous)")
     x.add_argument("--agent", default="claude", choices=adapters.NAMES, help="whose profile (default: claude)")
