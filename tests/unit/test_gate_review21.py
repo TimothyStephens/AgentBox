@@ -95,8 +95,9 @@ class ArgScoping(unittest.TestCase):
 
 
 class BuildArgsSpelling(unittest.TestCase):
-    """Found while fixing #2: the image check read `BuildArgs` in any case, but rewrite_build dropped a
-    non-lowercase key and forwarded only its own `buildargs`, so the gate checked a build arg podman never got."""
+    """Found while fixing #2: rewrite_build dropped a non-lowercase `BuildArgs` key and forwarded only its own
+    `buildargs`, so the build lost the client's args. A functional fix: the image check reads the rewritten
+    query, so it never checked args podman did not get (review 23 Nov, #13)."""
 
     def test_rewrite_keeps_the_build_args_the_check_used(self):
         g = Fake()
@@ -159,7 +160,7 @@ class _NoMore:
 class Chunks(unittest.TestCase):
     """Nit: read_chunked did not check the CRLF after a chunk and took any int(..., 16) spelling as a size."""
 
-    def test_good_chunks(self):
+    def test_well_formed_chunks_with_an_extension_decode_and_leave_the_rest(self):
         self.assertEqual(gate_http.read_chunked(_NoMore(), b"3\r\nabc\r\na;x=1\r\n0123456789\r\n0\r\n\r\nrest"),
                          (b"abc0123456789", b"rest"))
 
@@ -182,7 +183,7 @@ class Chunks(unittest.TestCase):
 class RegistryDetection(unittest.TestCase):
     """Nit: one helper for "does this reference name a registry" (gate_dockerfile, gate_images)."""
 
-    def test_one_helper(self):
+    def test_has_registry_and_the_name_helpers_agree_on_registry_names(self):
         for ref, want in (("alpine", False), ("library/alpine", False), ("localhost/x", True), ("quay.io/x", True),
                           ("reg:5000/x", True), ("localhost", False), ("a.b", False)):
             with self.subTest(ref=ref):
@@ -199,7 +200,7 @@ class PostCreateChecks(unittest.TestCase):
     def doc(self):
         return container("c" * 64)
 
-    def test_each_check(self):
+    def test_each_post_create_check_flags_its_own_mutation(self):
         g = FakeGate()
         cid = "c" * 64
         self.assertEqual(g.container_violations(self.doc()), [])
@@ -237,7 +238,7 @@ class PostCreateChecks(unittest.TestCase):
 class GateWiring(unittest.TestCase):
     """#28 (gate parts)."""
 
-    def test_default_connection_cap(self):
+    def test_the_129th_connection_gets_no_slot_and_releases_are_bounded(self):
         self.assertEqual(gate.MAX_CONNECTIONS, 128)
         g = FakeGate()
         for _ in range(128):

@@ -30,6 +30,10 @@ def image_name(ref):
 _UNKNOWN = object()
 _PLATFORM_ARGS = ("BUILDPLATFORM", "BUILDOS", "BUILDARCH", "BUILDVARIANT",
                   "TARGETPLATFORM", "TARGETOS", "TARGETARCH", "TARGETVARIANT")
+# Build args both builders accept without an ARG, in every stage and for FROM (imagebuilder's
+# builtinAllowedBuildArgs; buildkit's defaultArgs). A client's value for one is seen like a declared ARG's.
+_PROXY_ARGS = ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+               "FTP_PROXY", "ftp_proxy", "NO_PROXY", "no_proxy")
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -141,32 +145,45 @@ def dockerfile_images(text, buildargs=None):
         logical.append(cur.strip())
     # ARG scoping, as both builders do it (review 21 Nov, #2; the gate used to keep the first default of any ARG
     # anywhere, for every later line): global ARGs (before the first FROM) feed FROM lines, the last one wins and
-    # a build arg overrides a declared one; a build arg no ARG declares is not seen. A stage sees only the ARGs
-    # it declares (`ARG X` takes the global's value) and its ENV, which overrides an ARG. buildah, podman's
-    # builder, also gives a stage the ARGs of the stage it is built FROM, and buildkit does not, so a stage is
-    # read under both models and a reference that differs between them yields both images.
+    # a build arg overrides a declared one; a build arg no ARG declares is not seen, except the eight proxy
+    # args, which both builders treat as declared everywhere (review 23 Nov, #1). A stage sees only the ARGs it
+    # declares and its ENV, which overrides an ARG. A bare `ARG X` takes the global's value when the global has
+    # one and otherwise keeps what the stage had (review 23 Nov, #2). buildah, podman's builder, also replays
+    # the ARG lines of the stage it is built FROM, as text, at the start of the stage (imagebuilder v1.2.19,
+    # setStageInheritedArgs), and buildkit does not, so a stage is read under both models: a reference either
+    # model cannot resolve is refused, and one that differs between them yields both images (review 23 Nov, #3).
     user = {k: v for k, v in (buildargs or {}).items()}
     glob = {k: user.get(k, _UNKNOWN) for k in _PLATFORM_ARGS}
+    glob.update({k: user[k] for k in _PROXY_ARGS if k in user})
     stages, out, in_stage = set(), [], False
     models = [({}, {}), ({}, {})]               # (args, env) of the current stage: buildkit, buildah
-    saved = {}                                  # stage name -> its models, for a later FROM <stage>
+    arg_lines = []                              # the current stage's ARG tokens, inherited ones first (buildah)
+    saved = {}                                  # stage name -> (its models, its ARG tokens), for a FROM <stage>
 
-    def scope(model):
-        args, env = model
-        return {**args, **env}
+    def declare(args, env, tok, expand=True):
+        k, eq, v = tok.partition("=")
+        v = v.strip("\"'")
+        if k in user:
+            args[k] = user[k]
+        elif k in _PLATFORM_ARGS:
+            args[k] = _UNKNOWN
+        elif eq:
+            # a replayed line is not expanded again (imagebuilder passes the text to its arg dispatcher)
+            args[k] = _value(v, {**args, **env}) if expand else v
+        elif glob.get(k) is not None:
+            args[k] = glob[k]
+        else:
+            args.setdefault(k, None)
+
+    def stage_scope(args, env):
+        return {**{k: user[k] for k in _PROXY_ARGS if k in user}, **args, **env}
 
     def resolve(ref):
-        refs, err = [], None
-        for model in models:
-            try:
-                r = _subst(ref, scope(model))
-            except Deny as e:
-                err = err or e
-                continue
+        refs = []
+        for args, env in models:
+            r = _subst(ref, stage_scope(args, env))
             if r not in refs:
                 refs.append(r)
-        if not refs:
-            raise err
         return refs
     for line in logical:
         if not line:
@@ -187,19 +204,13 @@ def dockerfile_images(text, buildargs=None):
                     else:
                         glob.setdefault(k, None)
                     continue
+                arg_lines.append(tok)
                 for args, env in models:
-                    if k in user:
-                        args[k] = user[k]
-                    elif k in _PLATFORM_ARGS:
-                        args[k] = _UNKNOWN
-                    elif eq:
-                        args[k] = _value(v, {**args, **env})
-                    elif k not in args:
-                        args[k] = glob.get(k)
+                    declare(args, env, tok)
         elif instr == "ENV" and in_stage:
             for k, v in _env_pairs(rest):
                 for args, env in models:
-                    env[k] = _value(v, {**args, **env})
+                    env[k] = _value(v, stage_scope(args, env))
         elif instr == "FROM":
             toks = [t for t in _WS.split(rest) if t and not t.startswith("--")]
             if not toks:
@@ -208,13 +219,16 @@ def dockerfile_images(text, buildargs=None):
             parent = saved.get(ref.lower())
             if ref.lower() != "scratch" and ref.lower() not in stages:
                 out.append(("FROM", ref))
-            # the base stage's ENV carries over in both builders; its ARGs only in buildah's
-            models = [({}, dict(parent[0][1]) if parent else {}),
-                      (dict(parent[1][0]) if parent else {}, dict(parent[1][1]) if parent else {})]
+            # the base stage's ENV carries over in both builders; buildah also replays its ARG lines
+            arg_lines = list(parent[1]) if parent else []
+            models = [({}, dict(parent[0][0][1]) if parent else {}),
+                      ({}, dict(parent[0][1][1]) if parent else {})]
+            for tok in arg_lines:
+                declare(*models[1], tok, expand=False)
             in_stage = True
             if len(toks) >= 3 and toks[1].lower() == "as":
                 stages.add(toks[2].lower())
-                saved[toks[2].lower()] = models
+                saved[toks[2].lower()] = (models, arg_lines)
         elif instr in ("COPY", "ADD", "RUN"):
             for tok in _WS.split(rest):
                 if not tok.startswith("--"):

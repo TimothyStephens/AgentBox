@@ -299,7 +299,8 @@ class ImagesMixin:
                                          memory_bytes=self.cfg["build_memory"],
                                          state=self.slice_state) if not self.deploy and self.cfg["slice"] else q
         # Keys in any case, the last one winning, as check_build_images reads them: an exact-case lookup here
-        # dropped a client's `BuildArgs`, so the image check used build args podman never got (review 21 Nov).
+        # dropped a client's `BuildArgs`, so the build lost its args (a functional fix: the image check reads the
+        # rewritten query, so it always checked what podman got; review 21 Nov, corrected 23 Nov #13).
         orig = {k.lower(): v for k, v in parse_qsl(parts.query, keep_blank_values=True)}
         try:
             args = json.loads(orig.get("buildargs") or "{}")
