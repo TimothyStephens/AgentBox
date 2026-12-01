@@ -13,8 +13,8 @@ REGEX = r"sk-[a-zA-Z0-9_-]{20,}"         # one of the host hook's patterns
 
 
 def git(repo, *args):
-    # No hooks: these throwaway repos commit fake keys on purpose, and the host user's global pre-commit
-    # secret hook (core.hooksPath) refused them, so the tests failed on the host only.
+    # No hooks: these throwaway repos commit fake keys on purpose, which the host user's global pre-commit
+    # secret hook (core.hooksPath) would refuse.
     subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t",
                     "-c", "core.hooksPath=/dev/null", *args], check=True, capture_output=True)
 
@@ -48,8 +48,8 @@ class Scan(TempCase):
         self.assertNotIn(FAKE_KEY, text, "matches are shown only by their first characters")
 
     def test_a_nul_byte_in_an_added_line_does_not_silence_the_scan(self):
-        """Item 6: grep without -a says "Binary file matches" for the whole input, so one NUL in any added line
-        hid every secret in the session's commits."""
+        """grep without -a says "Binary file matches" for the whole input, so one NUL in any added line would
+        hide every secret in the session's commits."""
         self.write("proj/.gitattributes", "blob.bin diff\n")        # git would otherwise call it binary
         self.write("proj/blob.bin", "x\0y\n")
         self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
@@ -61,7 +61,7 @@ class Scan(TempCase):
         self.assertEqual(scan._grep(["x\0y", FAKE_KEY], REGEX), [(1, scan._redact(FAKE_KEY))])
 
     def test_a_failed_grep_is_reported_not_silent(self):
-        """Item 6: a pattern grep rejects (exit 2) must say so in the summary, not read as "no secrets"."""
+        """A pattern grep rejects (exit 2) must say so in the summary, not read as "no secrets"."""
         self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "add key")
@@ -70,8 +70,8 @@ class Scan(TempCase):
         self.assertIn("secret scan failed", text)
 
     def test_a_form_feed_does_not_split_an_added_line(self):
-        """Review 21 Nov, #27a: `splitlines` also splits on \\f, \\v, \\x1c-\\x1e, \\x85 and \\u2028/9, so the
-        part of an added line after one of them lost its `+` and was not scanned."""
+        """`splitlines` also splits on \\f, \\v, \\x1c-\\x1e, \\x85 and \\u2028/9: the part of an added line
+        after one of them must keep its `+` and be scanned."""
         for sep in ("\f", "\v", "\x1c", "\x85", "\u2028"):
             with self.subTest(sep=repr(sep)):
                 self.write("proj/app.py", f'x = 1 {sep} API_KEY = "{FAKE_KEY}"\n')
@@ -82,9 +82,9 @@ class Scan(TempCase):
                 self.state = scan.snapshot([self.repo])
 
     def test_a_start_ref_pruned_in_the_session_does_not_silence_the_scan(self):
-        """Review 21 Nov, #8: a branch that existed at the start, deleted and gc'd in the session (rewriting
-        history to remove a secret does exactly that), made `rev-list` fail on the missing `^<sha>`; its return
-        code was ignored and the scan said "0 commits" while a new commit carried a key."""
+        """A branch that existed at the start, deleted and gc'd in the session (rewriting history to remove a
+        secret does exactly that), makes `rev-list` fail on the missing `^<sha>`: the scan must not then say
+        "0 commits" while a new commit carries a key."""
         git(self.repo, "checkout", "-qb", "scratch")
         self.write("proj/scratch.txt", "x\n")
         git(self.repo, "add", "-A")
@@ -102,7 +102,7 @@ class Scan(TempCase):
         self.assertIn("commits added this session: 1", text)
 
     def test_a_failing_rev_list_is_reported_not_zero_commits(self):
-        """Review 21 Nov, #8: if git fails anyway, the report says the commits were not scanned."""
+        """If git fails anyway, the report says the commits were not scanned."""
         self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "add key")
@@ -118,7 +118,7 @@ class Scan(TempCase):
         self.assertNotIn("commits added this session: 0", text)
 
     def test_a_failing_log_is_reported_not_zero_commits(self):
-        """Review 23 Nov, #9: the return code of `git log` is checked too (rev-list succeeds here)."""
+        """The return code of `git log` is checked too (rev-list succeeds here)."""
         self.write("proj/app.py", f'API_KEY = "{FAKE_KEY}"\n')
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "add key")
@@ -134,8 +134,8 @@ class Scan(TempCase):
         self.assertNotIn("commits added this session: 0", text)
 
     def test_start_refs_are_checked_with_one_git_call(self):
-        """Review 23 Nov, #6: one `cat-file -e` per start ref (2,000 tags: 17.9 s); now one batch call, which
-        still drops a ref whose commit is gone and keeps the others."""
+        """One batch call, not one `cat-file -e` per start ref (2,000 tags took 17.9 s), which still drops a
+        ref whose commit is gone and keeps the others."""
         calls = []
         real = scan.git
 
@@ -167,8 +167,8 @@ class Scan(TempCase):
         self.assertTrue(any("commits not scanned" in s and "cat-file broke" in s for s in summary), summary)
 
     def test_an_added_line_starting_with_plus_plus_is_not_a_file_header(self):
-        """Item 45: a content line `++ Makefile` shows in the patch as `+++ Makefile`, which the parser took for
-        a header: later secrets were attributed to "Makefile" and Makefile was reported as changed."""
+        """A content line `++ Makefile` shows in the patch as `+++ Makefile`, which must not be taken for a
+        header: later secrets would be attributed to "Makefile" and Makefile reported as changed."""
         self.write("proj/app.py", f'++ Makefile\nAPI_KEY = "{FAKE_KEY}"\n-- conftest.py\n')
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "odd lines")
@@ -178,7 +178,7 @@ class Scan(TempCase):
         self.assertFalse(any("Makefile" in s or "conftest" in s for s in summary), summary)
 
     def test_a_short_match_is_never_printed_whole(self):
-        """Item 45: the first-12-characters rule printed a match of 12 characters or fewer in full."""
+        """The first-12-characters rule must not print a match of 12 characters or fewer in full."""
         for secret in ("sk-short1234", "pw=abc", "sk-" + "Abc123" * 5):
             shown = scan._redact(secret)
             self.assertNotIn(secret, shown, shown)
@@ -199,9 +199,9 @@ class Scan(TempCase):
 
     def test_agent_instruction_and_skill_files_run_later_too(self):
         """A repo's `.claude/` and `.omp/` are the clearest "runs later" files there are: a skill, a hook, an
-        MCP server or a CLAUDE.md the agent adds is read by the NEXT session (and by the user's own editor),
-        and until now the scan said nothing about them. Lockdown covers them read-only; every other preset
-        does not, which is exactly when the report matters."""
+        MCP server or a CLAUDE.md the agent adds is read by the NEXT session (and by the user's own editor).
+        Lockdown covers them read-only; every other preset does not, which is exactly when the report
+        matters."""
         self.write("proj/.claude/skills/deploy/SKILL.md", "---\nname: deploy\n---\nrun make deploy\n")
         self.write("proj/.claude/hooks/pre-tool.sh", "#!/bin/sh\necho hi\n")
         self.write("proj/.claude/settings.json", '{"hooks": {}}\n')
@@ -219,7 +219,7 @@ class Scan(TempCase):
 
     def test_other_agents_directories_run_later_too(self):
         """A repo can feed more than one agent, and a skill or hook dropped in any of these is read by
-        whatever runs next -- including tools agentbox does not sandbox at all (29 Oct)."""
+        whatever runs next -- including tools agentbox does not sandbox at all."""
         self.write("proj/.agents/reviewer.md", "---\nname: reviewer\n---\n")
         self.write("proj/.codex/config.toml", "[tools]\n")
         self.write("proj/.opencode/opencode.json", "{}\n")
@@ -280,8 +280,8 @@ def _finishes(fn, timeout=5):
 
 
 class SpecialFiles(TempCase):
-    """Item 26: a FIFO (or socket, device) in a grant must be recorded, never opened: open() on a FIFO with no
-    writer blocks until one arrives, which hung the snapshot and the report."""
+    """A FIFO (or socket, device) in a grant must be recorded, never opened: open() on a FIFO with no writer
+    blocks until one arrives, which would hang the snapshot and the report."""
 
     def test_a_fifo_named_like_a_file_that_runs_later_is_recorded_not_opened(self):
         root = self.mkdir("g")
@@ -306,9 +306,8 @@ class SpecialFiles(TempCase):
 class RefMovement(TempCase):
     """What a session did to HEAD and the refs -- the changes that leave no file behind.
 
-    A session that moves a branch and ends with a clean work tree used to be invisible here: every signal the
-    report had was a file hash or a new object, and `git reset --hard`, `git branch -f` and `git switch`
-    produce neither."""
+    A session that moves a branch and ends with a clean work tree must still show: `git reset --hard`,
+    `git branch -f` and `git switch` produce neither a changed file hash nor a new object."""
 
     def setUp(self):
         super().setUp()
@@ -457,14 +456,11 @@ class RefMovement(TempCase):
 class BaseBranchComesFromTheProject(SettingsCase):
     """Where the scan learns which branch to name.
 
-    `scan.report(..., base_branch=)` could name a branch's new commits one by one from the start, but
-    nothing told it which branch -- the parameter was exercised by unit tests only. It is a project
-    registry key now (`ab project set <p> --base-branch mags/integration`).
-
-    agentbox does not own the value and does not create or check out the branch. MAGS-CodeDev has its own
-    `settings.base_branch`, and a project using it names the same branch here: one value in two places,
-    both the user's. Reading MAGS's config to find it would couple agentbox to another tool's file format
-    for a string the user can state in a word."""
+    `scan.report(..., base_branch=)` names a branch's new commits one by one; the branch is a project registry
+    key (`ab project set <p> --base-branch mags/integration`). agentbox does not own the value and does not
+    create or check out the branch; it does not read MAGS-CodeDev's own `settings.base_branch` either. See
+    docs/decisions.md, "4 November 2026 -- `base_branch` is a project key, and agentbox does not own the
+    value"."""
 
     def setUp(self):
         super().setUp()
@@ -634,8 +630,8 @@ class NoHook(TempCase):
 
 
 class GitSafeIsShared(TempCase):
-    """Item 56: one list of safe-git flags. review.py and toulmin.head_of ran their own (toulmin's had none),
-    so a hook or fsmonitor set in an agent-writable repo's config could run on the host from those paths."""
+    """One list of safe-git flags, used by review.py and toulmin.head_of too: a hook or fsmonitor set in an
+    agent-writable repo's config must not run on the host from those paths."""
 
     def test_review_and_toulmin_use_scan_git_safe(self):
         from agentbox import review, toulmin
@@ -647,15 +643,16 @@ class GitSafeIsShared(TempCase):
         def fake_run(argv, **kw):
             seen.append(argv)
             return subprocess.CompletedProcess(argv, 0, stdout="abc123\n", stderr="")
-        with mock.patch.object(toulmin, "_bounded", fake_run):    # its subprocess call (bounded, 19 Nov)
+        with mock.patch.object(toulmin, "_bounded", fake_run):    # its subprocess call
             self.assertEqual(toulmin.head_of("/nowhere"), "abc123")
         self.assertEqual(seen[0][:1 + len(scan.GIT_SAFE)], ["git", *scan.GIT_SAFE], seen[0])
 
 
 class ExecutablesByMetadata(TempCase):
-    """17 Nov (Tim): executables are fingerprinted by metadata, not by hashing them, and folders tagged as caches
-    are not scanned. Hashing every executable took toulmin's start and end through GBs of target/ and
-    toolchains."""
+    """Executables are fingerprinted by metadata, not by hashing them, and folders tagged as caches are not
+    scanned: hashing every executable reads GBs of target/ and toolchains at every start and end. See
+    docs/decisions.md, "2026-11-17 · The end-of-session scan fingerprints executables by metadata and skips
+    tagged caches"."""
     SIG = "Signature: 8a477f597d28d172789f06886806bc55\n"
 
     def setUp(self):
@@ -709,8 +706,8 @@ class ExecutablesByMetadata(TempCase):
         self.assertIn("Makefile", self.summary(state))
 
     def test_a_start_state_with_content_hashes_still_compares_like_with_like(self):
-        """A session started on the code before 17 Nov recorded hashes; ending it on this code must not call
-        every executable changed."""
+        """A start state from older code recorded content hashes; ending that session on this code must not
+        call every executable changed."""
         state = scan.snapshot([self.g])
         state["files"][self.g]["bin/tool"][2] = scan._hash_file(self.tool)
         self.assertNotIn("executable", self.summary(state))

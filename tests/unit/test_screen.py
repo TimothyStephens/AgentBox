@@ -1,4 +1,4 @@
-"""`ab screen` (agentbox/screen.py, from contrib/ab-ws on 10 Nov): tmux workspaces, one per project, with
+"""`ab screen` (agentbox/screen.py): tmux workspaces, one per project, with
 the verbs `ab session` has. Every agent pane enters the sandbox through `ab session start` (or `attach`
 when the project is already live); every pane opens in the project's registered root. --dry-run prints
 the tmux commands, and tmux queries are one function, so all of it is testable without tmux."""
@@ -10,7 +10,7 @@ from agentbox import screen
 
 from .helpers import SettingsCase
 
-# The layout is picked from the terminal width, so a wide host terminal picked "wide" and broke tests that
+# The layout is picked from the terminal width, so a wide host terminal would pick "wide" and break tests that
 # expect the 200x50 fallback a test run without a terminal gets. Pin the size for every test here.
 _size = mock.patch("agentbox.screen.shutil.get_terminal_size", return_value=os.terminal_size((200, 50)))
 

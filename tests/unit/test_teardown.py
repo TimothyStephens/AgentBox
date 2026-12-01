@@ -1,7 +1,7 @@
-"""The end of a session (lifecycle.teardown), after the 18 Nov stall: a `toulmin-build` launcher sat ~22.5 hours
-between writing its end-of-session scan and releasing its project lock, so the next `ab session start` was refused
-with "is running". The order is now: remove what runs, do the bookkeeping the next session shares, free the
-project, then the long and slow parts (the Toulmin end, the grant scan), output last.
+"""The end of a session (lifecycle.teardown): remove what runs, do the bookkeeping the next session shares, free
+the project, then the long and slow parts (the Toulmin end, the grant scan), output last -- so a slow or stalled
+end cannot keep the project lock and refuse the next `ab session start` with "is running". See
+docs/decisions.md, "19 Nov 2026: teardown frees the project as soon as nothing of the session runs".
 
 Every test that waits on something runs the teardown in a thread with a deadline, so a regression fails here
 instead of hanging the suite."""
@@ -136,9 +136,9 @@ class TheProjectIsFreeBeforeTheScan(TeardownCase):
 
 
 class BookkeepingBeforeOutput(TeardownCase):
-    """The launcher went quiet right after writing its scan report, in the stretch whose next act was writing
-    the scan summary to the terminal -- with every signal ignored. A terminal that stops reading (output
-    paused, an SSH client asleep) blocks that write for as long as it stays that way."""
+    """A terminal that stops reading (output paused, an SSH client asleep) blocks a write for as long as it
+    stays that way, and teardown runs with every signal ignored: so the bookkeeping is done before the scan
+    summary is written."""
 
     def test_the_scan_summary_comes_after_the_release_the_toulmin_end_and_the_run_dir(self):
         run = self.old_session()
@@ -188,7 +188,7 @@ class BookkeepingBeforeOutput(TeardownCase):
 
 class SaysItIsShuttingDown(TeardownCase):
     """While a teardown runs, ls, attach, the lock refusal and the registry guard say so -- with the step and
-    how long -- instead of "is running" or "it may be starting, or it may have exited" (18 Nov)."""
+    how long -- instead of "is running" or "it may be starting, or it may have exited"."""
 
     def marker(self, sid=SID, step="end-of-session scan", minutes=12, released=False, pid=None):
         pid = os.getpid() if pid is None else pid

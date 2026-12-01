@@ -1,5 +1,6 @@
 """The local model (another machine, may be off): its selftest line is SKIP with a reason when it does not answer
-from the host, and a real check when it does (Tim, 1 Oct)."""
+from the host, and a real check when it does. See docs/decisions.md, "2026-10-01 · The local model selftest
+line is SKIP when the model is off"."""
 import unittest
 
 from agentbox.selftest import runner
@@ -36,8 +37,9 @@ if __name__ == "__main__":
 
 
 class EgressDiagnostics(unittest.TestCase):
-    """Tim, 2 Oct: no retries; a failed proxied check records the proxy's log lines for its host, the DNS
-    answer and the time taken, so the next occurrence of the flake can be diagnosed."""
+    """No retries: a failed proxied check records the proxy's log lines for its host, the DNS answer and the
+    time taken, so the next occurrence of the flake can be diagnosed. See docs/decisions.md, "2026-10-02 ·
+    Selftest egress failures are diagnosed, not retried (Tim)"."""
 
     def test_failed_proxied_check_is_diagnosed(self):
         b = build(True)
@@ -67,8 +69,7 @@ class EgressDiagnostics(unittest.TestCase):
 
 
 class CliVersionLine(unittest.TestCase):
-    """Regression: every Result needs a detail. A labelled image (truthy cli_ver) must PASS, not crash
-    (the two-arg PASS was latent until `make claude-image` added the label, 16 Oct)."""
+    """Every Result needs a detail: a labelled image (truthy cli_ver) must PASS, not crash."""
 
     def test_pass_when_version_present(self):
         from agentbox import selftest
@@ -84,8 +85,8 @@ class CliVersionLine(unittest.TestCase):
 
 
 class GrepTree(unittest.TestCase):
-    """Item 26: the host-side token search opens every file under the state, backups and logs; a FIFO there
-    (no writer) blocked it forever. Only regular files are read."""
+    """The host-side token search reads only regular files under the state, backups and logs: a FIFO there
+    (no writer) would block it forever."""
 
     def test_a_fifo_is_skipped_and_regular_files_are_still_searched(self):
         import os
@@ -106,9 +107,9 @@ class GrepTree(unittest.TestCase):
 
 
 class ProbeProtocol(unittest.TestCase):
-    """Item 27: the probe used to read its arguments with `read -r id op a b c d`, so a path with a space was
-    two arguments and the case probed the wrong path. Each argument now travels base64-encoded (no spaces,
-    no shell metacharacters) and probe.sh decodes it. Runs probe.sh locally on ops that need no network."""
+    """Each probe argument travels base64-encoded (no spaces, no shell metacharacters) and probe.sh decodes it,
+    so a path with a space is one argument, not two that probe the wrong path. Runs probe.sh locally on ops
+    that need no network."""
 
     def test_a_path_with_a_space_reaches_the_op_whole(self):
         import os
@@ -135,7 +136,7 @@ class ProbeProtocol(unittest.TestCase):
 
 
 class CanaryLine(unittest.TestCase):
-    """Item 27: with podman access on, the cross-project cases are a guarantee of the design (design.md
+    """With podman access on, the cross-project cases are a guarantee of the design (design.md
     Selftest: every guarantee is checked). A canary that could not be made is a FAIL, not a SKIP that exits 0."""
 
     def test_missing_canary_fails(self):
@@ -150,7 +151,7 @@ class CanaryLine(unittest.TestCase):
 
 
 class UnconfiguredHost(unittest.TestCase):
-    """model_host and lan_targets have no committed default (they are the user's network, 18 Nov): with them
+    """model_host and lan_targets have no committed default (they are the user's network): with them
     unset the selftest says so instead of probing an empty host, and the missing LAN cases are a FAIL."""
 
     def results(self, **kw):
@@ -174,9 +175,9 @@ class UnconfiguredHost(unittest.TestCase):
 
 
 class SessionSnapshot(unittest.TestCase):
-    """The backup check takes the path backup.snapshot returned to the session (review 23 Nov, possible: the
-    name re-derived with a local-time floor failed across a DST change). 21 Nov review #26: an old
-    `<stamp>-proj10`, or an earlier snapshot of a reused name, never counts, since neither is that path."""
+    """The backup check takes the path backup.snapshot returned to the session, not a name re-derived with a
+    local-time floor (which fails across a DST change). An old `<stamp>-proj10`, or an earlier snapshot of a
+    reused name, never counts, since neither is that path."""
 
     def setUp(self):
         import os

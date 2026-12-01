@@ -1,10 +1,13 @@
-"""Review 30 Nov: one session steering the next through paths the agent loads from its writable per-project state.
+"""One session must not steer the next through paths the agent loads from its writable per-project state:
 
-#4  a profile load directory the profile lacks (or has empty) was not mounted, so the agent loaded that path from
-    its per-project state; every declared load directory is now the profile's or an empty read-only cover.
-#5  Claude's `rules/`, Pi's `agents/` and OMP's agent-dir prompt files (SYSTEM.md and the like).
-#6  pi-web-search's model choice file and pi-context-prune's summarizer.
-#13 pi-rules loads `<cwd>/.claude/rules` without trust; Pi seed resource lists and `externalEditor`.
+  * every declared profile load directory is the profile's or an empty read-only cover, also where the
+    profile lacks it (or has it empty);
+  * Claude's `rules/`, Pi's `agents/` and OMP's agent-dir prompt files (SYSTEM.md and the like);
+  * pi-web-search's model choice file and pi-context-prune's summarizer;
+  * pi-rules loading `<cwd>/.claude/rules` without trust; Pi seed resource lists and `externalEditor`.
+
+See docs/decisions.md, "30 Nov 2026: every profile load path is covered; agent-dir prompt files are moved aside
+(review 30 Nov, #4, #5, #6, #13)".
 """
 import json
 import os
@@ -205,7 +208,7 @@ class LoadedNames(SettingsCase):
 
 class MissingModelSeed(OmpSessionBase):
     def test_a_missing_models_yml_is_said_out_loud(self):
-        """Review 30 Nov, #15: a session with no model seed started silently with no providers."""
+        """A session with no model seed must not start silently with no providers: it warns."""
         os.unlink(os.path.join(self.cfg, "omp", "models.yml"))
         for agent in ("omp", "pi"):
             with self.subTest(agent=agent):

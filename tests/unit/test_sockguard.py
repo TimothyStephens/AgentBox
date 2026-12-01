@@ -31,7 +31,7 @@ class Config(TempCase):
         self.assertEqual(doc["upstream"]["flavor"], "podman")
 
     def test_config_refuses_a_bad_mode_or_unsafe_project_name(self):
-        """E17: an invalid mode, or a compose project name that would break the visibility label (empty, or
+        """An invalid mode, or a compose project name that would break the visibility label (empty, or
         containing '=' or ',')."""
         with self.assertRaises(AgentboxError):
             sockguard.config("shop", mode="yolo")
@@ -103,8 +103,8 @@ class Tiers(SettingsCase):
         self.assertIn("--label=agentbox.role=sockguard", args)
 
     def test_exec_tier_refused_until_the_gate(self):
-        """Since F7 the refusal lands when the project is loaded (and when one is registered), not only
-        once a session is being prepared; session.podman_access keeps its own check behind that."""
+        """The refusal lands when the project is loaded (and when one is registered), not only once a
+        session is being prepared; session.podman_access keeps its own check behind that."""
         self.project("p1", podman={"tier": "exec"})
         with self.assertRaises(AgentboxError) as cm:
             session.load_project(self.settings, "p1")
@@ -124,9 +124,8 @@ class Tiers(SettingsCase):
         self.assertIn("podman-live.sock", notes)
 
     def test_the_dev_notes_state_this_projects_own_image_patterns(self):
-        """F-9: the notes said other local images are refused "unless the project lists them", which does not
-        say what this project lists -- so the agent could not tell whether an image was allowed without
-        trying it. They now name the patterns, or say there are none."""
+        """The notes name this project's dev_images patterns, or say there are none, not just "unless the
+        project lists them": the agent must not have to try an image to learn whether it is allowed."""
         s, _w = self.make(preset="pods")
         self.assertIn("no other local image", session.sandbox_notes(
             s.project, s.egress, s.podman_live, s.podman_dev).lower())
@@ -137,9 +136,10 @@ class Tiers(SettingsCase):
         self.assertIn("agentbox", notes, "and that agentbox's own names can never be listed")
 
     def test_a_session_that_builds_containers_is_told_the_deploy_contract_with_this_projects_values(self):
-        """Tim, 18 Nov: an agent building a container project should build it to what `ab deploy` accepts, not
+        """An agent building a container project should build it to what `ab deploy` accepts, not
         find the rules when the user deploys. Dev-tier sessions get the contract, with the project's own
-        compose path, address, ports, binds and external networks."""
+        compose path, address, ports, binds and external networks. See docs/decisions.md, "18 Nov 2026: the
+    deploy contract is checked before a deploy, and agents can check it themselves"."""
         data = self.mkdir("srv-p1-data")
         s, _w = self.make(preset="pods", deploy_compose="deploy/compose.yaml", lan_addr="192.0.2.10",
                           deploy_ports=[8090], deploy_binds=[data], deploy_external=["edge"])
@@ -222,8 +222,9 @@ class ServiceStop(TempCase):
 
 
 class OrphanedServices(SettingsCase):
-    """Decision 30 Sep: ab session gc finds and stops podman services left by a crashed session, even when the
-    session's run dir and containers are gone; it leaves a live session's service alone."""
+    """ab session gc finds and stops podman services left by a crashed session, even when the session's run
+    dir and containers are gone; it leaves a live session's service alone. See docs/decisions.md,
+    "2026-09-30 · Observe tier: logs off by default; the podman service in the slice"."""
 
     def fake_service(self, session_name):
         sock = f"unix://{os.path.join(self.settings.run_dir, 'services', session_name, 'podman.sock')}"
@@ -264,7 +265,7 @@ class OrphanedServices(SettingsCase):
 
 
 class RawSocketNeverMounted(SettingsCase):
-    """Review 2026-10-01 #6: the raw podman socket lives outside the session run dir, and the argv audit
+    """The raw podman socket lives outside the session run dir, and the argv audit
     refuses any socket as a bind source except sockguard's."""
 
     def test_service_dir_is_outside_the_session_run_dir(self):
@@ -290,7 +291,7 @@ class RawSocketNeverMounted(SettingsCase):
 
 
 class LiveStackOwnership(SettingsCase):
-    """Review 2026-10-01 #7: a defaulted compose project must be this project's own stack."""
+    """A defaulted compose project must be this project's own stack."""
 
     def setUp(self):
         super().setUp()
@@ -317,9 +318,9 @@ class LiveStackOwnership(SettingsCase):
         self.make(None).prepare(do_backup=False)
 
     def test_a_compose_project_equal_to_the_default_waives_nothing(self):
-        """F-4: the waiver was `"compose_project" in entry`, so storing the value the project would have
-        anyway -- `compose_project = "shop"` on project `shop`, which `ab project add --compose-project shop`
-        writes -- turned the ownership check off while changing nothing about what is observed."""
+        """Storing the value the project would have anyway -- `compose_project = "shop"` on project `shop`,
+        which `ab project add --compose-project shop` writes -- must not turn the ownership check off: the
+        waiver is not `"compose_project" in entry`."""
         s = self.make(os.path.join(self.tmp, "another-repo"), compose_project="shop")
         with self.assertRaises(AgentboxError) as cm:
             s.prepare(do_backup=False)
@@ -336,7 +337,7 @@ class LiveStackOwnership(SettingsCase):
 
 
 class GcOncePerBoot(SettingsCase):
-    """Review 2026-10-01 (doc claims): gc runs by itself on the first use after boot, once."""
+    """gc runs by itself on the first use after boot, once."""
 
     def test_first_use_runs_gc_then_not_again(self):
         from agentbox import cli
@@ -346,10 +347,10 @@ class GcOncePerBoot(SettingsCase):
         self.assertEqual(gc.call_count, 1)
 
     def test_a_sweep_that_cannot_finish_warns_and_does_not_fail_the_command(self):
-        """12 Nov: on a 1465-image store `podman images --format json` took longer than the podman timeout,
-        and the first session of every itest run (fresh run dir, so first use) failed with it. The sweep is
-        maintenance; the command it rides on is not. The boot is still marked done, so the next command
-        does not wait through the same timeout."""
+        """On a large image store `podman images --format json` can take longer than the podman timeout. The
+        sweep is maintenance; the command it rides on is not. The boot is still marked done, so the next
+        command does not wait through the same timeout. See docs/decisions.md, "2026-11-13 · The boot-time
+        storage sweep no longer fails the command it rides on"."""
         from agentbox import cli
         from agentbox.errors import AgentboxError
         warned = []
@@ -363,14 +364,14 @@ class GcOncePerBoot(SettingsCase):
 
 
 class ImageGc(SettingsCase):
-    """Decision 1 Oct: ab session gc removes a project's session-built images older than 7 days, keeping the newest
-    image of each tag."""
+    """ab session gc removes a project's session-built images older than 7 days, keeping the newest image of
+    each tag. See docs/decisions.md, "2026-10-01 · Session-built images (Tim's decision 3)"."""
 
     def test_old_untagged_go_newest_per_tag_stays(self):
         day = 86400
         now = 100 * day
         # The labels agentbox's own query filters on, so the fixture is what podman would actually return
-        # for it. They used to be missing, which only passed because the fake ignored --filter (4 Nov).
+        # for it (the fake honours --filter).
         dev = {**self.settings.labels, "agentbox.role": "dev", "agentbox.project": "p1",
                "agentbox.session": "s"}
         imgs = [

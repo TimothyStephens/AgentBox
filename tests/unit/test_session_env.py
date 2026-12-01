@@ -80,8 +80,8 @@ class OmpGetsItToo(OmpSessionBase):
 
 
 class TheSessionArgvIsAudited(BothAgentsGetIt):
-    """Review 21 Nov, #13: the agent container's argv goes through `hardening.audit`, and what was audited is
-    what runs. With the call made a no-op, every session test still passed."""
+    """The agent container's argv goes through `hardening.audit`, and what was audited is what runs: a
+    refused argv is never returned (no other session test notices if the call becomes a no-op)."""
 
     def test_a_refused_argv_is_not_returned(self):
         s = self.start()

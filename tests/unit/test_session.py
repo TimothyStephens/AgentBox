@@ -87,14 +87,13 @@ class SessionTest(SessionBase):
             self.make().prepare()
 
     def test_state_seeded_by_copy_keeping_history(self):
-        """What the state dir keeps, and where the user's own instructions and commands now come from.
+        """What the state dir keeps, and where the user's own instructions and commands come from.
 
         The fixture writes the PRE-PROFILE seed (`config/claude/{settings.json,CLAUDE.md,commands/}`). The
         profile migration moves it into `config/claude/profile/` at session start, after which `settings.json`
         is still copied into the state dir (Claude Code writes it), while `CLAUDE.md` is generated per
         session and `commands/` is mounted read-only from the profile snapshot -- neither is copied into the
-        state dir any more. Every property this test checked still holds; two of them moved to the paths
-        where the content is actually delivered (29 Oct)."""
+        state dir."""
         s = self.make()
         state = s.state_dir
         os.makedirs(os.path.join(state, "projects"), exist_ok=True)
@@ -106,7 +105,7 @@ class SessionTest(SessionBase):
         self.assertEqual(settings["theme"], "dark")                    # the seed overwrote the stale file
         self.assertNotIn("stale", settings)
         # approvals off (python preset): the adapter establishes Claude's startup flag so the scan baseline
-        # has it and the agent's own first-run write is not reported as a change (7 Oct)
+        # has it and the agent's own first-run write is not reported as a change
         self.assertIs(settings["skipDangerousModePermissionPrompt"], True)
         mounted = {dst: src for src, dst, _ro in s.setup.mounts}
         md = _read(mounted["/run/agentbox/claude/CLAUDE.md"])
@@ -166,11 +165,11 @@ class SessionTest(SessionBase):
         after = calls[run_idx + 1:]
         ps = [c for c in after if c[:1] == ["ps"]]
         self.assertTrue(ps and f"label=agentbox.session={s.name}" in ps[0] and "label=agentbox-test=1" in ps[0])
-        self.assertIn(["rm", "-f", "-v", "-t", "5", s.name], after)     # -v: anonymous volumes too (5C, M1)
+        self.assertIn(["rm", "-f", "-v", "-t", "5", s.name], after)     # -v: anonymous volumes too
         self.assertFalse(os.path.exists(self.settings.session_run_dir(s.name)))
 
     def test_teardown_runs_when_the_scan_raises(self):
-        """Review step 5C, H3: a scan that raises must not leave the session running."""
+        """A scan that raises must not leave the session running."""
         from unittest import mock
         s = self.make()
         s.prepare()
@@ -184,7 +183,7 @@ class SessionTest(SessionBase):
         self.assertTrue(any(c[:2] == ["network", "ls"] for c in calls))
 
     def test_kill_keeps_logs_and_scans(self):
-        """Review step 5C, M2: `ab session kill` (module teardown) keeps the gate log and writes the scan report."""
+        """`ab session kill` (module teardown) keeps the gate log and writes the scan report."""
         s = self.make()
         s.prepare()
         os.makedirs(self.settings.service_dir(s.name), exist_ok=True)
@@ -278,7 +277,7 @@ class ScoreTest(SettingsCase):
 
 
 class CoveredPaths(SessionBase):
-    """Critical (5 Oct): the gate needs the set of paths the agent container masks/covers, so it can refuse a
+    """The gate needs the set of paths the agent container masks/covers, so it can refuse a
     spawned container's bind that reaches them."""
 
     def test_covered_paths_lists_masks_and_git_covers_not_grants(self):
@@ -304,7 +303,7 @@ class CoveredPaths(SessionBase):
 
 
 class CoverPins(SessionBase):
-    """Audit 5 Oct, H1: every directory between a grant root and a cover is a mount point in the agent's
+    """Every directory between a grant root and a cover is a mount point in the agent's
     container, so a cover's parent cannot be renamed away from the path the gate checks."""
 
     def test_pins_and_swap(self):
@@ -354,9 +353,9 @@ class CoverPins(SessionBase):
 
 
 class CheckSetup(SessionBase):
-    """E13: _check_setup audits what an adapter asks the launcher to mount. None of its refusals had a test:
-    an adapter mount or tmpfs outside the adapter's own root, a cover outside the project, a bad env name,
-    and a comma/newline in a path."""
+    """_check_setup audits what an adapter asks the launcher to mount and refuses an adapter mount or tmpfs
+    outside the adapter's own root, a cover outside the project, a bad env name, and a comma/newline in a
+    path."""
 
     def setup(self, s, **kw):
         from agentbox.adapters import SessionSetup
@@ -407,9 +406,10 @@ class CheckSetup(SessionBase):
 
 
 class BackupExcludesCovers(SessionBase):
-    """The per-session backup must not copy covered/masked paths (Tim, 7 Oct): the agent cannot damage the
-    real .env or secrets/ (they are masked), so backing them up only leaves plaintext secret copies in the
-    backups dir. Back up code, not secrets."""
+    """The per-session backup must not copy covered/masked paths: the agent cannot damage the real .env or
+    secrets/ (they are masked), so backing them up only leaves plaintext secret copies in the backups dir.
+    Back up code, not secrets. See docs/decisions.md, "2026-10-15 · Backups exclude the covered git/compose
+    files; restore without --delete (audit #8)"."""
 
     def test_backup_omits_covered_paths_keeps_code(self):
         import glob
@@ -445,7 +445,8 @@ class BackupExcludesCovers(SessionBase):
 
 
 class GrantExposure(SessionBase):
-    """Track 1 (6 Oct): a session refuses to start when the grant holds uncovered secrets or live data."""
+    """A session refuses to start when the grant holds uncovered secrets or live data. See docs/decisions.md,
+    "2026-10-06 · Track 1 (the grant is the primary wall) and the second covers audit (Tim)"."""
 
     def test_refuses_then_accepts(self):
         import os
@@ -472,7 +473,7 @@ class GrantExposure(SessionBase):
         self.make().prepare()
 
     def test_a_content_change_reprompts_not_just_a_path_change(self):
-        """M4 (6 Oct): the ack is over each finding's CONTENT. Accept a finding, rewrite the same file's
+        """The ack is over each finding's CONTENT. Accept a finding, rewrite the same file's
         bytes, and the session refuses until it is re-acked — a path-only fingerprint would not catch this."""
         from agentbox import grantcheck, registry
         db = "projects/p1/data/app.db"
@@ -494,7 +495,7 @@ class GrantExposure(SessionBase):
         self.make().prepare()                                   # re-acked: starts again
 
     def test_accept_shows_the_full_findings_not_a_count(self):
-        """M4: `ab project accept-grant-exposure` prints every finding, not a tally."""
+        """`ab project accept-grant-exposure` prints every finding, not a tally."""
         import io
         from contextlib import redirect_stdout
         from agentbox import cli
@@ -510,7 +511,7 @@ class GrantExposure(SessionBase):
 
 
 class UserMaskInASession(SessionBase):
-    """A masked directory (`mask`, 10 Nov) is a cover like `secrets/`: the gate refuses binds onto it, the
+    """A masked directory (`mask`) is a cover like `secrets/`: the gate refuses binds onto it, the
     backup leaves it out, the end-of-session scan skips it, and a build context carries it empty."""
 
     def test_masked_dir_is_covered_not_backed_up_and_not_scanned(self):
@@ -546,7 +547,7 @@ class UserMaskInASession(SessionBase):
 
 class SandboxNotesNameTheMasks(SettingsCase):
     """The notes the agent reads list the secret names the masks actually hide, and say which `.env.*` names
-    are exempt (the docs review found them claiming every `.env.*` is masked while `.env.dev` is shown)."""
+    are exempt (not claiming every `.env.*` is masked while `.env.dev` is shown)."""
 
     def test_notes_match_the_mask_tuple_and_name_the_exemptions(self):
         from agentbox import mounts
@@ -560,7 +561,7 @@ class SandboxNotesNameTheMasks(SettingsCase):
 
 
 class LauncherGitRunsSafe(SettingsCase):
-    """Review item 15 (16 Nov): the launcher's own git calls on agent-written trees (the history check, the clone
+    """The launcher's own git calls on agent-written trees (the history check, the clone
     for clone mode) take the end-of-session scan's safe flags and no system/global config, so a `core.hooksPath`
     or `diff.external` planted in one cannot run on the host."""
 
@@ -607,7 +608,7 @@ class LauncherGitRunsSafe(SettingsCase):
             self.assert_safe(argv, kw)
 
 
-from .test_toulmin import ToulminCase  # noqa: E402  (new classes only below; see item 52's restructure above)
+from .test_toulmin import ToulminCase  # noqa: E402  (used only by the classes below)
 
 
 class ToulminStartIsNumbered(ToulminCase):
@@ -633,7 +634,7 @@ class ToulminRecordInSessionJson(ToulminCase):
         return session.make_session(self.settings, "claude", p, warn=lambda m: None)
 
     def test_the_token_is_not_in_session_json(self):
-        """Item 35: session.json is read by every teardown path and by `ab session ls`; the token is not needed
+        """session.json is read by every teardown path and by `ab session ls`; the token is not needed
         there and lives only in its 0600 file."""
         s = self.make()
         s.prepare()
@@ -644,7 +645,7 @@ class ToulminRecordInSessionJson(ToulminCase):
         self.assertNotIn(self.start_msg["token"], json.dumps(meta))
 
     def test_a_failed_clone_still_ends_the_toulmin_session(self):
-        """Item 18: Toulmin starts before clone_root; if the clone fails, teardown only has session.json."""
+        """Toulmin starts before clone_root; if the clone fails, teardown only has session.json."""
         from unittest import mock
         s = self.make()
         with mock.patch.object(session, "clone_root", side_effect=AgentboxError("clone failed")), \
@@ -656,7 +657,7 @@ class ToulminRecordInSessionJson(ToulminCase):
 
 
 class TeardownReportsFailedRemovals(SettingsCase):
-    """Item 17: a failed `podman rm` / `network rm` used to be dropped; teardown now says what is left."""
+    """A failed `podman rm` / `network rm` is not dropped: teardown says what is left."""
 
     def test_a_failed_removal_is_warned_with_the_command(self):
         import subprocess
@@ -676,13 +677,13 @@ class TeardownReportsFailedRemovals(SettingsCase):
         session.teardown(self.settings, Failing(self.settings.podman), "abt-unit-x-1", warn=warned.append)
         text = "\n".join(warned)
         self.assertIn("could not remove container abt-unit-x-1-proxy", text)
-        self.assertIn("`podman rm -f -v -t 0 abt-unit-x-1-proxy`", text)   # a sidecar: no stop timeout (16 Nov)
+        self.assertIn("`podman rm -f -v -t 0 abt-unit-x-1-proxy`", text)   # a sidecar: no stop timeout
         self.assertIn("could not remove network abt-unit-x-1-int", text)
         self.assertIn("container is busy", text)
 
 
 class PrepareTeardownIsShielded(SessionBase):
-    """Item 36: the teardown after a failed prepare() runs with SIGINT/SIGTERM/SIGHUP ignored, like _guarded's."""
+    """The teardown after a failed prepare() runs with SIGINT/SIGTERM/SIGHUP ignored, like _guarded's."""
 
     def test_signals_are_ignored_during_the_teardown_and_restored_after(self):
         import signal
@@ -704,7 +705,7 @@ class PrepareTeardownIsShielded(SessionBase):
 
 
 class TokenDirIsProtected(SettingsCase):
-    """Item 39: a `token_dir` outside the config dir could be granted to a project, token and all."""
+    """A `token_dir` outside the config dir must not be granted to a project, token and all."""
 
     def test_a_project_root_holding_the_token_dir_is_refused(self):
         tokdir = self.mkdir("tokens")
@@ -718,7 +719,7 @@ class TokenDirIsProtected(SettingsCase):
 
 
 class PluginTreeInTheSessionLog(SessionBase):
-    """Item 41: the session's profile log names the plugin install it ran with."""
+    """The session's profile log names the plugin install it ran with."""
 
     def log(self, s):
         return _read(s.log_path("profile"))
@@ -743,10 +744,10 @@ class PluginTreeInTheSessionLog(SessionBase):
 
 
 class SidecarsAreQuickToReadAndStop(SessionBase):
-    """The 16 Nov profile (tests/perf): on a journald host `podman logs` searched the whole journal, 3-11 s a
-    call -- once while waiting for squid, three times at a dev-tier teardown -- and `rm -t 5` sat out its
-    full timeout on the proxy and the holder (PID 1 there ignores SIGTERM). Together about 14 s of a 19 s
-    session and 42 s of a 67 s dev-tier one."""
+    """Sidecars log to files, not the journal (on a journald host `podman logs` searches the whole journal,
+    3-11 s a call), and are removed with no stop timeout (`rm -t 5` sits out its full timeout on the proxy and
+    the holder, whose PID 1 ignores SIGTERM). See docs/decisions.md, "2026-11-16 · Profiling `ab`: podman
+    waits, not Python; sidecars log to files and stop at once"."""
 
     def test_every_sidecar_logs_to_a_file_not_the_journal(self):
         from agentbox.infra import SIDECAR_LOG_DRIVER
@@ -776,8 +777,8 @@ class SidecarsAreQuickToReadAndStop(SessionBase):
 
 
 class SessionNamesSkipKeptClones(SessionBase):
-    """The 16 Nov profile: a clone-mode session's clone is kept after it ends, and the next session took the
-    same number, so clone_root refused with "already exists" until `ab project clean`."""
+    """A clone-mode session's clone is kept after it ends, so the next session must not take the same number
+    (clone_root would refuse with "already exists" until `ab project clean`)."""
 
     def test_a_number_whose_clone_is_still_there_is_skipped(self):
         os.makedirs(os.path.join(self.settings.clones_dir("p1"), "abt-unit-claude-p1-1"))
@@ -786,9 +787,8 @@ class SessionNamesSkipKeptClones(SessionBase):
 
 
 class LongStepsSayWhatTheyDo(SessionBase):
-    """A session start that takes minutes (a 65 GB tree's backup, 16 Nov) printed nothing until the agent
-    came up, so it looked hung. Every step that can be long now says what it is doing once it has run past
-    progress.DELAY; here the delay is 0, so each one shows."""
+    """A session start that takes minutes (a large tree's backup) must not look hung: every step that can be
+    long says what it is doing once it has run past progress.DELAY; here the delay is 0, so each one shows."""
 
     def test_start_and_teardown_name_their_long_steps(self):
         from unittest import mock
@@ -811,7 +811,7 @@ class LongStepsSayWhatTheyDo(SessionBase):
 
 
 class StartStepsAreNumbered(SessionBase):
-    """19 Nov: a long start says where it is in the whole start, `[3/7]`, and the total counts only the steps
+    """A long start says where it is in the whole start, `[3/7]`, and the total counts only the steps
     this start runs (no clone step outside clone mode, no toulmin step with toulmin off, no backup without one).
     The delay is 0 so every step prints."""
 
