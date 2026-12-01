@@ -1,6 +1,6 @@
 """The gate's request-body schema: the refusal exceptions, the dev-tier owner label key, the create bodies'
 known and refused field tables, and the strict JSON reading that keeps the gate and podman agreeing on field
-names (podman matches them case-insensitively). Split out of gate.py; gate.py re-exports every name here."""
+names (podman matches them case-insensitively). gate.py re-exports every name here."""
 import json
 
 
@@ -8,6 +8,7 @@ DEV_OWNER = "agentbox.dev-owner"     # sockguard's ownership label key for the d
 
 
 class Deny(Exception):
+    """A request the gate refuses: answered 403 with the message."""
     status = 403
 
 
@@ -21,8 +22,8 @@ class UpstreamError(Deny):
     status = 502
 
 
-# Podman decodes JSON field names case-insensitively, so "PortMappings" sets portmappings. Found 1 Oct:
-# "PortMappings" got a published host port past the gate and sockguard. Bodies are parsed strictly (two keys
+# Podman decodes JSON field names case-insensitively, so "PortMappings" sets portmappings (and once got a
+# published host port past the gate and sockguard). Bodies are parsed strictly (two keys
 # that differ only in case are refused), top-level fields are renamed to their exact spelling (unknown ones
 # refused), and nested fields are read case-insensitively. Values of maps the client owns (env, labels,
 # annotations) are never renamed.
@@ -61,7 +62,7 @@ LIBPOD_REFUSED = {
     "secrets": "podman secrets", "secret_env": "podman secrets",
     "storage_opts": "storage options",
     # `podman run --rmi`: removes the image when the container is removed, which is image removal through a
-    # create (review 2026-11-16, item 12); DELETE /images is refused, so this is too
+    # create; DELETE /images is refused, so this is too
     "removeImage": "removing the image with the container"}
 POD_KEYS = (
     "name", "hostname", "exit_policy", "labels", "no_infra", "infra_name", "pod_create_command", "pidns", "ipcns",
@@ -110,7 +111,7 @@ COMPAT_NETWORK_KEYS = ("Name", "CheckDuplicate", "Driver", "Scope", "EnableIPv4"
 
 # Maps whose keys are data, not field names: podman keeps them case-sensitive (NO_PROXY and no_proxy are two
 # variables). Keyed by body kind and by the map's exact path (lower-cased field names from the body's root), so
-# a field that happens to share a name elsewhere is still checked (review of 785ee15, M2). Only the map's own
+# a field that happens to share a name elsewhere is still checked. Only the map's own
 # keys are exempt; objects inside it are field names again.
 DATA_PATHS = {
     "libpod": {("env",), ("labels",), ("annotations",), ("sysctl",), ("secret_env",), ("expose",), ("networks",),
@@ -134,7 +135,7 @@ class _Obj(dict):
 
 def strict_loads(body, kind=None):
     """JSON whose field names never differ only in case (podman would see just one of them). Keys of the
-    data maps in DATA_PATHS[kind] are data and may (Tim, 2 Oct: NO_PROXY and no_proxy)."""
+    data maps in DATA_PATHS[kind] are data and may (NO_PROXY and no_proxy). Raises Deny."""
     data_paths = DATA_PATHS.get(kind, set())
     def pairs(items):
         seen, dups = {}, []
@@ -161,7 +162,7 @@ def strict_loads(body, kind=None):
             for k, v in obj.items():
                 # Field names are ASCII. Go's decoder folds U+017F (long s) onto s and U+212A (Kelvin) onto k,
                 # which str.lower does not, so a field spelt that way would reach podman unread by the gate
-                # (review 2026-11-16, item 8). Data maps keep their keys as they are.
+                # Data maps keep their keys as they are.
                 if not data and not k.isascii():
                     raise Deny(f"request field {k!r} is not ASCII; refused")
                 walk(v, path + ("*",) if data else path + (k.lower(),))
@@ -196,6 +197,7 @@ def cget(d, key, default=None):
 
 
 def cset(d, key, value):
+    """Set d[key], first removing every key that matches it case-insensitively."""
     for k in [k for k in d if k.lower() == key.lower()]:
         del d[k]
     d[key] = value

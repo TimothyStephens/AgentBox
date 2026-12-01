@@ -1,7 +1,6 @@
 """The gate's image handling: which images the dev tier may run, mount or build from, the build context's
 image and mask checks, the build and pull rewrites, and the record of images built through the gate. A mixin
-of `gate.Gate` (every method keeps its name and runs with the Gate as `self`); split out of gate.py, which
-re-exports every module-level name here."""
+of `gate.Gate` (every method runs with the Gate as `self`); gate.py re-exports every module-level name here."""
 import fnmatch
 import json
 import os
@@ -66,14 +65,19 @@ def image_created(doc):
 
 
 class ImagesMixin:
+    """Image policy for `gate.Gate`: allowlist checks, build and pull rewrites, the build record."""
+
     # ---- images on a create ----------------------------------------------------------------------
     def check_image_volume(self, src):
+        """Deny an image volume unless the image is present and allowed (check_image)."""
         if not isinstance(src, str) or not src or self.image_doc(src) is None:
             raise Deny(f"image volume {src!r}: only images already present are allowed (no pulls)")
         self.check_image(src, "image volume")
 
-    # ---- which images the dev tier may run or build from (Tim, 1 Oct) ------------------------------
+    # ---- which images the dev tier may run or build from --------------------------------------------
+    # See docs/decisions.md, "2026-10-01 · Dev-tier image allowlist (Tim, A4 low)".
     def image_doc(self, ref):
+        """What podman stored for an image, or None."""
         return self.inspect("images", ref)
 
     def check_image(self, ref, where):
@@ -97,8 +101,8 @@ class ImagesMixin:
                    "matching the project's dev_images (`ab project add --dev-image`)")
 
     def check_image_read(self, ref):
-        """An image inspect, history, exists or tree (review 2026-11-16, item 13): the same rule as running it.
-        A present image the tier may not use is answered as missing, as a foreign container is (L1): the
+        """An image inspect, history, exists or tree: the same rule as running it.
+        A present image the tier may not use is answered as missing, as a foreign container is: the
         status must not tell whether another project's or a live stack's image exists. A missing one is left
         to podman, which answers 404 itself."""
         if self.image_doc(ref) is None:
@@ -124,9 +128,8 @@ class ImagesMixin:
         try:
             with tarfile.open(context_path, "r:*") as tar:
                 # Keyed by the path the member unpacks to, as extraction cleans it: `./x`, `././x`, `a/../x`
-                # and `/x` are all `x`, and the last of them wins, as it does on disk. Keying on the raw name
-                # let a second `././Containerfile` replace the one checked here (review 16 Nov, R-3). Not
-                # lstrip("./"): that is a set of characters, and turned "./.env" into "env" (item 42).
+                # and `/x` are all `x`, and the last of them wins, as it does on disk, so a second
+                # `././Containerfile` cannot replace the one checked here.
                 members = {_member_key(m.name): m for m in tar.getmembers()}
                 if not files:
                     files = [n for n in ("Containerfile", "Dockerfile") if n in members][:1]
@@ -138,8 +141,7 @@ class ImagesMixin:
                     m = members.get(_member_key(name))
                     if m is None or not m.isfile():
                         raise Deny(f"build dockerfile {name!r} is not a file in the build context")
-                    # Refused past the limit, not cut at it: an instruction after the first MiB went unchecked
-                    # while buildah built from it (review 21 Nov, #19).
+                    # Refused past the limit, not cut at it: an instruction past the cut would go unchecked.
                     raw_cf = tar.extractfile(m).read(MAX_CONTAINERFILE + 1)
                     if len(raw_cf) > MAX_CONTAINERFILE:
                         raise Deny(f"build dockerfile {name!r} is too large for the gate to check "
@@ -154,7 +156,7 @@ class ImagesMixin:
     def check_context_masks(self, members):
         """A build context is packed by the client in the agent's own mount namespace, where every mask reads
         as empty, so a COPY of a masked file or directory can only ever carry nothing. If a context arrives
-        carrying content at a masked path, it was not packed through the masks: refuse it (Tim, 5 Oct). The
+        carrying content at a masked path, it was not packed through the masks: refuse it. The
         context's host directory is not sent, so it is inferred: a directory D for which a member sits at a
         masked path and every top-level member exists on disk under D."""
         masked = list(self.cfg.get("masked") or [])
@@ -178,9 +180,8 @@ class ImagesMixin:
                     if c.endswith("/" + prefix) and context_ok(c[:-len(prefix) - 1]):
                         raise Deny(f"the build context carries content at {n}, which is masked in the session "
                                    f"({c}); a context packed in the session has it empty")
-        # N8 (audit 6 Oct) is left as a heuristic, not a name-based backstop: a dev-swap `.env` is non-empty by
-        # design, so refusing every non-empty secret-named member would break ordinary `COPY . /app` builds.
-        # The agent cannot get a cover's real content into a context anyway (it reads empty in the session).
+        # Why no name-based backstop: see docs/decisions.md, "2026-10-06 · Track 1 (the grant is the primary wall)
+        # and the second covers audit (Tim)", N8.
 
     # ---- build and pull ---------------------------------------------------------------------------
     def holder_ns(self):
@@ -222,7 +223,7 @@ class ImagesMixin:
     def own_short_name(self, ref):
         """`localhost/<ref>` when `ref` is a short name (no registry) and that image is in this project's build
         record. podman-compose builds localhost/<project>_<service> and then runs the short name, which would
-        otherwise resolve to docker.io (trial 2, 2 Oct)."""
+        otherwise resolve to docker.io."""
         if not isinstance(ref, str) or not ref or ref.startswith("sha256:") or re.fullmatch(r"[0-9a-f]{12,64}", ref):
             return None
         if has_registry(ref):
@@ -238,8 +239,8 @@ class ImagesMixin:
         return bool(rec and image_id and image_id in builtrec.ids(rec))
 
     def record_build(self, image_id, since=0.0):
-        """Record the image a build ended with. Also required (a second check, review of 785ee15 H1): it
-        carries this session's label, as the gate stamped it, and was created after the build started."""
+        """Record the image a build ended with, if it carries this session's label (as the gate stamped it) and
+        was created after the build started (`since`). Returns True if recorded."""
         rec = self.cfg.get("built_record")
         doc = self.image_doc(image_id) if rec and image_id else None
         if doc is None:
@@ -258,6 +259,7 @@ class ImagesMixin:
 
     @staticmethod
     def check_build_secrets(value):
+        """Deny build secrets taken from the service's environment or from outside the build context."""
         try:
             items = json.loads(value or "[]")
         except ValueError:
@@ -272,6 +274,9 @@ class ImagesMixin:
                     raise Deny("build secrets must come from the build context")
 
     def rewrite_build(self, target):
+        """The build request target rewritten to the session's rules: known keys only, tags checked, RUN steps in
+        the holder's network namespace, never pulls, capped by buildcap (not in deploy mode), proxy build args,
+        labels stamped. Raises Deny."""
         parts = urlsplit(target)
         q = parse_qsl(parts.query, keep_blank_values=True)
         for k, v in q:
@@ -294,20 +299,19 @@ class ImagesMixin:
         # Dropped, so the service's defaults apply: the client's security and namespace knobs (a seccomp or
         # AppArmor profile path names a file on the host; isolation and id mappings change the sandbox).
         q = [(k, v) for k, v in q if k.lower() not in NS_KEYS + DROPPED_BUILD_KEYS]
-        # deploy mode: the host default cgroup, not agentbox.slice (proposal D5)
+        # deploy mode: the host default cgroup, not agentbox.slice (D5)
         q = buildcap.rewrite_build_query(q, slice_name=self.cfg["slice"], session=self.session,
                                          memory_bytes=self.cfg["build_memory"],
                                          state=self.slice_state) if not self.deploy and self.cfg["slice"] else q
-        # Keys in any case, the last one winning, as check_build_images reads them: an exact-case lookup here
-        # dropped a client's `BuildArgs`, so the build lost its args (a functional fix: the image check reads the
-        # rewritten query, so it always checked what podman got; review 21 Nov, corrected 23 Nov #13).
+        # Keys in any case, the last one winning, as check_build_images reads them (an exact-case lookup would
+        # drop a client's `BuildArgs`).
         orig = {k.lower(): v for k, v in parse_qsl(parts.query, keep_blank_values=True)}
         try:
             args = json.loads(orig.get("buildargs") or "{}")
         except ValueError:
             args = {}
         # By the proxy's IP, in both spellings: a build's RUN steps run in the holder's network namespace with
-        # their own resolv.conf, where the proxy's container name does not resolve (trial, 2 Oct).
+        # their own resolv.conf, where the proxy's container name does not resolve.
         if not self.deploy:                # the session's proxy is a session thing
             args.update(self.cfg.get("build_proxy_env") or self.cfg["proxy_env"])
         try:
@@ -326,8 +330,7 @@ class ImagesMixin:
 
     def finalize_build(self, target):
         """Just before a build is forwarded (after the body spool, which can take a while): the holder must still
-        be the process rewrite_build pinned the build's network namespace to (review 2026-11-16, item 11: the
-        re-check used to run inside rewrite_build, before the spool, leaving the spool time unchecked)."""
+        be the process rewrite_build pinned the build's network namespace to. Returns `target`; raises Deny."""
         first = getattr(self._tls, "build_holder", None)
         self._tls.build_holder = None
         if first is None:
@@ -337,9 +340,12 @@ class ImagesMixin:
         return target
 
     def slice_state(self, name):
+        """The slice's (active, why), from buildcap.slice_state."""
         return buildcap.slice_state(name)
 
     def rewrite_pull(self, target, path):
+        """The pull target with one normalised reference from an allowlisted registry. Raises LocalImage for an
+        image already present and allowed (answered by the gate), Deny otherwise."""
         parts = urlsplit(target)
         q = parse_qsl(parts.query, keep_blank_values=True)
         key = "reference" if "/libpod/" in path else "fromImage"
@@ -359,7 +365,7 @@ class ImagesMixin:
         if registry not in self.cfg["registries"]:
             # podman run/compose up pull with policy=missing before every create. An image that is already
             # present and that the dev tier may use (its own build, or listed) is answered here, never pulled.
-            # One answer whether the image is absent or present but not the dev tier's (review of 785ee15, L2).
+            # One answer whether the image is absent or present but not the dev tier's.
             doc = self.image_doc(ref) if "/libpod/" in path else None
             if doc is not None:
                 try:

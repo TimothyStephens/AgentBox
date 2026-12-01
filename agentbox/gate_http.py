@@ -1,6 +1,5 @@
 """The gate's HTTP plumbing: the upstream connection, reading and framing a request (head, body, chunks, a
-spooled build context), writing replies, and relaying sockets. Split out of gate.py; gate.py re-exports every
-name here."""
+spooled build context), writing replies, and relaying sockets. gate.py re-exports every name here."""
 import http.client
 import io
 import json
@@ -21,6 +20,8 @@ MAX_BUILD_BODY = 8 << 30
 # ---- HTTP plumbing ------------------------------------------------------------------------------
 
 class UnixHTTP(http.client.HTTPConnection):
+    """An HTTPConnection to a Unix socket at `path`, with UPSTREAM_TIMEOUT."""
+
     def __init__(self, path):
         super().__init__("d", timeout=UPSTREAM_TIMEOUT)
         self._path = path
@@ -32,6 +33,8 @@ class UnixHTTP(http.client.HTTPConnection):
 
 
 class _BytesSocket:
+    """Enough of a socket for http.client.HTTPResponse to parse bytes already read."""
+
     def __init__(self, data):
         self._f = io.BytesIO(data)
 
@@ -51,12 +54,14 @@ def parse_response(raw):
 
 
 def build_response(status, reason, headers, body):
+    """A complete HTTP/1.1 response with Content-Length and Connection: close."""
     lines = [f"HTTP/1.1 {status} {reason}"] + [f"{k}: {v}" for k, v in headers]
     lines += [f"Content-Length: {len(body)}", "Connection: close"]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + body
 
 
 def read_head(sock):
+    """(request head as text, bytes read past it); (None, b"") if the client closed first. ValueError past MAX_HEAD."""
     buf = b""
     while b"\r\n\r\n" not in buf:
         chunk = sock.recv(65536)
@@ -69,15 +74,14 @@ def read_head(sock):
     return head.decode("latin-1"), rest
 
 
-# RFC 9110 token: header and method names. Used with fullmatch: `$` with match let a trailing "\n" through
-# (review 21 Nov, #18).
+# RFC 9110 token: header and method names. Used with fullmatch: `$` with match lets a trailing "\n" through.
 TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _CHUNK_SIZE = re.compile(rb"([0-9A-Fa-f]{1,16})(;.*)?", re.S)
 
 
 def chunk_size(line):
     """A chunk-size line's size: plain hex digits, then optional extensions. int(x, 16) also took `1_0`,
-    `+3`, `0x3` and ` 3 `, sizes another parser could read differently; refused (review 21 Nov)."""
+    `+3`, `0x3` and ` 3 `, sizes another parser could read differently; refused (ValueError)."""
     m = _CHUNK_SIZE.fullmatch(line)
     if not m:
         raise ValueError(f"malformed chunk size {line[:20]!r}")
@@ -85,11 +89,10 @@ def chunk_size(line):
 
 
 def parse_head(head):
-    """The request line and headers, checked before anything is re-emitted upstream (review 2026-11-16,
-    item 10): the head is split on CRLF only, so a bare LF, CR or NUL inside a value went to podman verbatim
-    as a header the gate never saw. Refused: a name that is not a token (obs-fold lines too), a value holding
-    CR, LF or NUL, more than one Transfer-Encoding, a request line not of the form METHOD SP target SP
-    HTTP/1.x."""
+    """(method, target, version, headers), checked before anything is re-emitted upstream: the head is split on
+    CRLF only, so a bare LF, CR or NUL inside a value would reach podman as a header the gate never saw.
+    Refused (Deny): a name that is not a token (obs-fold lines too), a value holding CR, LF or NUL, more than
+    one Transfer-Encoding, a request line not of the form METHOD SP target SP HTTP/1.x."""
     lines = head.split("\r\n")
     parts = lines[0].split(" ")
     if len(parts) != 3 or not TOKEN.fullmatch(parts[0]) or not re.fullmatch(r"HTTP/1\.[01]", parts[2]) \
@@ -113,6 +116,7 @@ def parse_head(head):
 
 
 def hget(headers, name):
+    """The first value of header `name` (case-insensitive), or None."""
     for k, v in headers:
         if k.lower() == name.lower():
             return v
@@ -120,6 +124,7 @@ def hget(headers, name):
 
 
 def hset(headers, name, value):
+    """`headers` with every `name` header replaced by one with `value` (removed for None)."""
     out = [(k, v) for k, v in headers if k.lower() != name.lower()]
     if value is not None:
         out.append((name, value))
@@ -127,11 +132,13 @@ def hset(headers, name, value):
 
 
 def build_head(method, target, version, headers):
+    """A request head as bytes, ending with the blank line."""
     return ("\r\n".join([f"{method} {target} {version}"] + [f"{k}: {v}" for k, v in headers])
             + "\r\n\r\n").encode("latin-1")
 
 
 def read_body(sock, headers, rest):
+    """(body, bytes past it) of a Content-Length or chunked request, up to MAX_BODY; ValueError otherwise."""
     if "chunked" in (hget(headers, "Transfer-Encoding") or "").lower():
         return read_chunked(sock, rest)
     n = int(hget(headers, "Content-Length") or 0)
@@ -147,6 +154,7 @@ def read_body(sock, headers, rest):
 
 
 def read_chunked(sock, data):
+    """read_body for a chunked request: (decoded body, bytes past it)."""
     body = b""
 
     def fill(pred):
@@ -166,10 +174,10 @@ def read_chunked(sock, data):
                 trailer, data = data.split(b"\r\n", 1)
                 if trailer == b"":
                     return body, data
-        if len(body) + size > MAX_BODY:              # before reading the chunk, not after (item 43)
+        if len(body) + size > MAX_BODY:              # before reading the chunk, not after
             raise ValueError("request body too large")
         fill(lambda: len(data) >= size + 2)
-        if data[size:size + 2] != b"\r\n":           # the CRLF after the payload (review 21 Nov)
+        if data[size:size + 2] != b"\r\n":           # the CRLF after the payload
             raise ValueError("malformed chunk")
         body += data[:size]
         data = data[size + 2:]
@@ -225,9 +233,8 @@ def spool_body(client, headers, rest, out, limit=MAX_BUILD_BODY):
             if len(buf) > end:
                 raise Deny("pipelined requests are not accepted (one request per connection)")
             return size
-        # Refused on the declared size, before any of it is read, and the payload streamed to `out` as it
-        # arrives: buffering a whole chunk first let one chunk declared at 8 GiB take 8 GiB of memory before
-        # the limit applied (item 43 fixed read_chunked, not this; review of the gate's error paths, 17 Nov).
+        # Refused on the declared size, before any of it is read, and streamed to `out` as it arrives: buffering
+        # a whole chunk first would let one huge declared chunk take that much memory before the limit applied.
         if size + n > limit:
             raise Deny("the build context is too large")
         buf = after
@@ -247,6 +254,7 @@ def spool_body(client, headers, rest, out, limit=MAX_BUILD_BODY):
 
 
 def recv_all(sock):
+    """Everything `sock` sends until it closes."""
     raw = b""
     while True:
         chunk = sock.recv(65536)
@@ -298,6 +306,7 @@ def build_cut_off_message(reply, size, sent):
 
 
 def send_json(client, body):
+    """Send a 200 JSON reply with `body`; a client that went away is ignored."""
     try:
         client.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
                        + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
@@ -306,6 +315,7 @@ def send_json(client, body):
 
 
 def deny(client, msg, status=403):
+    """Send the gate's refusal (`msg`, podman's JSON error shape) with `status`."""
     cause = {404: "no such object", 502: "podman error"}.get(status, "agentbox-gate")
     body = json.dumps({"cause": cause, "message": f"agentbox gate: {msg}", "response": status}).encode()
     reason = {404: "Not Found", 413: "Payload Too Large", 502: "Bad Gateway",
@@ -315,6 +325,7 @@ def deny(client, msg, status=403):
 
 
 def pipe(a, b):
+    """Relay bytes both ways between two sockets until both sides close (upgraded exec/attach streams)."""
     def fwd(src, dst):
         try:
             while True:
@@ -337,8 +348,8 @@ def pipe(a, b):
 
 def pipe_reply(upstream, client):
     """Relay a plain (not upgraded) reply. Bytes the client sends after its request are read and dropped, never
-    forwarded (review 2026-11-16, item 9: `pipe` relayed them, so a second request could follow a checked one
-    unchecked). The client's own EOF still half-closes upstream, as before, so a long handler (wait, logs -f,
+    forwarded, so a second request cannot follow a checked one unchecked. The client's own EOF still
+    half-closes upstream, so a long handler (wait, logs -f,
     events) ends when the client goes; a half-close right after the request would make podman's Go server
     cancel that handler at once. Returns the number of bytes dropped."""
     dropped = 0

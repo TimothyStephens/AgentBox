@@ -21,7 +21,7 @@ counted) and then:
     path); a path below one becomes a SubPath of the gate's bind-backed volume over that root, which podman
     resolves inside the volume (a symlink swapped in before start cannot lead out). A bind that reaches a
     masked or covered path (a secret mask, .git/hooks, .git/config, a compose or lockdown cover) is refused:
-    those covers live in the agent's own mount namespace and are absent in a container it spawns (crit 5 Oct).
+    those covers live in the agent's own mount namespace and are absent in a container it spawns.
     Named volumes only the session's own (a new name is created labelled
     first), no host paths through any other field (rootfs, overlay volumes, init path, conmon pid file,
     log path, health log directory, hosts file, runtime), no privilege (privileged, capabilities, devices,
@@ -122,8 +122,7 @@ RE = {
 }
 CREATES = ("libpod_create", "compat_create", "pod_create", "net_create", "vol_create")
 # Operations on a pod the session owns (labels and the verified record, checked first) that the gate sends to the
-# podman service itself: the dev sockguard's owner policy cannot resolve pods (trial, 2 Oct: compose's `pod rm`
-# failed and left the pod behind).
+# podman service itself: the dev sockguard's owner policy cannot resolve pods.
 POD_RAW = re.compile(rf"^{V}/libpod/pods/[^/]+(?:/(json|exists|top|start|stop|kill|restart))?$")
 POD_RAW_OPS = {("GET", "json"), ("GET", "exists"), ("GET", "top"), ("DELETE", ""), ("POST", "start"),
                ("POST", "stop"), ("POST", "kill"), ("POST", "restart")}
@@ -135,7 +134,7 @@ TAIL = re.compile(rf"^{V}{LIB}(/.*)$")
 COLLECTION = {"json", "create", "prune", "stats", "load", "import", "pull", "search", "export", "exists",
               "showmounts", "kube"}
 RESOURCE = re.compile(rf"^{V}{LIB}/(containers|pods|volumes|networks)/([^/]+)(?:/.*)?$")
-# Reads of one image (its config and ENV, layers, existence): only for images the dev tier may use (item 13). An
+# Reads of one image (its config and ENV, layers, existence): only for images the dev tier may use. An
 # image name may hold `/` (canonical_path admits an encoded one there), so the name runs to the last segment.
 IMAGE_READ = re.compile(rf"^{V}{LIB}/images/(.+)/(json|history|exists|tree|changes)$")
 PODS_LIST = re.compile(rf"^{V}/libpod/pods/json$")
@@ -161,17 +160,17 @@ DENIED = [(m, re.compile(p), why) for m, p, why in (
     (None, r"^/system/(?!df$).*$", "system operations"),
 )]
 
-# The client's side (item 43): a client that stops sending its request (or reading the gate's own reply) is
+# A client that stops sending its request (or reading the gate's own reply) is
 # dropped after this long, per read or write. Lifted for what is meant to be long-lived: upgraded exec/attach
 # streams, a build's reply, and a relayed reply (wait, logs -f, events).
 CLIENT_TIMEOUT = 60
 # A podman 5xx on a lookup is retried: `podman run --rm` removes the container in the service while the client sends
-# its own DELETE, and podman answers 500 mid-removal (19 Nov itest). A lookup that stays 5xx still fails closed.
+# its own DELETE, and podman answers 500 mid-removal. A lookup that stays 5xx still fails closed.
 INSPECT_TRIES = 3
 INSPECT_RETRY_DELAY = 0.2
 MAX_CONNECTIONS = 128                # concurrent client connections; one more is answered 503
 MAX_EXEC_IDS = 4096                  # exec sessions remembered; the oldest are forgotten (refused) past this
-BIND_SCAN_LIMIT = 200000             # entries walked under a bind source looking for new secret files (N6)
+BIND_SCAN_LIMIT = 200000             # entries walked under a bind source looking for new secret files
 
 class LocalReply(Exception):
     """A GET the gate answers itself (200, JSON), from the raw service and filtered to the session's objects."""
@@ -185,16 +184,14 @@ class LocalReply(Exception):
 ANNOTATION_REFUSED = ("run.oci.", "io.kubernetes.", "io.containers.", "org.systemd.", "io.crun.", "module.wasm.",
                       "org.opencontainers.")
 ANNOTATION_DROPPED = "io.podman.annotations."
-# The only refused annotations an image may bring, compared by value (review of 785ee15, L3: named, not implied).
+# The only refused annotations an image may bring, compared by value.
 # Everything else in ANNOTATION_REFUSED (run.oci., org.systemd., ...) changes how crun or systemd run the
 # container and stays refused even from an image.
 ANNOTATION_FROM_IMAGE = ("org.opencontainers.",)
-SYSCTL_ALLOWED = ()                  # none: the dev sockguard refuses every sysctl (1 Oct), so the gate does too
+SYSCTL_ALLOWED = ()                  # none: the dev sockguard refuses every sysctl, so the gate does too
 INFRA_ROOTFS = "/libpod/tmp/infra-container"
-# No `U`/`chown` (audit 6 Oct, cheap half of H1): they recursively re-own the bound host files to the
-# container user, and an accidental re-own of a grant's files is a mistake-model harm. They are refused up
-# front by MOUNT_OPTION_OK in check_mount_options; this VOLUME_OPTS allowlist is a second layer that, by
-# then, never sees them.
+# No `U`/`chown`: they recursively re-own the bound host files. MOUNT_OPTION_OK refuses them first; this is a
+# second layer.
 VOLUME_OPTS = ("ro", "rw", "z", "Z", "idmap", "noexec", "exec", "nosuid", "suid", "nodev", "dev")
 NS_REFUSED = ("host", "path", "container", "ns")
 
@@ -203,7 +200,8 @@ DEPLOY_LABEL = "agentbox.deploy"     # =<project>: what a deploy-mode gate may r
 ROLE_DEPLOY = "deploy"
 COMPOSE_LABELS = ("io.podman.compose.project", "com.docker.compose.project")
 # `always`, not `unless-stopped`: rootless podman-restart.service runs `podman start --all --filter
-# restart-policy=always`, so anything else stays down after a reboot (decisions.md, 18 Nov 2026).
+# restart-policy=always`, so anything else stays down after a reboot. See docs/decisions.md, "18 Nov 2026: deploys
+# restart `always`, and may publish on loopback".
 DEPLOY_RESTART = "always"
 # Besides the LAN address, a listed port may be published on loopback (a local reverse proxy or tunnel).
 DEPLOY_LOOPBACK = "127.0.0.1"
@@ -236,6 +234,9 @@ def canonical_path(target):
 
 
 class Gate(MountsMixin, ImagesMixin):
+    """One session's (or deploy's) gate: `cfg` is the JSON config the launcher wrote. `decide` judges a request;
+    see the module docstring for the policy. Raises ValueError for a bad mode or deploy config."""
+
     def __init__(self, cfg):
         self.cfg = cfg
         mode = cfg.get("mode") or "dev"
@@ -245,7 +246,7 @@ class Gate(MountsMixin, ImagesMixin):
         self.session = cfg["session"]
         self.network = None if self.deploy else cfg["network"]
         # Sessions' containers die first under memory pressure (1000); a deployed live service keeps the
-        # host's default (0), like a service started by hand (Tim, 17 Nov).
+        # host's default (0), like a service started by hand.
         self.oom_score = 0 if self.deploy else 1000
         self.labels = dict(cfg["labels"])
         if self.deploy:
@@ -258,15 +259,15 @@ class Gate(MountsMixin, ImagesMixin):
         self.slots = threading.BoundedSemaphore(int(cfg.get("max_connections", MAX_CONNECTIONS)))
         self.verified = set()            # IDs (volume names) whose post-create check passed
         self.lock = threading.Lock()
-        # Per-container locks (audit 6 Oct, N1): a start holds its containers' locks from the gate's
-        # init-and-check until podman's start reply, and every request that can stop or re-initialise a
-        # container takes the same lock, so nothing can re-initialise it (and re-resolve its sub-paths)
-        # between the check and the start.
+        # Per-container locks: a start holds them from the gate's init-and-check until podman's start reply, and
+        # every request that can stop or re-initialise a container takes the same lock.
         self.ctr_locks = {}
         self._tls = threading.local()
         self.log_path = cfg.get("log")
 
     def _check_deploy_cfg(self):
+        """Raise ValueError unless the deploy-mode config has its label, compose project, LAN address, ports
+        and bind roots in a usable form."""
         cfg = self.cfg
         if not self.labels.get(DEPLOY_LABEL):
             raise ValueError(f"deploy mode needs the {DEPLOY_LABEL} label in cfg['labels']")
@@ -299,8 +300,8 @@ class Gate(MountsMixin, ImagesMixin):
             "containers", doc))
 
     def remember_exec(self, exec_id, cid):
-        """Record an exec session made through the gate; bounded, the oldest forgotten first (item 43: the map
-        only ever grew). A forgotten session is refused, which fails closed."""
+        """Record an exec session made through the gate; bounded, the oldest forgotten first. A forgotten
+        session is refused, which fails closed."""
         with self.lock:
             self.exec_ids.pop(exec_id, None)
             self.exec_ids[exec_id] = cid
@@ -309,6 +310,7 @@ class Gate(MountsMixin, ImagesMixin):
 
     # ---- logging --------------------------------------------------------------------------------
     def log(self, verdict, method, path, why=""):
+        """Append one JSON verdict line to the gate log (stderr when there is none)."""
         line = json.dumps({"t": round(time.time(), 3), "verdict": verdict, "method": method, "path": path,
                            "why": why})
         if self.log_path:
@@ -333,6 +335,7 @@ class Gate(MountsMixin, ImagesMixin):
             conn.close()
 
     def raw_request(self, method, path, body=None):
+        """Send a request (JSON `body`) to the podman service directly; returns the status."""
         conn = UnixHTTP(self.cfg["raw"])
         try:
             data = json.dumps(body).encode() if body is not None else None
@@ -345,7 +348,8 @@ class Gate(MountsMixin, ImagesMixin):
             conn.close()
 
     def inspect(self, kind, ref):
-        """What podman stored for one object, or None."""
+        """What podman stored for one object, or None when it does not exist. A 5xx is retried, then raises
+        UpstreamError."""
         q = quote(ref, safe="/:@") if kind == "images" else quote(ref, safe="")
         for attempt in range(INSPECT_TRIES):
             status, doc = self.raw_json(f"/libpod/{kind}/{q}/json")
@@ -354,7 +358,7 @@ class Gate(MountsMixin, ImagesMixin):
             if attempt + 1 < INSPECT_TRIES:
                 time.sleep(INSPECT_RETRY_DELAY * (attempt + 1))
         if status >= 500:
-            # podman failed: not the same as "no such object" (review of 785ee15, L5)
+            # podman failed: not the same as "no such object"
             raise UpstreamError(f"podman could not look up {kind[:-1]} {ref!r} (status {status})")
         if status != 200 or doc is None:
             return None
@@ -364,12 +368,14 @@ class Gate(MountsMixin, ImagesMixin):
 
     @staticmethod
     def ident(kind, doc):
+        """An inspected object's ID (a volume's name)."""
         if kind == "volumes":
             return doc.get("Name") or doc.get("name") or ""
         return doc.get("Id") or doc.get("id") or doc.get("ID") or ""
 
     @staticmethod
     def labels_in(kind, doc):
+        """An inspected object's labels."""
         if kind == "containers":
             return (doc.get("Config") or {}).get("Labels") or {}
         return doc.get("Labels") or doc.get("labels") or (doc.get("Config") or {}).get("Labels") or {}
@@ -388,7 +394,7 @@ class Gate(MountsMixin, ImagesMixin):
             raise NotFound(f"no such {kind[:-1]}: {ref!r}")
         if not self.is_dev(self.labels_in(kind, doc)):
             # the same answer as for a missing object: the status must not tell whether another project's or a
-            # live stack's object exists (review of 785ee15, L1)
+            # live stack's object exists
             raise NotFound(f"no such {kind[:-1]}: {ref!r}")
         oid = self.ident(kind, doc)
         if not self.passed(oid):
@@ -404,8 +410,7 @@ class Gate(MountsMixin, ImagesMixin):
                 "networks": f"/libpod/networks/{quote(oid, safe='')}?force=true"}[kind]
         with self.lock:
             # THE protection: nothing can use an object that is not in `verified`, whether or not the
-            # delete below takes effect. (A second `refused` set was written here and never read.) Deploy mode
-            # trusts labels instead of `verified`, so there it is `refused`, read by `passed`.
+            # delete below takes effect. Deploy mode trusts labels instead, so there it is `refused` (`passed`).
             self.verified.discard(oid)
             if self.deploy:
                 self.refused.add(oid)
@@ -423,19 +428,18 @@ class Gate(MountsMixin, ImagesMixin):
     def unmasked_secret_under(self, real):
         """A non-empty file named like a secret (the names mounts.py masks: MASK_FILES less MASK_EXEMPT, or
         anything under a MASK_DIRS directory), under `real`, that is not covered: it appeared after the
-        session's masks were made (audit 6 Oct, N6). Gives up (refusing) past BIND_SCAN_LIMIT entries rather
-        than allow an unchecked tree."""
+        session's masks were made. Returns its path, or None. Gives up (returning a description, which refuses)
+        past BIND_SCAN_LIMIT entries rather than allow an unchecked tree."""
         from . import mounts as _m
         if not os.path.isdir(real):
             return None
         covered = self._covered()
         # The project's own `mask` NAMES (a bare `data`, `state.db`) mask whatever has that name at the start;
-        # one that appears later is as unmasked as a new `.env` (TODO 4.2, 17 Nov). Its PATH entries are made
-        # at the start if missing, so they are always covered.
+        # one that appears later is as unmasked as a new `.env`. Its PATH entries are made at the start if
+        # missing, so they are always covered.
         names = set(self.cfg.get("mask_names") or [])
-        # data_env (decisions.md, 19 Nov 2026): the session shows the root's env files on purpose, so one there is
-        # not a secret the session failed to mask -- unless it is in a data grant inside the root, which stays
-        # masked (mounts.plan).
+        # data_env shows the root's env files on purpose, except in a data grant inside the root (mounts.plan).
+        # See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)".
         visible = [os.path.realpath(v) for v in self.cfg.get("env_visible") or []]
         others = [os.path.realpath(r) for r in self.cfg.get("bind_roots") or []
                   if os.path.realpath(r) not in visible]
@@ -532,7 +536,7 @@ class Gate(MountsMixin, ImagesMixin):
         return bad
 
     def derived_annotations(self, doc):
-        """Annotations podman itself puts on a container, which are not client-set (trial, 2 Oct): the stop
+        """Annotations podman itself puts on a container, which are not client-set: the stop
         signal and stop timeout (from the image's STOPSIGNAL or the create), and the image's own annotations,
         compared by value. Prefixes that change the runtime's behaviour stay refused even from an image."""
         cfg = doc.get("Config") or {}
@@ -593,6 +597,7 @@ class Gate(MountsMixin, ImagesMixin):
         return bad
 
     def network_violations(self, doc):
+        """What is wrong with a created container's networking (dev: pinned to the session network)."""
         if self.deploy:
             return self.deploy_network_violations(doc)
         hc = doc.get("HostConfig") or {}
@@ -617,12 +622,14 @@ class Gate(MountsMixin, ImagesMixin):
             doc.get("id") or doc.get("Id") or name)
 
     def require_own_network(self, name):
+        """Deny unless `name` is one of the stack's own networks (or a listed external one)."""
         if not self.network_owned(name):
             raise Deny(f"network {name!r} is not one of this stack's networks (only networks the stack created, "
                        "labelled for this deploy, can be joined; an `external:` network must exist and be listed "
                        "in the project's deploy_external)")
 
     def deploy_network_violations(self, doc):
+        """network_violations in deploy mode: only the stack's own networks."""
         hc = doc.get("HostConfig") or {}
         mode = hc.get("NetworkMode") or ""
         nets = set(((doc.get("NetworkSettings") or {}).get("Networks") or {}).keys())
@@ -655,6 +662,8 @@ class Gate(MountsMixin, ImagesMixin):
         return ip
 
     def deploy_portmappings(self, maps):
+        """Libpod portmappings checked for deploy mode (only cfg["lan_addr"] or loopback, only cfg["ports"]);
+        returns them as they will be sent. Raises Deny."""
         if not isinstance(maps, list):
             raise Deny("portmappings must be a list")
         for m in maps:
@@ -709,6 +718,7 @@ class Gate(MountsMixin, ImagesMixin):
             raise Deny(f"a deploy container must carry the compose project label ({cp})")
 
     def deploy_volume_name(self, name, where):
+        """Deny unless `name` is one of the stack's named volumes (`<compose_project>_*`)."""
         prefix = f"{self.cfg['compose_project']}_"
         if not isinstance(name, str) or not name.startswith(prefix):
             raise Deny(f"{where}: volume {name!r} is not this stack's (its named volumes start with {prefix!r}; an "
@@ -716,16 +726,20 @@ class Gate(MountsMixin, ImagesMixin):
 
     @property
     def memory_max(self):
+        """The highest memory limit a container may ask for (default 4x the session's)."""
         return int(self.cfg.get("memory_max", 4 * self.cfg["memory"]))
 
     @property
     def pids_max(self):
+        """The highest pids limit a container may ask for (default 4x the session's)."""
         return int(self.cfg.get("pids_max", 4 * self.cfg["pids"]))
 
     def pod_doc(self, ref):
+        """What podman stored for a pod, or None."""
         return self.inspect("pods", ref)
 
     def pod_violations(self, doc):
+        """What is wrong with a created pod, judged by what podman stored."""
         bad = []
         if not self.is_dev(doc.get("Labels") or {}):
             bad.append("missing the dev labels")
@@ -748,9 +762,11 @@ class Gate(MountsMixin, ImagesMixin):
         return bad
 
     def infra_violations(self, doc):
+        """What is wrong with a pod's infra container (privilege and networking)."""
         return self.privilege_violations(doc, infra=True) + self.network_violations(doc)
 
     def volume_violations(self, doc):
+        """What is wrong with a created volume (labels, driver, options)."""
         bad = []
         if not self.is_dev(doc.get("Labels") or {}):
             bad.append("missing the dev labels")
@@ -761,6 +777,7 @@ class Gate(MountsMixin, ImagesMixin):
         return bad
 
     def net_violations(self, doc):
+        """What is wrong with a created network (labels, bridge driver, internal unless deploy, no options)."""
         bad = []
         if not self.is_dev(doc.get("labels") or doc.get("Labels") or {}):
             bad.append("missing the dev labels")
@@ -820,7 +837,7 @@ class Gate(MountsMixin, ImagesMixin):
                 bad = self.net_violations(stored)
         except (OSError, ValueError, http.client.HTTPException) as e:
             stored, bad = None, [f"inspect failed ({e!r})"]
-        except Exception as e:                       # a check that crashes on an odd reply fails closed (item 44)
+        except Exception as e:                       # a check that crashes on an odd reply fails closed
             stored, bad = None, [f"check crashed ({e!r})"]
         if bad:
             # An object found under its new ID was created by this request: removing it is safe. A volume or
@@ -838,6 +855,7 @@ class Gate(MountsMixin, ImagesMixin):
 
     # ---- start: re-check, then confirm what was mounted -------------------------------------------
     def start_targets(self, kind, ref):
+        """The container IDs a start of `ref` (a container, or a pod for "pod_start") would start."""
         if kind == "start":
             return [self.require_dev("containers", ref)]
         pod_id = self.require_dev("pods", ref)
@@ -845,6 +863,8 @@ class Gate(MountsMixin, ImagesMixin):
         return [c.get("Id") for c in pod.get("Containers") or [] if c.get("Id")]
 
     def check_start(self, kind, ref, op="start"):
+        """Re-check every container a start would start against the rules, then init and verify their mounts
+        (prepare_start). Returns the container IDs. Raises Deny or NotFound."""
         ids = self.start_targets(kind, ref)
         infra = ""
         if kind == "pod_start":
@@ -865,6 +885,7 @@ class Gate(MountsMixin, ImagesMixin):
 
     # ---- create rewrites --------------------------------------------------------------------------
     def stamp(self, labels):
+        """The labels a create is given: the client's, with the gate's ownership labels forced on."""
         if self.deploy:
             # the client's own agentbox.* labels are dropped: only the gate says what a live object belongs to
             out = {k: v for k, v in (labels or {}).items() if not (k == "agentbox" or str(k).startswith("agentbox."))}
@@ -897,7 +918,8 @@ class Gate(MountsMixin, ImagesMixin):
 
     def no_proxy(self, own_names):
         """localhost, 127.0.0.1, the session subnet, and the names and aliases of the containers on the session
-        network (plus this one's own), so service-to-service calls by name go direct (decision, 1 Oct)."""
+        network (plus this one's own), so service-to-service calls by name go direct. See docs/decisions.md,
+        "2026-10-01 · `no_proxy` in dev containers (Tim's decision 2)"."""
         names = sorted((self.network_names() | set(own_names)) - {""})
         return ",".join(["localhost", "127.0.0.1"] + list(self.cfg.get("subnets", [])) + names)
 
@@ -942,7 +964,7 @@ class Gate(MountsMixin, ImagesMixin):
     def list_pods(self, target):
         """GET /libpod/pods/json, answered by the gate: podman's list (from the raw service, the client's query
         kept), filtered to pods carrying the dev labels that passed the post-create check. Sockguard's owner
-        policy cannot resolve pods, so the list it forwarded showed every pod on the host (item 13)."""
+        policy cannot resolve pods, so a list it forwarded would show every pod on the host."""
         q = urlsplit(target).query
         status, docs = self.raw_json("/libpod/pods/json" + (f"?{q}" if q else ""))
         if status != 200 or not isinstance(docs, list):
@@ -954,6 +976,7 @@ class Gate(MountsMixin, ImagesMixin):
         return (json.dumps(keep) + "\n").encode()
 
     def check_annotations(self, ann, where):
+        """`ann` without podman's informational annotations; Deny for a refused prefix."""
         out = {}
         for k, v in (ann or {}).items():
             if k.startswith(ANNOTATION_DROPPED):
@@ -965,12 +988,14 @@ class Gate(MountsMixin, ImagesMixin):
 
     @staticmethod
     def check_sysctls(sysctls, where):
+        """Deny any sysctl not in SYSCTL_ALLOWED."""
         for k in (sysctls or {}):
             if not SYSCTL_ALLOWED or not str(k).startswith(SYSCTL_ALLOWED):
                 raise Deny(f"{where} sysctl {k} is not allowed")
 
     @staticmethod
     def check_hosts_file(value):
+        """Deny a hosts file taken from the host."""
         if value not in (None, "", "image", "none"):
             raise Deny("a hosts file from the host is not allowed")
 
@@ -984,6 +1009,7 @@ class Gate(MountsMixin, ImagesMixin):
             raise Deny(f"pids limit {pids} is not allowed (1 to {self.pids_max})")
 
     def check_common_libpod(self, spec, refused, what):
+        """The checks a libpod container and a pod create share: `refused` fields, namespaces and the rest."""
         for key, why in refused.items():
             if spec.get(key):
                 raise Deny(f"{why} are not allowed" if why.endswith("s") else f"{why} is not allowed")
@@ -1009,11 +1035,12 @@ class Gate(MountsMixin, ImagesMixin):
                 if sub:
                     # A path below a grant root: mounted as the gate's bind-backed volume over that root with a
                     # SubPath, which podman resolves inside the volume (openat2 in-root), so a symlink swapped in
-                    # before start cannot lead out (Tim's option 3, 1 Oct; evidence in docs/decisions.md).
+                    # before start cannot lead out. See docs/decisions.md, "2026-10-01 · Bind sources: sub-paths
+                    # through a grant volume (Tim: not option 1; option 3 if podman holds)".
                     name, rel = sub
                     opts = [o for o in cget(m, "options") or [] if o in VOLUME_OPTS]
                     if self.is_ro_root(os.path.realpath(cget(m, "source"))):
-                        opts = [o for o in opts if o not in ("rw", "ro")] + ["ro"]      # a read-only grant (audit H3)
+                        opts = [o for o in opts if o not in ("rw", "ro")] + ["ro"]      # a read-only grant
                     grant_mounts.append({"Name": name, "Dest": cget(m, "destination"), "SubPath": rel,
                                          "Options": opts})
                     continue
@@ -1042,6 +1069,8 @@ class Gate(MountsMixin, ImagesMixin):
             spec.pop(k, None)
 
     def rewrite_libpod_container(self, spec):
+        """Check a libpod container create and rewrite it in place to the session's rules (see the module
+        docstring). Raises Deny."""
         self.check_common_libpod(spec, DEPLOY_LIBPOD_REFUSED if self.deploy else LIBPOD_REFUSED, "container")
         if self.deploy and spec.get("portmappings"):
             spec["portmappings"] = self.deploy_portmappings(spec["portmappings"])
@@ -1153,7 +1182,7 @@ class Gate(MountsMixin, ImagesMixin):
     def split_case_variants(spec):
         """NO_PROXY and no_proxy are two variables, but the dev sockguard refuses a JSON object holding keys
         that differ only in case. The second spelling goes in `envmerge` ("KEY=VALUE"), which podman sets the
-        same way (trial, 2 Oct). A value with a `$` would be expanded there, so that case is refused."""
+        same way. A value with a `$` would be expanded there, so that case is refused."""
         env, seen, moved = dict(spec.get("env") or {}), {}, []
         for k in list(env):
             if k.lower() in seen:
@@ -1169,6 +1198,7 @@ class Gate(MountsMixin, ImagesMixin):
             spec["envmerge"] = list(spec.get("envmerge") or []) + moved
 
     def rewrite_compat_container(self, spec):
+        """rewrite_libpod_container for a Docker-API container create."""
         hc = canonical(spec.get("HostConfig") or {}, HOSTCONFIG_KEYS, "HostConfig")
         for key in ("MaskedPaths", "ReadonlyPaths"):
             if hc.get(key) is not None:          # an empty list means "unmask everything"
@@ -1217,7 +1247,7 @@ class Gate(MountsMixin, ImagesMixin):
                 self.named_volume(src, "bind")
             self.check_mount_options([o for o in rest.split(":", 1)[-1].split(",") if o] if ":" in rest else [],
                                      b)
-            if src.startswith("/") and self.is_ro_root(src):         # a read-only grant (audit H3)
+            if src.startswith("/") and self.is_ro_root(src):         # a read-only grant
                 dst, _, opts = rest.partition(":")
                 opts = ",".join([o for o in opts.split(",") if o and o not in ("rw", "ro")] + ["ro"])
                 rest = f"{dst}:{opts}"
@@ -1291,6 +1321,7 @@ class Gate(MountsMixin, ImagesMixin):
         return bool(doc and doc.get("InfraContainerID") and "net" in (doc.get("SharedNamespaces") or []))
 
     def rewrite_pod(self, spec):
+        """Check a pod create and rewrite it in place. Raises Deny."""
         self.check_common_libpod(spec, POD_REFUSED, "pod")
         mode = cget(spec.get("netns"), "nsmode")
         if mode in NS_REFUSED + ("slirp4netns", "pasta"):
@@ -1302,9 +1333,8 @@ class Gate(MountsMixin, ImagesMixin):
             raise Deny("pods with an infra container are not supported in a deploy (podman-compose's default pods "
                        "have none)")
         if not spec.get("no_infra") and not self.cfg.get("infra_pods"):
-            # The dev sockguard's owner policy cannot resolve pods (1 Oct: it refuses every container that
-            # names one), so a pod's infra container would only ever be an empty network namespace. Refused;
-            # podman-compose's default pods have no infra container.
+            # The dev sockguard refuses every container that names a pod, so an infra container would only ever be
+            # an empty network namespace. podman-compose's default pods have none.
             raise Deny("pods with an infra container are not supported in the dev tier (use --infra=false; "
                        "podman-compose's default)")
         if not spec.get("no_infra"):
@@ -1354,13 +1384,14 @@ class Gate(MountsMixin, ImagesMixin):
     @staticmethod
     def network_options(opts):
         """Client network options are refused. The gate cannot add isolate=strict either: the dev sockguard
-        refuses any network options (1 Oct). Nothing can attach to an agent-made network (containers are pinned
+        refuses any network options. Nothing can attach to an agent-made network (containers are pinned
         to the session network and connect is refused), and it is internal."""
         if opts:
             raise Deny(f"network options {sorted(opts)} are not allowed")
         return None
 
     def rewrite_volume(self, spec, compat=False):
+        """Check a volume create (local driver, no options, an allowed name) and return it labelled. Raises Deny."""
         spec = canonical(spec, VOLUME_KEYS, "volume")
         if spec.get("Driver") not in (None, "", "local") or spec.get("Options") or spec.get("DriverOpts"):
             raise Deny("volume drivers and options (bind-backed volumes) are not allowed")
@@ -1405,8 +1436,7 @@ class Gate(MountsMixin, ImagesMixin):
             if RE["net_create"].match(path):
                 q = parse_qsl(urlsplit(target).query)
                 # Fail closed on the spelling: podman decodes the flag with gorilla/schema, which takes "on" and
-                # every strconv.ParseBool true ("t", "T", "1", "TRUE", ...); only a plain false passes (review
-                # of the gate's error paths, 17 Nov).
+                # every strconv.ParseBool true ("t", "T", "1", "TRUE", ...); only a plain false passes.
                 if any(k.lower() == "ignoreifexists" and v.lower() not in ("", "0", "f", "false") for k, v in q):
                     raise Deny("ignoreIfExists is not allowed (an existing network would be reported as created)")
                 spec = self.rewrite_network(strict_loads(body, "network"), compat="/libpod/" not in path)
@@ -1465,7 +1495,7 @@ class Gate(MountsMixin, ImagesMixin):
                         self.hold(c["Id"])
             if kind == "pods" and POD_RAW.match(path) and (method, POD_RAW.match(path).group(1) or "") in POD_RAW_OPS:
                 # straight to the podman service: by the ID that was checked, never the client's name, which
-                # could name another pod by the time it arrives (review of 785ee15, M1)
+                # could name another pod by the time it arrives
                 return by_id(target, "pods", oid), body, "pod_raw"
         return target, body, "pass"
 
@@ -1503,6 +1533,7 @@ def by_id(target, kind, oid):
 
 
 def make_handler(gate):
+    """The socketserver handler class serving `gate`: one request per connection."""
     class Handler(socketserver.BaseRequestHandler):
         def handle(self):
             if not gate.slots.acquire(blocking=False):
@@ -1589,9 +1620,9 @@ def make_handler(gate):
                         f.flush()
                         gate.check_build_images(f"/proc/self/fd/{f.fileno()}", target)
                         headers = hset(hset(headers, "Transfer-Encoding", None), "Content-Length", str(size))
-                        target = gate.finalize_build(target)      # holder PID re-checked after the spool (item 11)
-                        # Connected only now: spooling and checking a many-file context took 8-11 s, and
-                        # sockguard closed the idle connection before its head arrived (16 Nov).
+                        target = gate.finalize_build(target)      # holder PID re-checked after the spool
+                        # Connected only now: spooling and checking a large context can take long enough for
+                        # sockguard to close an idle connection.
                         upstream.connect(dest)
                         sent = 0
                         try:
@@ -1601,7 +1632,7 @@ def make_handler(gate):
                                 upstream.sendall(block)
                                 sent += len(block)
                         except (BrokenPipeError, ConnectionResetError):
-                            # upstream stopped reading: say what it answered, not "BrokenPipeError" (16 Nov)
+                            # upstream stopped reading: say what it answered, not "BrokenPipeError"
                             status, msg = build_cut_off_message(early_reply(upstream), size, sent)
                             e = Deny(msg)
                             e.status = status
@@ -1644,7 +1675,7 @@ def make_handler(gate):
                 except OSError:
                     pass
             except Exception as e:
-                # A bug (TypeError on an odd body, say) is a refusal, not a traceback and a silent drop (item 44)
+                # A bug (TypeError on an odd body, say) is a refusal, not a traceback and a silent drop
                 gate.log("error", method, path, f"internal error {e!r}")
                 try:
                     deny(client, f"request refused (internal error: {type(e).__name__})")
@@ -1662,10 +1693,12 @@ def make_handler(gate):
 
 
 class Server(socketserver.ThreadingUnixStreamServer):
+    """The gate's threaded Unix-socket server."""
     daemon_threads = True
 
 
 def serve(cfg):
+    """Listen on cfg["listen"] (mode 0600) and serve the gate forever."""
     gate = Gate(cfg)
     try:
         os.unlink(cfg["listen"])
@@ -1679,6 +1712,7 @@ def serve(cfg):
 
 
 def main(argv=None):
+    """`python3 -m agentbox.gate <config.json>`."""
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1:
         sys.exit("usage: python3 -m agentbox.gate <config.json>")

@@ -1,9 +1,9 @@
 """Mount verification for the gate: the grant roots and their covers (masks, .git/hooks, compose and lockdown
 covers), the bind and mount-option checks on a create, the grant volumes behind sub-path binds, and, at start,
 reading /proc/<pid>/mountinfo for what the runtime actually mounted under the per-container locks. The
-mountinfo parsers are plain functions; the rest is `MountsMixin`, a mixin of `gate.Gate` (every method keeps
-its name and runs with the Gate as `self`). Split out of gate.py, which re-exports every module-level name
-here. `Gate.unmasked_secret_under` stays in gate.py: tests lower gate.BIND_SCAN_LIMIT to reach its cutoff."""
+mountinfo parsers are plain functions; the rest is `MountsMixin`, a mixin of `gate.Gate` (every method runs
+with the Gate as `self`). gate.py re-exports every module-level name here. `Gate.unmasked_secret_under` stays
+in gate.py: tests lower gate.BIND_SCAN_LIMIT to reach its cutoff."""
 import os
 import re
 import stat
@@ -23,7 +23,7 @@ MOUNT_OPTION_OK = re.compile(r"^(r?(shared|slave|private|unbindable)|ro|rw|nosui
 # interfaces, and /run, where the user's podman and systemd sockets live).
 DEPLOY_SYSTEM = ("/proc", "/sys", "/dev", "/run")
 # The host's timezone, which compose files commonly bind read-only. Allowed in deploy mode without a
-# deploy_binds entry, read-only only (Tim, 17 Nov). /etc/localtime is a link into zoneinfo, so its real path
+# deploy_binds entry, read-only only. /etc/localtime is a link into zoneinfo, so its real path
 # is what the gate sees.
 DEPLOY_TIMEZONE = ("/etc/localtime", "/etc/timezone", "/usr/share/zoneinfo")
 
@@ -53,6 +53,9 @@ def parse_mountinfo(text):
 
 
 class MountsMixin:
+    """Mount policy for `gate.Gate`: grant roots and covers, bind and option checks, grant volumes, and the
+    mountinfo checks at start under per-container locks."""
+
     # ---- grant roots and covers -------------------------------------------------------------------
     def _roots(self):
         """Where binds may come from: the grant roots; in deploy mode the deploy copy and the deploy_binds."""
@@ -61,20 +64,21 @@ class MountsMixin:
         return [os.path.realpath(r) for r in self.cfg["bind_roots"]]
 
     def _inside_roots(self, src):
+        """True if absolute `src` resolves inside one of the bind roots."""
         if not isinstance(src, str) or not src.startswith("/"):
             return False
         real = os.path.realpath(src)
         return any(inside(real, r) for r in self._roots())
 
     def _is_root(self, src):
-        """Only a grant root itself may be bind-mounted (Tim, 1 Oct): podman resolves a bind source again when
+        """Only a grant root itself may be bind-mounted: podman resolves a bind source again when
         the container starts, and a path below a root is one the agent can swap for a symlink in between. A
         grant root is a mount point in the agent's container, so the agent cannot replace it."""
         return isinstance(src, str) and src.startswith("/") and os.path.realpath(src) in self._roots()
 
     def _covered(self):
         """The covered paths as recorded at session start. Never resolved again: a symlink left at a cover's old
-        name must not move the entry somewhere harmless (audit 5 Oct, H1)."""
+        name must not move the entry somewhere harmless."""
         return list(self.cfg.get("covered", []))
 
     def covers_intact(self):
@@ -97,7 +101,7 @@ class MountsMixin:
         """A covered path (a mask or a read-only cover in the agent's own container) that `real` overlaps: the
         same path, one under `real`, or `real` under it. The agent's in-container masks and read-only covers do
         not exist in a container it spawns through the gate, so a bind that reaches a covered path would expose
-        or let it write the real data (crit 5 Oct). Returns the covered path, or None."""
+        or let it write the real data. Returns the covered path, or None."""
         for c in self._covered():
             if inside(real, c) or inside(c, real):
                 return c
@@ -107,9 +111,8 @@ class MountsMixin:
         """A bind source owned by another user is almost certainly a container's data directory: under keep-id
         the agent's own files are owned by the user on the host, so a foreign uid means bytes a rootless
         container wrote (a live stack's database, say). Binding it into a spawned container is a
-        mistake-model harm — refuse it (audit 6 Oct, H1, the half the gate must enforce; grantcheck also
-        warns about it at scan time). The grant root itself is always user-owned, so this only ever bites a
-        sub-path."""
+        mistake-model harm — refuse it (grantcheck also warns about it at scan time). The grant root itself is
+        always user-owned, so this only ever bites a sub-path."""
         try:
             uid = os.lstat(real).st_uid
         except OSError:
@@ -119,6 +122,7 @@ class MountsMixin:
                        "binds only paths you own; move it out of the project")
 
     def _refuse_if_covered(self, real, src):
+        """Deny a bind source that is foreign-owned, overlaps a cover, or comes after a cover was moved."""
         self._refuse_if_foreign(real, src)
         moved = self.covers_intact()
         if moved is not None:
@@ -143,6 +147,7 @@ class MountsMixin:
         return bool(cid) and f"/overlay-containers/{cid}/userdata/" in (m.get("Source") or "")
 
     def mount_rule_violations(self, mounts, cid=""):
+        """What is wrong with a container's stored Mounts: binds, volumes and image mounts it may not have."""
         bad = []
         for m in mounts:
             t = m.get("Type")
@@ -168,7 +173,7 @@ class MountsMixin:
                                           or (not self.deploy and self.grant_volume_root(vdoc))):
                     bad.append(f"volume {name or m.get('Source')} is not this session's")
             elif t == "image":
-                # the image the mount serves must be one the dev tier may use (item 8): the create's
+                # the image the mount serves must be one the dev tier may use: the create's
                 # image_volumes are checked, but what podman stored is what counts
                 try:
                     self.check_image(m.get("Source") or "", "image mount")
@@ -234,10 +239,12 @@ class MountsMixin:
         return bool(re.fullmatch(r"[0-9a-f]{64}", name or "")) and not labels
 
     def read_mountinfo(self, pid):
+        """/proc/<pid>/mountinfo as text."""
         with open(f"/proc/{pid}/mountinfo") as f:
             return f.read()
 
     def host_mountinfo(self):
+        """The gate's own mountinfo, i.e. the host's view."""
         with open("/proc/self/mountinfo") as f:
             return f.read()
 
@@ -262,7 +269,7 @@ class MountsMixin:
         """What the runtime actually mounted, read from /proc/<pid>/mountinfo: a plain bind must be a grant root,
         a grant volume must land inside its root, neither may reach a covered path, and both must be read-only
         when the grant is. `strict` (before the entrypoint runs, after init): a missing PID or an unreadable
-        mount table is itself a violation (audit 5 Oct, H2)."""
+        mount table is itself a violation."""
         pid = (doc.get("State") or {}).get("Pid")
         binds = [m for m in doc.get("Mounts") or [] if m.get("Type") == "bind"
                  and not self.own_storage(m, doc.get("Id") or "")]
@@ -316,8 +323,9 @@ class MountsMixin:
             check_host(m.get("Destination"), host, opts)
         return bad
 
-    # ---- per-container locks (N1) ---------------------------------------------------------------------
+    # ---- per-container locks ---------------------------------------------------------------------
     def begin_request(self):
+        """Reset this thread's held locks and per-request check cache."""
         self._tls.held, self._tls.checked = [], {}
 
     def hold(self, cid):
@@ -335,6 +343,7 @@ class MountsMixin:
         held.append((cid, lock))
 
     def release_held(self):
+        """Release every container lock this request holds, newest first."""
         for _cid, lock in reversed(getattr(self._tls, "held", None) or []):
             lock.release()
         self._tls.held, self._tls.checked = [], {}
@@ -362,8 +371,8 @@ class MountsMixin:
         running the entrypoint (init), and check what was mounted. Its dependencies (which podman would start
         with it) get the same treatment first. On any violation the container is removed and the start
         refused. A concurrent stop would re-initialise the container and undo this check, so the handler holds
-        each container's lock from here through the start reply, and rechecks the PID afterwards (audit 6 Oct,
-        N1); that is what makes a swapped sub-path never reach a running process (audit 5 Oct, H2)."""
+        each container's lock from here through the start reply, and rechecks the PID afterwards; that is what
+        makes a swapped sub-path never reach a running process."""
         seen = set() if seen is None else seen
         if cid in seen:
             return
@@ -447,6 +456,7 @@ class MountsMixin:
         return None
 
     def check_mount_options(self, opts, where):
+        """Deny any mount option MOUNT_OPTION_OK does not allow."""
         for o in opts or []:
             if not isinstance(o, str) or not MOUNT_OPTION_OK.match(o):
                 raise Deny(f"mount option {o!r} on {where} is not allowed")

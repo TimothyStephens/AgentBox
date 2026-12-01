@@ -1,6 +1,6 @@
 """Reading a Containerfile the way buildkit does, to find the images a build uses (FROM, COPY/ADD --from,
 RUN --mount from=) and the RUN --mount options the gate refuses; plus the image-reference spelling rules.
-Split out of gate.py; gate.py re-exports every name here."""
+gate.py re-exports every name here."""
 import re
 import shlex
 
@@ -9,7 +9,7 @@ from .gate_schema import Deny
 
 def has_registry(ref):
     """The reference names a registry (its first path part has a dot or a port, or is localhost). The one copy
-    for the gate; deploycheck.py keeps its own because it is copied alone into sessions (review 21 Nov)."""
+    for the gate; deploycheck.py keeps its own because it is copied alone into sessions."""
     first = ref.split("/", 1)[0]
     return "/" in ref and ("." in first or ":" in first or first == "localhost")
 
@@ -39,8 +39,8 @@ _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}|\$([A-Za-z_][A-
 
 def _subst(value, args):
     """${VAR}, ${VAR:-default}, $VAR from build args; an unresolvable reference is refused. So is any other
-    expansion form (${VAR:+x}, ${VAR-x}, ${VAR?x}, a $ in a default): the gate used to leave those as literal
-    text, which then read as a docker.io name while the builder expanded them (review 21 Nov, #2)."""
+    expansion form (${VAR:+x}, ${VAR-x}, ${VAR?x}, a $ in a default): left as literal text it would read as a
+    docker.io name while the builder expanded it. Raises Deny."""
     def one(m):
         name = m.group(1) or m.group(3)
         default = m.group(2)
@@ -92,10 +92,9 @@ _KNOWN_DIRECTIVES = {"syntax", "escape", "check"}
 def parser_escape(lines):
     """The escape character the Containerfile sets, read the way buildkit reads it: only from the leading run
     of directive lines. The first line that is not a known directive (an instruction, an empty line, a plain
-    comment, an unknown directive) ends the run, and a `# escape=` after it is a comment. The gate used to
-    look at any of the first five lines, so `FROM a`, `# escape=\``, `RUN x \``, `FROM localhost/live` hid the
-    second FROM from the image check while buildah built from it (review of the gate's error paths, 17 Nov).
-    A repeated escape or a value other than `\\` or a backtick is refused, as buildkit refuses it."""
+    comment, an unknown directive) ends the run, and a `# escape=` after it is a comment (reading one later
+    would let a changed escape hide a FROM from the image check). A repeated escape or a value other than `\\`
+    or a backtick is refused, as buildkit refuses it."""
     escape, seen = "\\", False
     for line in lines:
         m = _DIRECTIVE.match(line.lstrip(" \t"))
@@ -113,7 +112,8 @@ def parser_escape(lines):
 
 def dockerfile_images(text, buildargs=None):
     """[(instruction, image ref)] a Containerfile uses: FROM, COPY/ADD --from, RUN --mount=...,from=. Stage
-    names, stage numbers and `scratch` are not images. ARG defaults and build args are substituted."""
+    names, stage numbers and `scratch` are not images. ARG defaults and build args are substituted. Raises
+    Deny for anything the gate cannot read the way the builders would."""
     # buildkit drops a leading byte-order mark before it parses anything; left in, it would hide a first FROM.
     text = text[1:] if text.startswith("\ufeff") else text
     # Lines end at "\n" only (buildkit's scanner; a trailing "\r" is dropped): str.splitlines would also break a
@@ -127,9 +127,8 @@ def dockerfile_images(text, buildargs=None):
             if (line.lstrip("\t") if chomp else line) == name:
                 heredocs.pop(0)
             continue
-        # A comment line is skipped, and inside a continuation so is an empty one, as buildkit does: ending
-        # the instruction there left the flags on the next line unchecked (`COPY \`, `# x`,
-        # `--from=localhost/foreign`; review 21 Nov, #1). Outside one, an empty line ends nothing anyway.
+        # A comment line is skipped, and inside a continuation so is an empty one, as buildkit does: ending the
+        # instruction there would leave the flags on the next line unchecked.
         if line.lstrip().startswith("#") or (cur and not line.strip()):
             continue
         if line.rstrip().endswith(escape):
@@ -143,15 +142,12 @@ def dockerfile_images(text, buildargs=None):
         raise Deny(f"build: unterminated heredoc {heredocs[0][0]!r}")
     if cur.strip():
         logical.append(cur.strip())
-    # ARG scoping, as both builders do it (review 21 Nov, #2; the gate used to keep the first default of any ARG
-    # anywhere, for every later line): global ARGs (before the first FROM) feed FROM lines, the last one wins and
-    # a build arg overrides a declared one; a build arg no ARG declares is not seen, except the eight proxy
-    # args, which both builders treat as declared everywhere (review 23 Nov, #1). A stage sees only the ARGs it
-    # declares and its ENV, which overrides an ARG. A bare `ARG X` takes the global's value when the global has
-    # one and otherwise keeps what the stage had (review 23 Nov, #2). buildah, podman's builder, also replays
-    # the ARG lines of the stage it is built FROM, as text, at the start of the stage (imagebuilder v1.2.19,
-    # setStageInheritedArgs), and buildkit does not, so a stage is read under both models: a reference either
-    # model cannot resolve is refused, and one that differs between them yields both images (review 23 Nov, #3).
+    # ARG scoping, as both builders do it: global ARGs (before the first FROM) feed FROM lines, the last one wins
+    # and a build arg overrides a declared one; a build arg no ARG declares is not seen, except the eight proxy
+    # args. A stage sees only the ARGs it declares and its ENV, which overrides an ARG. A bare `ARG X` takes the
+    # global's value when the global has one, else keeps what the stage had. buildah also replays the ARG lines
+    # of the stage it is built FROM (imagebuilder v1.2.19, setStageInheritedArgs) and buildkit does not, so a
+    # stage is read under both models: a reference either cannot resolve is refused; one that differs yields both.
     user = {k: v for k, v in (buildargs or {}).items()}
     glob = {k: user.get(k, _UNKNOWN) for k in _PLATFORM_ARGS}
     glob.update({k: user[k] for k in _PROXY_ARGS if k in user})
@@ -161,6 +157,7 @@ def dockerfile_images(text, buildargs=None):
     saved = {}                                  # stage name -> (its models, its ARG tokens), for a FROM <stage>
 
     def declare(args, env, tok, expand=True):
+        """Apply one stage ARG token to one model's args."""
         k, eq, v = tok.partition("=")
         v = v.strip("\"'")
         if k in user:
@@ -179,6 +176,7 @@ def dockerfile_images(text, buildargs=None):
         return {**{k: user[k] for k in _PROXY_ARGS if k in user}, **args, **env}
 
     def resolve(ref):
+        """The distinct images `ref` names under the two models."""
         refs = []
         for args, env in models:
             r = _subst(ref, stage_scope(args, env))
@@ -296,10 +294,8 @@ def heredoc_markers(cur, escape="\\"):
     """[(terminator, chomp)] of the heredocs one RUN, COPY or ADD instruction opens, found the way buildkit finds
     them: among the instruction's words (quotes kept), a word is a heredoc marker only when the whole word is
     `[fd]<<[-]name`; the name is then unquoted and must be one word. So `echo "<<EOF"` opens none, `<<EOF.1`
-    opens one closed by `EOF.1`, and `<<"EOF"` by `EOF` (review 2026-11-16, item 2: the old search matched
-    `<<` anywhere, so a quoted one opened a heredoc buildkit never closed and every later FROM went unchecked).
-    A marker the gate cannot read is refused rather than guessed at: the two parsers must agree on which
-    lines are instructions."""
+    opens one closed by `EOF.1`, and `<<"EOF"` by `EOF`. A marker the gate cannot read is refused rather than
+    guessed at: the two parsers must agree on which lines are instructions."""
     instr, rest = (_WS.split(cur.strip(), 1) + [""])[:2]
     if instr.upper() not in ("RUN", "COPY", "ADD") or not rest:
         return []
@@ -319,7 +315,7 @@ def heredoc_markers(cur, escape="\\"):
 
 
 def check_run_mount(kv):
-    """RUN --mount options the gate checks itself rather than leaving to buildah (audit 6 Oct, N3): a
+    """RUN --mount options the gate checks itself rather than leaving to buildah: a
     `source=` that is absolute or climbs with `..`, for a bind from the context or for a cache, and
     `bind-propagation=` / `relabel=` are refused. Builds run as the host user, so a buildah path bug there
     would reach the whole home directory, not just the project."""
