@@ -1,6 +1,6 @@
-"""The two trusted opt-outs, `data_env` and `data_bind` (decisions.md, 19 Nov 2026): project settings for an agent
-the user trusts with real secrets or live data. They partly reverse 16 Oct ("masks can no longer be turned off by
-any route") and replace the 6 Oct `--data-bind` contract.
+"""The two trusted opt-outs, `data_env` and `data_bind`: project settings for an agent the user trusts with real
+secrets or live data. See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind`
+(Tim)".
 
   data_env  = on: the env files (.env, .env.*, *.env) of the project ROOT grant are the real ones (no mask, no dev
               swap); .netrc, .pgpass, key files, secrets/ and every env file in a data grant stay masked.

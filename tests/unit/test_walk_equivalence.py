@@ -1,6 +1,7 @@
-"""The one-walk change (decisions.md, 19 Nov 2026) is a speed change of security code: it must not change a
-single result. The mount plan's walks and grantcheck's scan now read one shared `mounts.Tree` (one scandir
-per directory per start, no per-directory islink/realpath) instead of walking every grant four times.
+"""The one-walk change is a speed change of security code: it must not change a single result (see
+docs/decisions.md, "19 Nov 2026: the start's tree work reads each directory once (mounts.Tree)"). The mount
+plan's walks and grantcheck's scan read one shared `mounts.Tree` (one scandir per directory per start, no
+per-directory islink/realpath) instead of walking every grant four times.
 
 The gate is equivalence: the functions as they were before the change are kept below, verbatim apart from an
 `old_` prefix on the walking functions (their helpers did not change and are the live ones), and every test
@@ -147,8 +148,8 @@ def old_find_git_dirs(grant, skip_rel=()):
 
     def add(g):
         g = os.path.realpath(g)
-        # the one deliberate change since this copy was taken: a linked worktree's git dir counts (19 Nov 2026,
-        # tests/unit/test_worktree_covers.py); the reference follows it so the walk itself is still compared
+        # the one deliberate change since this copy was taken: a linked worktree's git dir counts (see
+        # test_worktree_covers.py); the reference follows it so the walk itself is still compared
         if g in found or not (_is_git_dir(g) or _is_worktree_git_dir(g)):
             return
         found.add(g)

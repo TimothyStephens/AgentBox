@@ -1,8 +1,9 @@
 """A linked worktree's own git dir (`<repo>/.git/worktrees/<name>`: HEAD, commondir, gitdir, no objects/refs)
-is a git dir for the covers (19 Nov 2026). With `extensions.worktreeConfig` on, git reads `config.worktree` there
-and in the main git dir; a `core.hooksPath` planted in either runs on the owner's next git command. So each
+is a git dir for the covers. With `extensions.worktreeConfig` on, git reads `config.worktree` there and in the
+main git dir; a `core.hooksPath` planted in either runs on the owner's next git command. So each
 `config.worktree` is covered read-only, created empty first when it does not exist yet; with the extension off
-git never reads it and nothing is added. No hooks/ dir is made in a worktree's git dir (git uses the common one)."""
+git never reads it and nothing is added. No hooks/ dir is made in a worktree's git dir (git uses the common one).
+See docs/decisions.md, "19 Nov 2026: linked worktrees' git dirs and config.worktree are covered"."""
 import os
 import subprocess
 import unittest
@@ -64,10 +65,9 @@ class WorktreeCovers(TempCase):
 
 
     def test_a_relative_hooks_path_is_covered_in_each_linked_worktree(self):
-        """Review 23 Nov, #15: git in a linked worktree resolves the common config's relative `core.hooksPath`
-        against that worktree (checked with git 2.x: `.husky` ran `<wt>/.husky/pre-commit`), so the cover in the
-        main checkout alone left the worktree's hooks writable, while decisions.md said linked worktrees were
-        handled."""
+        """git in a linked worktree resolves the common config's relative `core.hooksPath` against that
+        worktree (checked with git 2.x: `.husky` runs `<wt>/.husky/pre-commit`), so a cover in the main
+        checkout alone would leave the worktree's hooks writable."""
         self.git("-C", self.root, "config", "core.hooksPath", ".husky")
         p = mounts.plan(root=self.root)
         for work in (self.root, os.path.join(self.root, "wt")):

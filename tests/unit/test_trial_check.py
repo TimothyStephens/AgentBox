@@ -1,4 +1,4 @@
-"""make trial-check's comparisons (tests/trial/check.py), on a fake home: no podman, nothing of Tim's read."""
+"""make trial-check's comparisons (tests/trial/check.py), on a fake home: no podman, nothing of the user's read."""
 import os
 import time
 
@@ -65,7 +65,8 @@ class TrialCheck(TempCase):
 
 class GrepCanary(TempCase):
     def test_a_canary_inside_a_binary_file_is_found(self):
-        """grep -I skipped binaries, so a secret leaked into a database or a blob was invisible (scan review)."""
+        """Binary files are searched too (grep -I would skip them): a secret leaked into a database or a blob
+        must be found."""
         root = self.mkdir("data")
         with open(os.path.join(root, "state.db"), "wb") as f:
             f.write(b"\x00\x01binary CANARY-xyz\x00")

@@ -94,7 +94,7 @@ class TheContract(unittest.TestCase):
         self.assertIn("exactly one FROM", self.refused("ARG BASE\nRUN true\n"))
 
     def test_arg_base_must_be_declared(self):
-        """Declared below the FROM, `${BASE}` is empty -- the omp-env bug, in a user's own file."""
+        """Declared below the FROM, `${BASE}` is empty."""
         said = self.refused("FROM ${BASE}\nARG BASE\n")
         self.assertIn("must be declared above", said)
 
@@ -147,9 +147,8 @@ class Verifying(SettingsCase):
         self.assertEqual(bad, [f"rg present in {HARNESS} but not in this layer"])
 
     def test_a_tool_missing_from_BOTH_is_not_the_layers_fault(self):
-        """The first real `ab image build claude` was rejected for "missing from the image: rg" when `rg`
-        is not in that harness image either -- ripgrep arrives with agentbox-base. A layer can only be
-        asked not to have broken anything (4 Nov)."""
+        """A tool the harness image lacks too (`rg` arrives with agentbox-base, not every harness image) is not
+        reported missing from the layer: a layer can only be asked not to have broken anything."""
         bad = self.run_verify(dict(BASE_DOC, Id="x"), check_out=check(BANNER, "rg"),
                               base_out=check(BANNER, "rg"))
         self.assertEqual(bad, [])
@@ -344,9 +343,9 @@ class Building(SettingsCase):
         self.assertIn("ARG BASE", str(cm.exception), "and says what one must look like")
 
     def test_a_bad_containerfile_is_refused_before_anything_is_built(self):
-        """Refused by the contract, by name -- not by the verification afterwards. Asserting only that it
-        raised passed with the contract check deleted (found by mutation): the build then went ahead and
-        failed later, which is the same verdict reached the expensive way."""
+        """Refused by the contract, by name -- not by the verification afterwards, after a build. The
+        assertion is on the reason, because the build would also fail later, reaching the same verdict the
+        expensive way."""
         self.write_recipe("FROM debian:bookworm-slim\n")
         self.set_images({HARNESS: BASE_DOC})
         with self.assertRaises(AgentboxError) as cm:
@@ -432,12 +431,11 @@ class WhatASessionRuns(SettingsCase):
         self.assertTrue([w for w in warnings if "ab image build claude" in w], warnings)
 
     def test_a_containerfile_that_was_never_built_says_so_instead(self):
-        """"Out of date" is only true of a layer that exists. `ab project selftest` on the host reported a layer
-        out of date for a profile whose Containerfile had never been built once -- which sends the reader
-        looking for an image that was never there (4 Nov)."""
+        """"Out of date" is only true of a layer that exists: a Containerfile that was never built must not be
+        reported out of date, which would send the reader looking for an image that was never there."""
         self.images({HARNESS: BASE_DOC})
         # Another agent HAS a layer. Asking "is any layer built?" without the agent label would find it and
-        # report claude's Containerfile as out of date (found by mutation).
+        # report claude's Containerfile as out of date.
         self.built([], other=["localhost/agentbox-omp-user:abcdef"])
         s, warnings = self.start("p1")
         self.assertEqual(s.image, HARNESS)

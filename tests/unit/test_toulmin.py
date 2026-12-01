@@ -497,12 +497,10 @@ class MountListAndHash(SettingsCase):
 
 
 class NoUnboundedWaits(SettingsCase):
-    """18 Nov: a launcher's teardown stalled for ~22 hours after its end-of-session scan, in the window that
-    runs `tm session end`. One suspect was subprocess.run(timeout=) waiting with no limit for pipes a
-    grandchild of `tm` still held. On Python 3.11 it does not (after the kill it waits for the child only,
-    checked 19 Nov), but it did leave the grandchild running, holding whatever it held. `_run` now runs the
-    child in its own process group, kills the whole group on a timeout, bounds every wait after the kill,
-    and gives the child /dev/null as stdin.
+    """`_run` runs the child in its own process group, kills the whole group on a timeout, bounds every wait
+    after the kill, and gives the child /dev/null as stdin: subprocess.run(timeout=) kills only the child and
+    leaves a grandchild of `tm` running, holding whatever it held. See docs/decisions.md, "19 Nov 2026:
+    Toulmin's `tm` and git calls run in their own process group, every wait bounded".
 
     Each call runs in a thread with its own watchdog, so a regression fails here instead of hanging the
     suite (the fake's grandchild lives 30 s)."""
@@ -585,9 +583,8 @@ def shutil_which(name):
 
 
 class MidPathGlobs(unittest.TestCase):
-    """21 Nov review #10: `violations(['/srv/*/keys'], ['/srv/a'])` gave []: a source between the glob's
-    literal prefix and the match exposed it. A wildcard before the last component now fails closed: any
-    source under the literal prefix is a violation. Trailing globs behave as before."""
+    """A wildcard before the last component fails closed: any source under the glob's literal prefix is a
+    violation, so `violations(['/srv/*/keys'], ['/srv/a'])` is not []. Trailing globs match as globs."""
     base = "/nonexistent-abt-unit"
 
     def test_a_source_under_the_literal_prefix_of_a_mid_path_glob_is_refused(self):
