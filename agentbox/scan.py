@@ -48,10 +48,8 @@ RUN_LATER_NAMES = {"Makefile", "makefile", "GNUmakefile", "package.json", "pypro
                    # instructions it will follow, and (for Claude) the file its hooks and permissions live in.
                    "CLAUDE.md", "AGENTS.md", ".mcp.json", "mcp.json"}
 RUN_LATER_PATHS = (".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json")
-# A repo's agent directories, whole: a skill, hook, tool, sub-agent or settings file added under one of them
-# is read by the next session and by the user's own agent outside agentbox. `lockdown` covers `.claude` and
-# `.omp` read-only (omp.REPO_CODE); every other preset leaves them writable, and the others here are not
-# covered at all, which is when the report matters most.
+# A repo's agent directories, whole: anything added under one is read by the next session and by the user's
+# own agent outside agentbox, and outside lockdown they are writable.
 RUN_LATER_DIRS = (".github/workflows/", ".github/skills/", ".claude/", ".omp/", ".agents/", ".codex/",
                   ".opencode/")
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
@@ -92,6 +90,7 @@ def host_secret_regex():
 
 
 def _skipped(rel, skip):
+    """Is grant-relative `rel` at or under one of the `skip` paths?"""
     return any(inside(rel, s) for s in skip)
 
 
@@ -126,6 +125,7 @@ def _hash_file(path):
 
 
 def is_run_later(rel):
+    """Is grant-relative `rel` a file that runs (or is read by an agent) later on the host?"""
     base = os.path.basename(rel)
     return (base in RUN_LATER_NAMES or any(rel == p or rel.endswith("/" + p) for p in RUN_LATER_PATHS)
             or any(rel.startswith(d) or ("/" + d) in rel for d in RUN_LATER_DIRS)
@@ -134,10 +134,8 @@ def is_run_later(rel):
 
 def _meta_fingerprint(st):
     """What changes when an executable's content, mode or identity does, without reading it: inode, size,
-    mode, mtime and ctime (ns). An agent can set mtime back (`touch -r`) but not ctime, which the kernel moves
-    on every write, chmod, link or utime and which only a host clock change could reset; a replaced file has a
-    new inode. Hashing every executable took toulmin's start and end through GBs of build output and
-    toolchains (17 Nov, Tim chose this). The cost: a file rewritten with the same bytes reports as changed."""
+    mode, mtime and ctime (ns); an agent cannot set ctime back. See docs/decisions.md, "2026-11-17 · The
+    end-of-session scan fingerprints executables by metadata and skips tagged caches"."""
     return f"meta:{st.st_ino}:{st.st_size}:{st.st_mode & 0o7777:o}:{st.st_mtime_ns}:{st.st_ctime_ns}"
 
 
@@ -156,7 +154,7 @@ def files_state(grant, skip=(), like=None):
     a change); any other executable by its metadata (`_meta_fingerprint`). A folder tagged as a cache
     (CACHEDIR.TAG, Cargo's target/) is not looked at: a rebuild there changes every binary, and the report
     would be noise. `like` is the start state this one will be compared with: an executable that state
-    recorded by content hash (a session started before 17 Nov) is hashed again, so it compares like with like."""
+    recorded by content hash is hashed again, so it compares like with like."""
     out = {}
     like = like or {}
     for dirpath, dirnames, filenames in os.walk(grant, followlinks=False):
@@ -230,13 +228,8 @@ def git_meta(work):
 
 
 def _refs(work):
-    """Every ref by NAME with the object it points at, and where HEAD is.
-
-    The objects alone are enough to find the commits a session added, and that is all version 2 of the
-    snapshot kept. They are not enough to see a ref MOVE: `git reset --hard HEAD~3`, `git branch -f` and a
-    deleted branch all land refs on objects that already existed, so nothing is new, the work tree can be
-    clean, and a report that compares objects and files has nothing to say. The names are what makes it
-    visible."""
+    """Every ref by NAME with the object it points at, and where HEAD is: {"refs", "head", "head_ref"}. The
+    names are what make a reset, a forced move or a deleted branch visible, since no new object appears."""
     refs = {}
     p = git(work, "for-each-ref", "--format=%(refname)%09%(objectname)")
     for line in p.stdout.splitlines():
@@ -257,8 +250,7 @@ def snapshot(grants, skip=None):
             r = _refs(work)
         except (OSError, subprocess.SubprocessError):
             r = {"refs": {}, "head": "", "head_ref": ""}
-        # "refs" keeps the flat object list version 2 wrote: it is what the new-commit search negates with,
-        # and a session started on the older code is still reported by this code at its teardown.
+        # "refs" is the flat object list the new-commit search negates with (also all a version 2 state has).
         objects = set(r["refs"].values()) | ({r["head"]} if r["head"] else set())
         repos[work] = {"meta": meta, "refs": sorted(objects), "byname": r["refs"],
                        "head": r["head"], "head_ref": r["head_ref"]}
@@ -268,8 +260,7 @@ def snapshot(grants, skip=None):
 
 def _redact(text):
     """A match as it may be printed: its first four characters, its length and a short hash, so two findings
-    can be told apart without either being readable (the first-12-characters rule printed a match of 12
-    characters or fewer whole, 16 Nov)."""
+    can be told apart without either being readable."""
     text = text.strip()
     return f"{text[:4]}…({len(text)} chars, {hashlib.sha256(text.encode()).hexdigest()[:8]})"
 
@@ -281,8 +272,8 @@ class SecretScanError(Exception):
 def _grep(texts, regex):
     """[(index into texts, redacted match)] for the lines the pattern matches, found with `grep -E -i` --
     the host hook's own engine, so the scan cannot differ from the hook by a regex dialect. `-a`, because
-    without it one NUL byte in any line makes grep answer "Binary file matches" for the whole input and
-    every secret in it goes unreported (16 Nov). Exit 2 (a pattern grep rejects) raises: not "no secrets"."""
+    without it one NUL byte makes grep answer "Binary file matches" for the whole input. Raises
+    SecretScanError when grep fails (a pattern it rejects): not "no secrets"."""
     if not texts or not regex:
         return []
     p = subprocess.run(["grep", "-a", "-n", "-o", "-E", "-i", "-e", regex], input="\n".join(texts) + "\n",
@@ -298,6 +289,7 @@ def _grep(texts, regex):
 
 
 def _short(oid):
+    """An object id shortened for display, or "(none)"."""
     return oid[:12] if oid else "(none)"
 
 
@@ -332,6 +324,7 @@ def _distance(work, old, new):
 
 
 def _ref_changes(work, before_map, now_map):
+    """[{kind: created|deleted|moved, name, old, new, ahead?, dropped?}] for every ref that differs."""
     out = []
     for name in sorted(set(before_map) | set(now_map)):
         old, new = before_map.get(name), now_map.get(name)
@@ -430,9 +423,7 @@ def _movement(work, before, base_branch, regex):
             if c["dropped"]:
                 summary.append(f"{work}: {name} dropped {c['dropped']} commit(s) "
                                f"(a reset or a forced move), now at {_short(c['new'])}")
-    # A branch moved forward is what work looks like, and the commit count above already says it happened,
-    # so it is not in the summary. What is: a ref deleted or rewound, HEAD somewhere else, and the base
-    # branch, which is named in full whatever it did.
+    # A branch moved forward is what work looks like, so it is not in the summary.
     if base_branch:
         bl, bs = _base_branch_lines(work, base_branch, old_map, now["refs"], regex)
         lines += bl
@@ -441,8 +432,8 @@ def _movement(work, before, base_branch, regex):
 
 
 def _present_commits(work, refs):
-    """The refs that still name a commit in the repo, from one `git cat-file --batch-check` (one `cat-file -e`
-    per ref took 17.9 s for 2,000 tags; review 23 Nov, #6). Raises when git fails or answers out of step."""
+    """The refs that still name a commit in the repo, from one `git cat-file --batch-check` (one call, not one
+    per ref). Raises SubprocessError when git fails or answers out of step."""
     refs = list(refs)
     if not refs:
         return refs
@@ -457,10 +448,7 @@ def _present_commits(work, refs):
 def _new_commits(work, start_refs, regex):
     """(commit count, [(path, redacted match)], {paths touched}) for commits reachable from any ref now and
     from none at the start."""
-    # Review 21 Nov, #8: a start ref whose object is gone (a branch deleted and gc'd in the session, as rewriting
-    # history to remove a secret does) made rev-list fail on its `^<sha>`, and the ignored return code read as
-    # "0 commits". Such a ref cannot exclude anything any more, so it is dropped; a failure after that is an
-    # error the report names, not an empty scan.
+    # A start ref whose object is gone would make rev-list fail on its `^<sha>`; it excludes nothing, so drop it.
     start_refs = _present_commits(work, start_refs)
     neg = "".join(f"^{r}\n" for r in start_refs)
     rl = git(work, "rev-list", "--all", "--stdin", input=neg, timeout=300)
@@ -474,12 +462,10 @@ def _new_commits(work, start_refs, regex):
     if log.returncode != 0:
         raise subprocess.SubprocessError(f"git log failed: {log.stderr.strip()[:200]}")
     log = log.stdout
-    # `--- a/x` / `+++ b/x` are headers only between a `diff --git` line and its first hunk (`@@`): inside a
-    # hunk an added line `++ x` prints as `+++ x`, and a removed `-- x` as `--- x`, and both read as headers
-    # before (a secret was then attributed to the wrong path, and that path reported as changed; 16 Nov).
+    # `--- a/x` / `+++ b/x` are headers only before a file's first hunk: inside one, an added `++ x` prints as
+    # `+++ x`.
     current, added, touched, in_header = None, [], set(), False
-    # split("\n"), not splitlines(): that also splits on \f, \v, \x1c-\x1e, \x85 and \u2028/9, and the rest of
-    # an added line after one of them lost its `+` and went unscanned (review 21 Nov, #27a)
+    # split("\n"), not splitlines(): that also splits on \f, \v, \x85 etc., and the rest of the line would lose its `+`
     for line in log.split("\n"):
         if line.startswith("diff --git ") or line.startswith("\0"):
             in_header, current = True, None
@@ -502,7 +488,9 @@ def _new_commits(work, start_refs, regex):
 def report(state, grants, regex=None, skip=None, base_branch=None):
     """Returns (summary lines, full report text). Empty summary when nothing was found.
 
-    `base_branch` is the branch the project says its work lands on: its new commits are named one by one."""
+    `state` is `snapshot`'s result at session start; `regex` defaults to the host hook's pattern. `base_branch`
+    is the branch the project says its work lands on: its new commits are named one by one. Never raises for
+    a git failure: it becomes a line in the report."""
     lines, summary = [], []
     regex, source = (regex, "given") if regex else host_secret_regex()
     if not regex:
@@ -577,7 +565,7 @@ def report(state, grants, regex=None, skip=None, base_branch=None):
     return summary, "\n".join(lines)
 
 
-# ---- the project's agent state (memory, instructions, settings), kept across sessions (Tim, 2 Oct) ----------
+# ---- the project's agent state (memory, instructions, settings), kept across sessions ----------------------
 STATE_NAMES = {"CLAUDE.md", "AGENTS.md", "MEMORY.md", "settings.json", "settings.local.json", "config.yml",
                "config.yaml", "models.yml", "agentbox-lockdown.yml"}
 STATE_SKIP_DIRS = {"shell-snapshots", "file-history", "sessions", "session-env", "logs", "backups", "plugins",
@@ -588,12 +576,13 @@ DIFF_LINES = 300
 
 
 # Claude reads commands, sub-agents and rules from these directories of its state; Pi and OMP read their web
-# search settings (provider keys among them, so names only) from agent/web-search.json (review 23 Nov, #16).
+# search settings (provider keys among them, so names only) from agent/web-search.json.
 STATE_DIRS = ("commands/", "agents/", "rules/")
 STATE_NAME_ONLY = {"agent/web-search.json"}
 
 
 def _state_watched(rel):
+    """Is state-relative `rel` a memory, instruction or settings file the state report watches?"""
     base = os.path.basename(rel)
     return (base in STATE_NAMES or "/memory/" in "/" + rel or (base.startswith("settings") and base.endswith(".json"))
             or (rel.startswith("agent/") and base.endswith((".md", ".yml", ".yaml")))
@@ -601,6 +590,7 @@ def _state_watched(rel):
 
 
 def _credential_like(rel):
+    """Should `rel` be reported by name only (it may hold a credential)?"""
     return rel in STATE_NAME_ONLY or any(h in rel.lower() for h in CREDENTIAL_HINTS)
 
 

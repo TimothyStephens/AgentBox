@@ -1,8 +1,7 @@
 """One live session per project, enforced by a lock file in the project's state directory.
 
-Two sessions of one project shared its agent state with no locking: Claude's `.claude.json` and settings,
-OMP's `agent/`, and the inbox, all last-writer-wins (docs/TODO.md carried this as the real fix). The lock
-makes the overlap impossible instead of warning about it.
+Two sessions of one project would share its agent state (settings, memory, inbox) last-writer-wins. See
+docs/decisions.md, "2026-10-29 (later still) — One live session per project".
 
 The file is created with `O_EXCL`, so taking it is atomic between two `ab session start`s racing, and it records who
 holds it -- the launcher's pid (with its start time, so a recycled pid cannot impersonate it) and, once the
@@ -20,6 +19,7 @@ from .fsutil import write_private
 
 
 def path(settings, project):
+    """The project's lock file path."""
     return os.path.join(settings.project_dir(project), config.LOCK_FILE)
 
 
@@ -27,8 +27,8 @@ def path(settings, project):
 def guard(settings, project):
     """An exclusive flock on `<lock>.guard` for as long as the block runs. The O_EXCL file stays the record
     of who holds the project; this only serialises the launchers that are deciding about it, so "the holder
-    is gone, clear it, take it" happens as one step (review 16 Nov, item 16). flock is released by the kernel
-    when the process dies, so a crashed launcher cannot leave it held."""
+    is gone, clear it, take it" happens as one step. flock is released by the kernel when the process dies,
+    so a crashed launcher cannot leave it held."""
     p = path(settings, project) + ".guard"
     os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
     fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -98,15 +98,15 @@ def release(settings, project, *, pid=None, session_id=None):
 
 
 def _identity(doc):
+    """What identifies a lock holder: (pid, pid start time, session)."""
     return (doc.get("pid"), doc.get("pid_start"), doc.get("session") or "")
 
 
 def force_release(settings, project, holder=None):
     """Remove the lock of a holder already judged gone. With `holder` (the record that judgement was made
     about), the file is removed only while it still records THAT holder: between the judgement and here
-    another launcher may have cleared the stale lock and taken its own, and removing that one would hand the
-    project to two sessions (review 16 Nov, item 16; `session.take_project_lock` also serialises the whole
-    judge-and-clear under a flock, this is the check that makes the window harmless if it is ever reached)."""
+    another launcher may have cleared the stale lock and taken its own (`guard` serialises this too; this
+    check is the backstop). Returns True when a file was removed."""
     if holder is not None:
         now = read(settings, project)
         if not now or now.get("unreadable") or _identity(now) != _identity(holder):

@@ -1,5 +1,5 @@
 """A registered project as a session sees it: the registry entry validated into a Project, its podman tiers,
-and clone mode's per-session clone of its root. Moved out of session.py (item 54); session re-exports it."""
+and clone mode's per-session clone of its root. session re-exports it."""
 import os
 import shutil
 import subprocess
@@ -12,6 +12,7 @@ from .errors import AgentboxError
 
 @dataclass
 class Project:
+    """A registered project after validation: real grant paths, effective settings (`eff`) and stored keys."""
     name: str
     root: str
     data_ro: list
@@ -23,7 +24,7 @@ class Project:
     mask: list = field(default_factory=list)   # the project's own masks (names and root-relative paths)
     toulmin: bool = False         # the Toulmin integration (toulmin.py): tm start/confirm/serve/end around the session
     mount: str = ""               # "checkout" | "clone" | "" (decide from toulmin and the root; see Session.mount_mode)
-    build_memory: int = 2 << 30    # bytes; the gate's per-build limit (step 5)
+    build_memory: int = 2 << 30    # bytes; the gate's per-build limit
     history_secrets_accepted: list = field(default_factory=list)
     # the accepted findings' signatures, or (from before those were recorded) their fingerprint string
     grant_exposure_accepted: object = ""
@@ -46,10 +47,12 @@ class Project:
     data_bind: str = "off"        # "on": <root>/data is live data, visible, writable, not backed up
 
     def value(self, key):
+        """The effective value of setting `key` (without its source)."""
         return self.eff[key][0]
 
 
 def _no_commas(path, what):
+    """Raise AgentboxError for a path with a comma or newline (they would break a `--mount=` argument)."""
     if "," in path or "\n" in path:
         raise AgentboxError(f"{what} {path!r}: paths with commas or newlines cannot be mounted safely")
 
@@ -101,17 +104,16 @@ def clone_root(settings, project_name, session, root):
 
 
 def protected_extra(settings):
-    """Launcher-owned paths no grant may include. The token directory is its own setting (`token_dir`), so
-    it can sit outside the config dir and was not covered by it (item 39)."""
+    """Launcher-owned paths no grant may include (the token and key directories can sit outside the config
+    dir, so they are listed on their own)."""
     from .keys import keys_dir
     return [settings.config_dir, settings.data_dir, settings.run_dir, keys_dir(settings),
             os.path.dirname(settings.token_file("claude"))]
 
 
 def _check_read_only_root(name, root, data_rw, eff):
-    """`code = ro` (docs/readonly-root-proposal.md, decided 18 Nov 2026): a writable grant inside the root would
-    be a writable hole in it, which is not built (D1: write to a data_rw grant OUTSIDE the root); and the dev
-    podman tier is refused with a read-only root (D2: it would put the gate's bind rules in play)."""
+    """`code = ro` (docs/readonly-root-proposal.md): refuse a writable grant inside the root (D1) and the dev
+    podman tier (D2). Raises AgentboxError."""
     inner = [d for d in data_rw if d == root or d.startswith(root.rstrip("/") + "/")]
     if inner:
         raise AgentboxError(f"project {name}: the project root is read-only (code = ro), so a writable data_rw "
@@ -123,11 +125,11 @@ def _check_read_only_root(name, root, data_rw, eff):
 
 
 def load_project(settings, name):
+    """The registered project `name`, validated exactly as `ab project set` validates before saving, with its
+    grants resolved and checked. Raises AgentboxError for an unknown name or anything invalid."""
     reg = registry.load(settings.registry_path)
     if name not in reg:
         raise AgentboxError(f"no project named {name!r}; add it with `ab project add`")
-    # Exactly what `ab project set` validates before saving (audit F11): unknown keys and every stored
-    # value, through the settings table's own validators.
     p = projectkeys.validate_entry(name, reg[name], settings=settings)
     eff = presets.effective(name, p, presets.load_presets(settings.presets_dir))
     kw = dict(home=HOME, extra_protected=protected_extra(settings))
@@ -136,7 +138,7 @@ def load_project(settings, name):
     data_rw = [paths.check_grant(d, kind="data_rw", **kw) for d in p.get("data_rw", [])]
     for g in [root] + data_ro + data_rw:
         _no_commas(g, "grant")
-    # A hand-written overlap is caught here too, not only where it was registered (audit F3).
+    # A hand-written overlap is caught here too, not only where it was registered.
     paths.check_overlaps(name, {"root": root, "data_ro": data_ro, "data_rw": data_rw}, reg)
     if eff["code"][0] == "ro":
         _check_read_only_root(name, root, data_rw, eff)
@@ -168,8 +170,8 @@ def load_project(settings, name):
                    deploy_external=list(p.get("deploy_external", [])),
                    deploy_adopted=list(p.get("deploy_adopted", [])),
                    data_env=data_env, data_bind=data_bind,
-                   # Explicit only when it names a DIFFERENT stack (audit F-4): storing the value the
-                   # project would have had anyway waived the ownership check while changing nothing.
+                   # Explicit only when it names a DIFFERENT stack: storing the default must not waive the
+                   # ownership check.
                    compose_project_explicit=bool(p.get("compose_project")
                                                  and p["compose_project"] != name))
 
@@ -194,9 +196,10 @@ def trust_warnings(name, root, data_env, data_bind):
 
 
 def check_trust(name, root, eff, *, data_env="off", data_bind="off", mount="", toulmin=False, mask=()):
-    """Refuse a trusted opt-out (`data_env`, `data_bind`; decisions.md, 19 Nov 2026) where it cannot mean what
-    it says. A ceiling preset (lockdown: an untrusted repo) is refused earlier, by presets.effective, since both
-    keys are ordered off < on. Run where the entry is saved (add/set/init) and where a session loads it."""
+    """Refuse a trusted opt-out (`data_env`, `data_bind`) where it cannot mean what it says: with a read-only
+    root or data, clone mode, or a mask over `./data`. Raises AgentboxError. (A ceiling preset is refused
+    earlier, by presets.effective.) Run where the entry is saved (add/set/init) and where a session loads it.
+    See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)"."""
     on = [k for k, v in (("data_env", data_env), ("data_bind", data_bind)) if v == "on"]
     if not on:
         return
@@ -240,4 +243,5 @@ def podman_access(project):
 
 
 def dev_tier(project):
+    """Does the project use the dev podman tier?"""
     return (project.value("podman") or {}).get("tier") == "dev"

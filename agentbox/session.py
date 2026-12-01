@@ -75,6 +75,8 @@ def git_identity(settings, agent):
 
 
 def labels_for(settings, project, session, role):
+    """The labels every container, network and volume of `session` carries: the settings labels plus session,
+    project, owner and `role`."""
     out = dict(settings.labels)
     out.update({"agentbox.session": session, "agentbox.project": project,
                 "agentbox.owner": f"{project}/{session}", "agentbox.role": role})
@@ -88,13 +90,8 @@ class Session:
     <session>-egr  isolate=strict bridge: the proxy only; its route out
     <session>-proxy squid, on both, with this session's egress mode
 
-    There is ONE kind of session. There used to be two in the code -- this base, with no network at all,
-    and a `NetSession` on top -- but `make_session` only ever returned the networked one, so the base's
-    `--network=none`, `egress = "none"`, `start_infra` no-op, `pin_args` stub and "only loopback" selftest
-    case were a path that had never run (D-E9, removed 5 Nov). A session with no network at all is a thing
-    to build deliberately, with tests, not to keep eight untested sites warm for: `analysis-offline` runs
-    `locked` egress, through the proxy, and is not a user of it. decisions.md says why that was a decision
-    rather than a cleanup.
+    There is ONE kind of session. See docs/decisions.md, "5 November 2026 -- D-E9: there is one kind of
+    session".
     """
 
     def __init__(self, settings, agent, project, *, podman=None, warn=None, no_profile=False):
@@ -128,6 +125,8 @@ class Session:
 
     # ---- naming -----------------------------------------------------------------
     def reserve_name(self):
+        """Pick the first free `<prefix><agent>-<project>-<n>` and claim it by creating its run dir. Sets and
+        returns `self.name`; raises AgentboxError when none is free."""
         base = f"{self.settings.name_prefix}{self.adapter.name}-{self.project.name}-"
         os.makedirs(os.path.join(self.settings.run_dir, "sessions"), mode=0o700, exist_ok=True)
         taken = set(self.podman.ids("container", {"agentbox.project": self.project.name, **self.settings.labels}))
@@ -173,15 +172,9 @@ class Session:
     def _resolve_image(self):
         """(image to run, note to report or "").
 
-        A user image layer is built on top of the harness image and is profile content like a skill is, so
-        `--no-profile` selects the harness image: "no profile" that still ran the user's own build of the
-        agent would be a lie.
-
-        With the profile on, the layer is used only when one is built on EXACTLY this harness image from
-        exactly this Containerfile (`profile.user_image_ref` keys the tag on both). When the harness image
-        has moved on, nothing is tagged under the new key, and the session runs the plain harness image and
-        says so -- it never runs a layer built on an older harness, which is the one thing a layer cannot be
-        trusted to still fit."""
+        The user layer is profile content, so with the profile off this is the harness image. With it on, the
+        layer is used only when one is built on EXACTLY this harness image from exactly this Containerfile
+        (`profile.user_image_ref`); otherwise the harness image runs and the note says why."""
         off, _why = self.profile_off
         if off:
             return self.adapter.image, ""
@@ -193,16 +186,13 @@ class Session:
         ref = profile.user_image_ref(self.adapter.name, harness_id, recipe)
         if self.podman.image_exists(ref):
             return ref, ""
-        # "Out of date" is only true of a layer that EXISTS and no longer matches. A Containerfile that has
-        # never been built is a different thing to say, and saying the wrong one sends the reader looking
-        # for an image that was never there (seen in `ab project selftest` output, 4 Nov).
+        # "Out of date" only for a layer that exists; a never-built Containerfile gets its own message.
         if userimage.any_built(self.podman, self.adapter.name):
             return (self.adapter.image,
                     f"personal layer out of date: `ab image build {self.adapter.name}`. "
                     f"This session runs {self.adapter.image} instead -- a layer built on an older harness "
                     f"image is never run.")
-        # The SOURCE path, not the snapshot's: the snapshot is an internal copy, and the file the reader
-        # has to go and look at (or delete) is the one in the profile.
+        # The SOURCE path, not the snapshot's: that is the file the reader can edit or delete.
         own = os.path.join(self.settings.profile_src(self.adapter.name), profile.CONTAINERFILE)
         return (self.adapter.image,
                 f"{own} describes a personal image layer, but none has been built: "
@@ -211,7 +201,7 @@ class Session:
     @property
     def state_dir(self):
         """The project's agent state (memory, settings, transcripts), kept across sessions. Lockdown sessions
-        start from empty state every time: theirs is per session and removed at teardown (Tim, 2 Oct)."""
+        start from empty state every time: theirs is per session and removed at teardown."""
         if self.project.preset == "lockdown" and self.name:
             return os.path.join(ephemeral_state(self.settings, self.name), self.adapter.name)
         return self.settings.state_dir(self.project.name, self.adapter.name)
@@ -223,7 +213,7 @@ class Session:
         contract's default), checkout for everything else (non-git roots, projects without the integration)."""
         p = self.project
         if p.value("code") == "ro":
-            return "checkout"          # a clone isolates writes, and a read-only root makes none (D5, 18 Nov)
+            return "checkout"          # a clone isolates writes, and a read-only root makes none (D5)
         return mount_mode_of(p.root, p.mount, p.toulmin)
 
     @property
@@ -235,6 +225,7 @@ class Session:
 
     @property
     def read_only_root(self):
+        """Is the project root mounted read-only (code = ro)?"""
         return self.project.value("code") == "ro"
 
     def ro_roots(self):
@@ -249,6 +240,7 @@ class Session:
 
     @property
     def token_file(self):
+        """The host file holding the agent's token, or None for an agent that takes none."""
         return self.settings.token_file(self.adapter.name) if self.adapter.token_env else None
 
     # ---- host-side preparation ------------------------------------------------------
@@ -280,9 +272,8 @@ class Session:
     def prepare(self, *, do_backup=True):
         """Everything before the agent container: checks, the run dir, the backup, the infra's config. A
         SIGTERM or SIGHUP (the terminal closed) during it raises KeyboardInterrupt, as Ctrl-C does, so the
-        teardown below runs: without this the default action killed the launcher mid-prepare and left the
-        run dir and anything started for `ab session gc` (review 21 Nov, #27d). `_guarded` takes over for
-        the run itself."""
+        teardown below runs instead of the launcher dying mid-prepare. `_guarded` takes over for the run
+        itself. Raises AgentboxError for anything that refuses the session."""
         def stop(signum, frame):
             raise KeyboardInterrupt
         main = threading.current_thread() is threading.main_thread()      # signal.signal works only there
@@ -307,8 +298,7 @@ class Session:
         if p.data_env == "on":            # the root's env files are shown anyway: their names expose nothing more
             found = without_real_env(found, p.root, p.data_rw + p.data_ro)
             accepted = without_real_env(accepted, p.root, p.data_rw + p.data_ro)
-        # The whole found set, not just the additions (audit F-11): a name that left the history means the
-        # acknowledgement no longer describes it, and `ab project show` was still listing it to rotate.
+        # The whole found set, not just the additions: a name that left the history also stales the acknowledgement.
         new = found if grantcheck.fingerprint(found) != grantcheck.fingerprint(accepted) else []
         if new:
             raise AgentboxError(history_secrets_message(p.name, new, accepted))
@@ -322,10 +312,7 @@ class Session:
         try:
             self._prepare_reserved(do_backup)
         except BaseException as e:
-            # nothing is running yet; remove the run dir it reserved -- with the signals held off, as
-            # _guarded does, so a second Ctrl-C cannot cut the teardown short and strand a sidecar (item 36).
-            # Ctrl-C, SIGTERM and SIGHUP (prepare() turns both into KeyboardInterrupt) end it as a signal, as
-            # _guarded says, not as an error: Toulmin got "error" for a session stopped mid-prepare (review 23 Nov).
+            # Shielded, so a second Ctrl-C cannot cut the teardown short; a signal ends it as "signal", not "error".
             self._teardown_shielded("signal" if isinstance(e, KeyboardInterrupt) else "error")
             raise
 
@@ -333,6 +320,7 @@ class Session:
 
     @property
     def mask_file(self):
+        """The session's empty read-only file that every file mask binds; None before the name is reserved."""
         return os.path.join(self.settings.session_run_dir(self.name), "mask-empty") if self.name else None
 
     def _prepare_reserved(self, do_backup):
@@ -344,15 +332,15 @@ class Session:
             self.warn(f"agentbox: {p.name}: the project root is read-only (code = ro), so clone mode is not "
                       "used: there is nothing for a clone to isolate. The checkout is mounted read-only")
         if mode == "clone" and dev_tier(p):
-            # The gate resolves the agent's bind sources on the host, where the owner's path IS the owner's
-            # checkout: it would have to translate every path into the clone. Not built (decisions.md, 10 Nov).
+            # The gate would have to translate every bind source into the clone. See docs/decisions.md,
+            # "2026-11-10 · Toulmin integration (gate B) and clone mode, on branch toulmin-gate-b".
             raise AgentboxError(f"project {p.name}: mount = clone with the dev podman tier is not built; use "
                                 "`--podman none` (or observe) with clone mode, or mount = checkout")
         if p.toulmin:
             with self._step("toulmin", "starting the toulmin session"):
                 self.toulmin = toulmin.start(self.settings)  # before anything else of the session's (contract 1.5)
-            # recorded at once: a clone_root that fails next must still reach `tm session end` in teardown,
-            # which knows only session.json (review 16 Nov, item 18)
+            # recorded at once: if clone_root fails next, teardown (which knows only session.json) must still
+            # reach `tm session end`
             self._write_meta()
         if mode == "clone":
             with self._step("clone", f"making this session's clone of {p.root}"):
@@ -546,19 +534,20 @@ class Session:
         """Where this session puts what it wants to keep: read-write, never loaded.
 
         Per project and persistent -- except under `lockdown`, where it sits inside the session's own
-        ephemeral state and goes with it at teardown. Lockdown keeps nothing by design (decisions.md,
-        2 Oct), and a review queue that outlived the session would be the single exception to that; the
-        agent is told, so it does not write a skill believing it will be kept."""
+        ephemeral state and goes with it at teardown (lockdown keeps nothing; the agent is told). See
+        docs/decisions.md, "2026-10-29 — The host-owned agent profile, and the inbox"."""
         if self.inbox_is_ephemeral:
             return os.path.join(self.state_dir, "inbox")
         return self.settings.inbox_dir(self.project.name, self.adapter.name)
 
     @property
     def inbox_is_ephemeral(self):
+        """Is this session's inbox deleted at teardown (lockdown)?"""
         return self.project.preset == "lockdown" and bool(self.name)
 
     @property
     def inbox_mount(self):
+        """The container path the inbox is mounted at ("" for an agent without one)."""
         return self.adapter.inbox_mount
 
     def _add_profile_mounts(self, notes):
@@ -616,15 +605,9 @@ class Session:
     def _own_mount_point(self, src, dst):
         """Create the mount point for a profile mount ourselves, if it falls inside the per-project state.
 
-        A bind whose destination does not exist gets its mount point created by the container RUNTIME, in
-        the middle of the state dir, with whatever owner and mode the runtime chooses. Two things went wrong
-        because of that: the end-of-session state scan took its baseline before those files existed and
-        reported them as changes afterwards (`CLAUDE.md` on every session, found by `make claude-live`), and
-        the next session's migration had to judge a file it had not written and might not be able to read.
-
-        So the launcher makes them, before the scan baseline is taken: an empty file for a file mount, an
-        empty directory for a directory one. OMP has always done this for its own file mounts
-        (`omp._prepare_file`); the profile's were the ones that did not."""
+        Otherwise the container runtime would create it, with its own owner and mode, after the scan baseline
+        was taken, and the scan would report it as the session's change. An empty file for a file mount, an
+        empty directory for a directory one; before the baseline."""
         host = self.host_state_path(dst)
         if not host:
             return                     # not a path that mirrors the state dir: not ours to make
@@ -670,12 +653,14 @@ class Session:
 
     @property
     def model_domains(self):
+        """The model API domains the proxy allows: the adapter's plus the session setup's."""
         return sorted(set(self.adapter.model_domains) | set(self.setup.model_domains))
 
     def _check_live_stack_is_ours(self):
         """The observed stack defaults to the project's name, so a project that happens to share a name with
         another stack on the host would observe it. Unless compose_project is set explicitly, every container
-        of that compose project must have been brought up from inside the project root (review 2026-10-01 #7)."""
+        of that compose project must have been brought up from inside the project root (or by `ab deploy`
+        from the project's deploy copy). Raises AgentboxError otherwise, or when podman cannot be asked."""
         p = self.project
         try:
             containers = self.podman.containers_json({sockguard.COMPOSE_LABEL: p.compose_project})
@@ -700,11 +685,12 @@ class Session:
                     "should be observed anyway, set compose_project explicitly (`--compose-project`)")
 
     def log_path(self, kind):
+        """Where this session's `kind` log is kept after it ends (lifecycle.log_path)."""
         return log_path(self.settings, self.name, self.started, kind)
 
     def _write_scan_state(self):
         """The end-of-session scan's starting point, kept in the run dir so every teardown (the launcher's,
-        `ab session kill`, `ab session gc`) can report (review 2026-10-01 step 5C, M2)."""
+        `ab session kill`, `ab session gc`) can report."""
         p = self.project
         grants = self.writable_grants()
         skip = {g: mounts._rel_skips(self.root_src, g, p.mask_skip) for g in grants}
@@ -748,14 +734,14 @@ class Session:
                 "preset_egress": self.project.value("egress"), "root": self.project.root,
                 "mount": self.mount_mode, "clone": self.clone,
                 "data_env": self.project.data_env, "data_bind": self.project.data_bind,
-                # never the token (item 35): teardown needs tm, session and project_root, and the token's one
-                # copy on disk is the 0600 file toulmin.write_token makes for the container
+                # never the token: its one copy on disk is the 0600 file toulmin.write_token makes
                 "toulmin": ({k: v for k, v in self.toulmin.items() if k != "token"} if self.toulmin else None)}
         path = os.path.join(self.settings.session_run_dir(self.name), "session.json")
         write_private(path, json.dumps(meta))
 
     # ---- the agent container ------------------------------------------------------------
     def allowed_mount_srcs(self, extra=()):
+        """Every host path the hardening audit lets this session's container bind, plus `extra`."""
         p = self.project
         out = [p.root, self.root_src] + p.data_ro + p.data_rw + [self.state_dir, self.settings.session_run_dir(self.name)]
         out += [os.path.realpath(src) for src, _dst, _ro in self.session_mounts]
@@ -782,13 +768,8 @@ class Session:
             opts.append("--tty")
         opts += hardening.fixed_flags(s, cgroup_parent=s.cgroup_parent)
         opts.append(f"--tmpfs={HOME}:rw,nosuid,nodev,mode=0700,U,notmpcopyup")
-        # AGENTBOX_SESSION says "you are inside a session, and which one". A host-only script -- a profile
-        # repo's build.sh that deploys or installs, anything that assumes it can reach the LAN or write
-        # outside a grant -- can refuse in one line instead of failing halfway through. The id is already a
-        # container label and is in the scan state and the inbox provenance; this just lets the session
-        # itself see it. First in the dict, so an adapter or the launcher can still override it.
-        # AGENTBOX_AGENT names the harness, for anything on the host that reads a sandbox's environment
-        # (Toulmin labels owner actions "possibly agent-issued" on these two; contract 1.4).
+        # AGENTBOX_SESSION lets a host-only script refuse to run in a session; AGENTBOX_AGENT names the harness
+        # (Toulmin contract 1.4). First in the dict, so an adapter or the launcher can still override them.
         env = {"AGENTBOX_SESSION": self.name or "", "AGENTBOX_AGENT": a.name, "HOME": HOME,
                **git_identity(s, a.name), **a.env, **self.setup.env, **self.env}
         if tty and os.environ.get("TERM"):
@@ -798,7 +779,7 @@ class Session:
         opts += self.network_args()
         under = self._dir_covers()
         opts += [m.podman_arg(mask_file=self.mask_file) for m in self.plan.mounts
-                 if not any(m.dst.startswith(c.rstrip("/") + "/") for c in under)]     # N2: nothing inside a cover
+                 if not any(m.dst.startswith(c.rstrip("/") + "/") for c in under)]     # nothing inside a cover
         opts += self.pin_args()
         if a.state_mount:
             opts.append(f"--mount=type=bind,src={self.state_dir},dst={a.state_mount}")
@@ -845,6 +826,7 @@ class Session:
 
     @property
     def gate_socket(self):
+        """The host path of the gate's socket (the dev tier's podman API for the agent)."""
         return os.path.join(self.settings.session_run_dir(self.name), "gate", "podman.sock")
 
     def wrapper(self):
@@ -869,17 +851,14 @@ class Session:
         return ([self.token_file] if self.token_file else []) + [self.setup.keys[k] for k in sorted(self.setup.keys)]
 
     def agent_command(self, shell=False, extra=()):
+        """The command run in the container: the agent's CLI (or `bash` with `shell`), then `extra`."""
         if shell:
             return ["bash"] + list(extra)
         return self.adapter.agent_argv(self.project.value("approvals")) + list(extra)
 
     def image_labels(self):
-        """The labels of the image this session will run, or {} when they cannot be read.
-
-        Deliberately NOT cached. It is read twice per session (the CLI-version line in the log, and the
-        plugin tree's staleness check), so a cache saves one `podman image inspect` and costs the ability
-        to ask twice and get the truth twice -- which a test that walks three image states on one session
-        does, and which is the kind of thing a cache quietly breaks. Read as JSON, never a Go template."""
+        """The labels of the image this session will run, or {} when they cannot be read. Not cached: each
+        call asks podman again."""
         try:
             return userimage.image_labels(self.podman.image_json(self.image))
         except AgentboxError:
@@ -888,11 +867,7 @@ class Session:
     def agent_cli_version(self):
         """The agent CLI version baked into the image this session runs, from the `agentbox.cli-version`
         label that `make <agent>-image` records. None if the image predates the label (rebuild to get it),
-        or cannot be read at all -- this reports, it does not decide anything.
-
-        Read as JSON, the same way `ab image build` reads the same label, so the two cannot come to
-        disagree about where the pin lives. It was a Go template, which is the habit `podman network ls`
-        taught this project to drop."""
+        or cannot be read at all -- this reports, it does not decide anything."""
         v = (self.image_labels().get("agentbox.cli-version") or "").strip()
         return v if v and v not in ("<no value>", "unknown") else None
 
@@ -933,6 +908,8 @@ class Session:
             self._teardown_shielded(reason, old)     # ignores the signals first, then puts the caller's back
 
     def run_interactive(self, command, tty):
+        """Start the infrastructure and run `command` in the agent container on the terminal; tear down after.
+        Returns the exit code. Ctrl-C goes to the agent."""
         def body():
             self.start_infra()
             argv = self.run_args(command, interactive=True, tty=tty)
@@ -941,6 +918,8 @@ class Session:
         return self._guarded(body, agent_owns_ctrl_c=True)   # Ctrl-C belongs to the agent
 
     def run_captured(self, command, stdin="", timeout=600, before=None):
+        """Like run_interactive, with `stdin` fed in and the output captured (`before` runs after the infra
+        starts). Returns the CompletedProcess."""
         def body():
             self.start_infra()
             if before:
@@ -954,7 +933,7 @@ class Session:
 
     def _dir_covers(self):
         """Directory covers (empty tmpfs): the plan's mask dirs and the adapter's project covers that are dirs.
-        Nothing is mounted, pinned or listed beneath one (audit 6 Oct, N2)."""
+        Nothing is mounted, pinned or listed beneath one."""
         out = [m.dst for m in (self.plan.mounts if self.plan else []) if m.kind == "tmpfs"]
         out += [p for p in self.setup.project_covers if os.path.isdir(p) and not os.path.islink(p)]
         return [os.path.realpath(d) for d in out]
@@ -976,6 +955,8 @@ class Session:
         return [f"--network={self.int_net}"]
 
     def squid_conf(self, dns=None):
+        """The proxy's squid.conf for this session's egress mode. Raises AgentboxError when the host's own
+        addresses cannot be told (the proxy must refuse them)."""
         s = self.settings
         addrs = sorted(set(s.host_addrs) | set(egress.host_addresses()))
         if not addrs:
@@ -994,6 +975,7 @@ class Session:
                               self.proxy_name, conf_path=conf_path, networks=[self.egr_net, self.int_net])
 
     def start_infra(self):
+        """Create the networks, start the proxy and, for a podman tier, the podman service, sockguard and gate."""
         with self._step("infra", "starting the session's network, proxy and sidecars"):
             self._start_infra()
 
@@ -1044,13 +1026,14 @@ class Session:
 
     @property
     def bind_roots(self):
+        """Every grant: the directories a dev container may bind from."""
         p = self.project
         return [p.root] + list(p.data_rw) + list(p.data_ro)
 
     def pin_args(self):
         """Every directory between a grant root and a cover, bound onto itself in the agent's container, so it
         is a mount point and cannot be renamed (EBUSY): renaming a cover's parent would otherwise move the real
-        covered file to a path the gate's covered list does not name (audit 5 Oct, H1). Read-only under a
+        covered file to a path the gate's covered list does not name. Read-only under a
         read-only grant. A rename across one of these boundaries now fails with EXDEV (`git mv` between such
         directories; `mv` falls back to copy and delete)."""
         if not self.podman_dev:
@@ -1066,7 +1049,7 @@ class Session:
             root = max(holders, key=len)
             d = os.path.dirname(c)
             while d != root and d.startswith(root + "/"):
-                if not any(inside(d, x) for x in covered):   # N2
+                if not any(inside(d, x) for x in covered):   # nothing inside a cover
                     pins[d] = root in ro_roots
                 d = os.path.dirname(d)
         return [f"--mount=type=bind,src={d},dst={d}" + (",ro" if ro else "")
@@ -1083,9 +1066,8 @@ class Session:
         """{covered path: [st_dev, st_ino]} at session start; the gate refuses binds if one changes (a cover
         moved or was replaced).
 
-        A cover left out of this map is one the gate's rename detection no longer applies to, so an identity
-        that cannot be read refuses the session rather than being skipped (audit F-2/F-10 sweep). A path that
-        does not exist has no identity to pin and nothing to rename."""
+        An identity that cannot be read raises AgentboxError rather than being skipped: the gate's rename
+        detection would not cover it. A path that does not exist is left out."""
         out = {}
         for c in self.covered_paths():
             try:
@@ -1099,13 +1081,13 @@ class Session:
         return out
 
     def covered_paths(self):
-        """Host paths the agent's own container masks or covers read-only, as real paths (crit 5 Oct): secret
+        """Host paths the agent's own container masks or covers read-only, as real paths: secret
         masks and mask dirs, the dev-swap `.env` (the real file behind the swap), `.git/hooks`/`config`/
         `config.worktree`, compose-file covers and the adapter's project covers. The gate refuses a spawned
         container's bind that resolves onto, under, or over any of these, since those in-container mounts do
         not exist in a container the agent starts. A read-only bind whose destination is itself a grant (a
         data_ro grant) is not a cover: the agent may read it, and the gate keeps it read-only in spawned
-        containers (`ro_roots`, audit 5 Oct H3)."""
+        containers (`ro_roots`)."""
         covered = self._plan_covered()
         for p in self.setup.project_covers:
             covered.add(os.path.realpath(p))
@@ -1119,7 +1101,7 @@ class Session:
         so a cover added in one place cannot be missed by the other. `covered_paths()` adds the adapter's
         project covers on top (known only after setup).
 
-        NOT what the grant scan may treat as covered: a read-only cover is readable (audit F-6). The scan
+        NOT what the grant scan may treat as covered: a read-only cover is readable. The scan
         uses `mounts.hidden`, through `grantcheck.preflight`."""
         if not self.plan:
             return set()
@@ -1164,7 +1146,7 @@ class Session:
 
     def build_network(self):
         """(proxy env by the proxy's IP, [DNS servers]) for builds: their RUN steps join the holder's network
-        namespace but get their own resolv.conf, where container names do not resolve (trial, 2 Oct). podman's
+        namespace but get their own resolv.conf, where container names do not resolve. podman's
         DNS for the session network answers on the network's gateway."""
         p = self.podman.run(["inspect", self.proxy_name, "--format", "{{json .NetworkSettings.Networks}}"],
                             check=False)
@@ -1183,6 +1165,7 @@ class Session:
                 "no_proxy": no_proxy, "NO_PROXY": no_proxy}, dns
 
     def gate_config(self, service, proxy_env):
+        """The gate's configuration (written as gate.json): sockets, labels, covers, limits and build settings."""
         s = self.settings
         svc = s.service_dir(self.name)
         build_env, build_dns = self.build_network()
@@ -1253,6 +1236,7 @@ class Session:
         raise AgentboxError(f"egress proxy not ready after {self.settings.ready_timeout}s")
 
     def add_network_cases(self, builder):
+        """Add the selftest's network cases for this session's egress mode to `builder`."""
         from .selftest import runner
         s = self.settings
         runner.network_cases(builder, self.egress, model=(s.model_host, s.model_port),
@@ -1260,11 +1244,11 @@ class Session:
                              extra_domains=self.project.extra_domains)
 
     def teardown(self, exit_reason="error"):
+        """Remove everything of this session (lifecycle.teardown); `exit_reason` goes to Toulmin."""
         if not self.name:
             return
         teardown(self.settings, self.podman, self.name, warn=self.warn, exit_reason=exit_reason)
-        # the module teardown -> sockguard.stop_service reaps our service and gate Popen handles as well as
-        # killing by PID; this poll is a harmless belt-and-braces.
+        # stop_service already reaped these; polling again is harmless.
         for proc in (self._service_proc, self._gate_proc, self._serve_proc):
             if proc:
                 proc.poll()
@@ -1277,7 +1261,7 @@ def make_session(settings, agent, project, **kw):
 
 
 def plugin_log_line(settings, agent):
-    """The session log's record of the installed plugin tree (item 41): which install it ran with, so a
+    """The session log's record of the installed plugin tree: which install it ran with, so a
     behaviour change can be matched to an `ab profile install`. Never raises: it only reports."""
     import hashlib
     from . import installer                  # installer imports this module

@@ -1,12 +1,7 @@
 """The project settings table: one row per registry key, every property of that key decided in one place.
 
-Five parallel hand-maintained lists used to hold those properties -- `cli.SECURITY_OVERRIDES`,
-`cli.UNSETTABLE`, `registry.PROJECT_KEYS`, the display gating in `cli._print_effective`, and the ceiling's
-looseness orders. Five of the second audit's findings (F4, F6, F8, F10, F11) were the same bug in different
-clothes: a key missing from one of them. When one property of a key lives in five places, adding a key gets
-four of them right.
-
-So `KEYS` below is the single source, and `presets.SETTINGS`/`ALLOWED`/`LOOSENESS`,
+`KEYS` below is the single source (see docs/decisions.md, "2026-10-27 · Second preset/settings audit: one
+settings table, then F1-F11 (Tim)"), and `presets.SETTINGS`/`ALLOWED`/`LOOSENESS`,
 `registry.PROJECT_KEYS`, `cli.SETTING_FLAGS`/`SECURITY_OVERRIDES`/`UNSETTABLE`/`CLEAR_FLAGS`, the ceiling
 comparison and `ab project show`'s display all derive from it. `Key` has no defaults for the decision
 fields, so a new key is a TypeError until every column is answered:
@@ -42,16 +37,15 @@ GIT_BRANCH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
 PODMAN_TIERS = ("none", "observe", "exec", "dev")
 PODMAN_TIGHTEST = {"tier": "none"}
 
-# agentbox's own image names, which no `dev_images` pattern may match (audit F-9). The gate already refuses
-# them as build tags; an allowlist entry broad enough to cover one of these (`*`, `localhost/*`) is broad
-# enough to cover every other local image too, which is the harm dev_images exists to bound. Each agent's
-# image is checked against this list by test_projectkeys, so adding an agent cannot quietly leave it out.
+# agentbox's own image names, which no `dev_images` pattern may match: a pattern that broad covers every other
+# local image too. test_projectkeys checks each agent's image is listed.
 RESERVED_IMAGES = ("localhost/agentbox-claude:latest", "localhost/agentbox-omp:latest",
                    "localhost/agentbox-lockdown:latest", "agentbox-claude:latest", "agentbox")
 
 
 @dataclass(frozen=True)
 class Key:
+    """One row of the settings table; the module docstring describes each column."""
     name: str
     kind: str
     arity: str
@@ -76,6 +70,7 @@ class Key:
 
 
 def _key(name, **kw):
+    """A Key row; every column must be given (Key has no defaults)."""
     return Key(name=name, **kw)
 
 
@@ -96,8 +91,7 @@ KEYS = (
     _key("podman", kind="preset", arity="map", flags=("--podman",), dest="podman", validate="podman",
          values=(), security=True, clears=True, unsettable=True, display="always", inert="",
          inert_reason=""),
-    # One value: the gate refuses cap_add, devices and security options under every preset. "opt-in" was
-    # never built; a stored one is read as "refused" with a note (decision 19 Nov 2026, see _caps).
+    # One value: the gate refuses cap_add, devices and security options under every preset. See _caps.
     _key("caps", kind="preset", arity="scalar", flags=(), dest="", validate="caps",
          values=("refused",), security=True, clears=True, unsettable=True, display="always",
          inert="", inert_reason=""),
@@ -111,8 +105,7 @@ KEYS = (
     _key("data", kind="preset", arity="scalar", flags=(), dest="", validate="enum",
          values=("ro-only", "declared"), security=True, clears=True, unsettable=True, display="always",
          inert="", inert_reason=""),
-    # The project root itself: `ro` mounts it read-only (the `planner` preset; docs/readonly-root-proposal.md,
-    # decided 18 Nov 2026). Writes go to the data_rw grants, which may not lie inside a read-only root.
+    # The project root itself: `ro` mounts it read-only (the `planner` preset; docs/readonly-root-proposal.md).
     _key("code", kind="preset", arity="scalar", flags=("--code",), dest="code", validate="enum",
          values=("ro", "rw"), security=True, clears=True, unsettable=True, display="always",
          inert="", inert_reason=""),
@@ -145,65 +138,46 @@ KEYS = (
          inert="", inert_reason=""),
     _key("swap", kind="project", arity="map", flags=("--swap",), dest="swap", validate="swap", values=(),
          security=True, clears=False, unsettable=True, display="stored", inert="", inert_reason=""),
-    # The project's own masks, on top of the secret masks (decisions.md, 10 Nov 2026): a bare name (`data`)
-    # covers every file or directory of that name anywhere in the grants, as `.env` is; `./data` or
-    # `deploy/state` covers that one path under the root. A directory reads empty and read-only in the
-    # session and in every container it starts, and is left out of the pre-session backup. A property of the
-    # project's files, like mask_skip: a preset change does not clear it.
+    # The project's own masks, on top of the secret masks: a bare name anywhere, a path (`./data`) under the root
+    # only. See docs/decisions.md, "2026-11-10 · The `mask` setting: a project's own masks, on top of the secret
+    # names".
     _key("mask", kind="project", arity="list", flags=("--mask",), dest="mask", validate="mask_paths",
          values=(), security=True, clears=False, unsettable=True, display="stored", inert="",
          inert_reason=""),
-    # Toulmin integration (docs/agentbox_toulmin_integration.md): the session asks `tm` for a socket
-    # directory and a bridge, mounts both, and gives the harness an MCP entry. Security-relevant (a socket
-    # the agent talks through, a binary it runs) and posture: a preset change clears it, and False is the
-    # tightest value, so a ceiling preset (lockdown) refuses it.
+    # Toulmin integration (docs/agentbox_toulmin_integration.md): a socket the agent talks through and a binary
+    # it runs, so posture: a preset change clears it, and a ceiling preset refuses it.
     _key("toulmin", kind="project", arity="bool", flags=("--toulmin",), dest="toulmin", validate="bool",
          values=(False, True), security=True, clears=True, unsettable=True, display="stored", inert="",
          inert_reason=""),
-    # The two trusted opt-outs (decisions.md, 19 Nov 2026), for an agent the user trusts with real secrets or
-    # live data. `data_env` shows the real env files (.env, .env.*, *.env) of the project root instead of the
-    # masks and the dev swap; `data_bind` leaves `<root>/data` visible, writable, out of the backup and out of
-    # grantcheck's live-data refusals. Posture, so a preset change clears them; off is the tightest value, so a
-    # ceiling preset (lockdown) refuses them. The other refusals are project.check_trust.
+    # The two trusted opt-outs; their other refusals are project.check_trust. See docs/decisions.md, "19 Nov
+    # 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)".
     _key("data_env", kind="project", arity="scalar", flags=("--data-env",), dest="data_env", validate="enum",
          values=("off", "on"), security=True, clears=True, unsettable=True, display="always", inert="",
          inert_reason=""),
     _key("data_bind", kind="project", arity="scalar", flags=("--data-bind",), dest="data_bind", validate="enum",
          values=("off", "on"), security=True, clears=True, unsettable=True, display="always", inert="",
          inert_reason=""),
-    # How the root reaches the session: `checkout` binds the owner's working tree (the default), `clone`
-    # binds a fresh clone on branch agentbox/<session> at the owner's path and never mounts the checkout
-    # (the default when toulmin is on and the root is a git repository). No looseness order: a hand-set
-    # `checkout` under a ceiling preset is not a loosening, it is the mode every project had.
+    # How the root reaches the session: `checkout` binds the owner's working tree, `clone` a fresh clone on
+    # branch agentbox/<session> at the owner's path. No looseness order: neither is looser than the other.
     _key("mount", kind="project", arity="scalar", flags=("--mount",), dest="mount", validate="mount_mode",
          values=(), security=True, clears=False, unsettable=True, display="stored", inert="",
          inert_reason=""),
-    # A reviewer project (review.py; decisions.md, 11 Nov 2026): this project's root is a clone of the named
-    # builder's repository, which `ab project sync` brings up to date and hands the reviews back from. NOT
-    # security-relevant: it grants nothing inside a session (the clone is an ordinary root that overlaps
-    # nothing); it only tells the host-side sync where to fetch from and copy to.
+    # A reviewer project (review.py): its root is a clone of the named builder's repository. NOT security-
+    # relevant: it grants nothing inside a session, it only tells the host-side sync where to fetch from.
     _key("reviews", kind="project", arity="scalar", flags=("--reviews",), dest="reviews",
          validate="project_name", values=(), security=False, clears=False, unsettable=True,
          display="stored", inert="", inert_reason=""),
-    # The branch the project's work lands on, so the end-of-session scan can name that branch's new
-    # commits one by one instead of reporting a count. NOT security-relevant: it changes what the scan
-    # REPORTS and grants nothing, so a ceiling preset must not refuse it.
-    #
-    # agentbox does not own the value. MAGS-CodeDev has its own `settings.base_branch` (its
-    # config.template.yaml), and a project using it sets this to the same name -- one value in two places,
-    # both of them the user's. Reading MAGS's config to find it would couple agentbox to another tool's
-    # file format for a string the user can simply state.
+    # The branch the work lands on, so the scan can name its new commits. NOT security-relevant: it only
+    # changes what the scan reports. See docs/decisions.md, "4 November 2026 -- `base_branch` is a project key,
+    # and agentbox does not own the value".
     _key("base_branch", kind="project", arity="scalar", flags=("--base-branch",), dest="base_branch",
          validate="git_branch", values=(), security=False, clears=False, unsettable=True,
          display="stored", inert="", inert_reason=""),
     _key("build_memory", kind="project", arity="scalar", flags=("--build-memory",), dest="build_memory",
          validate="size", values=(), security=False, clears=False, unsettable=True, display="always",
          inert="not_dev_tier", inert_reason="only the dev tier builds"),
-    # Whether the host-owned profile is loaded at all (`ab session start --no-profile` turns it off for one run).
-    # NOT security-relevant: the profile is host-owned and trusted by design, and "off" loads strictly less
-    # -- so the ceiling must not refuse `profile = "on"` under lockdown, where the profile has always
-    # loaded. `values` is spelled out for the enum check; `security=False` is what keeps it out of the
-    # ceiling comparison (presets.ORDERED_NON_SETTINGS).
+    # Whether the host-owned profile is loaded at all. NOT security-relevant (the profile is trusted), so the
+    # ceiling does not compare it; `values` is only for the enum check.
     _key("profile", kind="project", arity="scalar", flags=("--profile",), dest="profile", validate="enum",
          values=("off", "on"), security=False, clears=False, unsettable=True, display="always", inert="",
          inert_reason=""),
@@ -222,7 +196,7 @@ KEYS = (
     _key("deploy_files", kind="project", arity="list", flags=("--deploy-file",), dest="deploy_file",
          validate="rel_files", values=(), security=True, clears=False, unsettable=True, display="stored",
          inert="", inert_reason=""),
-    # The compose file, root-relative, when it is not at the root (Tim's stacks keep it in deploy/, 18 Nov).
+    # The compose file, root-relative, when it is not at the root.
     _key("deploy_compose", kind="project", arity="scalar", flags=("--deploy-compose",), dest="deploy_compose",
          validate="rel_file", values=(), security=True, clears=False, unsettable=True, display="stored",
          inert="", inert_reason=""),
@@ -233,7 +207,7 @@ KEYS = (
     # --- acknowledgements: written by their own commands, never cleared by a preset change ---
     # Volumes of a stack run by hand before `ab deploy` (no deploy labels, which podman cannot add to an
     # existing volume), adopted by name with `ab deploy <p> --adopt-volumes` after the user confirms; the deploy
-    # gate then accepts exactly these, as it accepts deploy_external (Tim, 17 Nov).
+    # gate then accepts exactly these, as it accepts deploy_external.
     _key("deploy_adopted", kind="ack", arity="list", flags=(), dest="", validate="external_names",
          values=(), security=True, clears=False, unsettable=True, display="stored", inert="",
          inert_reason=""),
@@ -247,7 +221,7 @@ KEYS = (
 
 BY_NAME = {k.name: k for k in KEYS}
 
-# --- the views that used to be hand-maintained lists ---
+# --- views derived from the table ---
 PROJECT_KEYS = frozenset(BY_NAME)
 PRESET_SETTINGS = tuple(k.name for k in KEYS if k.kind == "preset")
 ALLOWED = {k.name: k.values for k in KEYS if k.kind == "preset" and k.values}
@@ -259,15 +233,9 @@ CLEAR_FLAGS = {f"clear_{k.name}": k.name for k in KEYS if k.arity == "list" and 
 
 
 def podman_capabilities(value):
-    """What a `podman` setting actually grants, as a set (audit F-3).
-
-    This was ranked `none < observe < dev < exec`, so a ceiling of `{tier = "dev"}` ALLOWED an override of
-    `{tier = "observe"}`. But the two are not degrees of one thing: `observe` reads the LIVE host stack
-    (another project's running containers), while `dev` runs a stack of the agent's OWN inside the sandbox.
-    Neither contains the other, so they are compared as sets and "looser" means "not a subset".
-
-    `live-exec` has no spelling that validates (`_podman` refuses exec), but it is named here so the
-    comparison stays right if it is ever built."""
+    """What a `podman` setting actually grants, as a set. `observe` (the live host stack) and `dev` (the
+    agent's own stack) are not degrees of one thing, so they compare as sets: "looser" means "not a subset".
+    `live-exec` cannot be stored today but is named so the comparison stays right if it is built."""
     value = value or {}
     out = set()
     for spelling in (value.get("tier", "none"), value.get("live")):
@@ -290,6 +258,7 @@ GRANT_KEYS = ("root", "data_ro", "data_rw")
 
 
 def _covers(parent, child):
+    """Is `child` at or under `parent`?"""
     return inside(child, parent)
 
 
@@ -309,7 +278,7 @@ def loosenings(before_eff, after_eff, before_entry, after_entry):
     """Every security-relevant thing this edit would grant that the project does not already have, as short
     descriptions. Empty means the edit grants nothing new — a tightening or a no-op — which is what lets
     `ab project set` proceed while a grant-exposure acknowledgement is stale: making a project safer must
-    never be gated on an acknowledgement (audit F-5).
+    never be gated on an acknowledgement.
 
     Conservative by construction, so "empty" can be trusted:
       * a key with a looseness order is compared on it (`is_looser`);
@@ -325,10 +294,8 @@ def loosenings(before_eff, after_eff, before_entry, after_entry):
         if k.name in before_eff and k.name in after_eff:
             old, new = before_eff[k.name][0], after_eff[k.name][0]
         else:
-            # observe_logs, compose_project, dev_images, mask_skip and swap are not resolvable from a preset,
-            # so they are absent from the effective dict: their stored value IS the whole truth, and an
-            # absent one means the key's tightest (False for observe_logs). Comparing only the effective
-            # dict skipped them, which let `--observe-logs` count as granting nothing new.
+            # Not resolvable from a preset, so absent from the effective dict: the stored value (or the
+            # key's tightest) is the whole truth.
             old = before_entry.get(k.name, k.tightest)
             new = after_entry.get(k.name, k.tightest)
         if old == new:
@@ -345,7 +312,7 @@ def loosenings(before_eff, after_eff, before_entry, after_entry):
 
 
 def change_label(name, old, new):
-    """"loosened" / "tightened" / "" for a value replaced by a preset change (audit F7)."""
+    """"loosened" / "tightened" / "" for a value replaced by a preset change."""
     if is_looser(name, new, old):
         return "loosened"
     if is_looser(name, old, new):
@@ -372,7 +339,7 @@ def posture(project):
 
 def inert_reason(name, ctx):
     """Why this key has no effect right now, or "" when it does have an effect. A stored setting is shown
-    either way (audit F8): hiding it made a waived check or a dead allowlist invisible."""
+    either way: hiding it would make a waived check or a dead allowlist invisible."""
     key = BY_NAME[name]
     if key.inert and INERT_WHEN[key.inert](ctx):
         return key.inert_reason
@@ -393,10 +360,9 @@ _CAPS_NOTED = set()
 
 
 def _caps(name, where, value, **_kw):
-    """`caps` has one value, "refused". The old presets build, pods and build-open said "opt-in", which was
-    never built (the gate refused capabilities, devices and security options under every preset), so a
-    registry entry or preset file may still hold it: read it as "refused", with a one-line note, rather than
-    stop that project or every preset from loading. There is no CLI flag for caps, so no new one is written."""
+    """`caps` has one value, "refused". A stored "opt-in" (never built) is read as "refused" with a one-line
+    note on stderr. See docs/decisions.md, "19 Nov 2026: `caps` has one value, "refused"; a stored "opt-in" is
+    migrated, not refused"."""
     if value == "refused":
         return value
     if value == "opt-in":
@@ -485,8 +451,8 @@ def _rel_names(name, where, value, **_kw):
 def _mask_paths(name, where, value, **_kw):
     """`mask` entries. A bare name masks every file or directory of that name in every grant; `./x` or a path
     with a '/' masks exactly that path under the project root (`./` is kept: it is what says "root only").
-    Absolute paths and '..' are refused here, at store time, not at mount time (docs/agentbox-masked-paths.md
-    §4); so are the characters a mount option cannot carry."""
+    Absolute paths, '..' and characters a mount option cannot carry are refused here, at store time
+    (docs/agentbox-masked-paths.md §4)."""
     if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
         raise AgentboxError(f"{where}: {name} must be a list of names or root-relative paths")
     out = []
@@ -542,7 +508,7 @@ def _fingerprint(name, where, value, **_kw):
     return value
 
 
-# fullmatch and [0-9]: `$` let a trailing newline through, `\d` a non-ASCII digit (22 Nov 2026, review #18)
+# fullmatch and [0-9]: `$` lets a trailing newline through, `\d` a non-ASCII digit
 IPV4 = re.compile(r"([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})")
 EXTERNAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
@@ -601,14 +567,9 @@ def masked_name(fn):
 def _swap(_name, where, value, **_kw):
     """swap maps a masked file name to the dev stand-in mounted in its place, in the same directory.
 
-    Two rules keep a swap from becoming a way to READ a secret (audit F6):
-
-      * the stand-in -- whose contents the agent sees -- may not itself be a masked name.
-        `swap = { "notes.txt" = ".env" }` otherwise mounted the real .env at an unmasked path, in plain
-        sight, while the mask dutifully covered the original;
-      * the destination must be a masked name, so a swap only ever stands in for a file that is hidden
-        anyway, rather than binding a dev file over arbitrary project files (and making them masked by
-        virtue of being a swap target).
+    Two rules keep a swap from becoming a way to READ a secret: the stand-in (whose contents the agent sees)
+    may not itself be a masked name, and the destination must be one, so a swap only stands in for a file
+    that is hidden anyway. Raises AgentboxError.
     """
     for target, dev in dict(value).items():
         for x in (target, dev):
@@ -669,8 +630,7 @@ VALIDATORS = {
 
 def _shape(key, where, value):
     """The value's TOML type against the key's arity, before its validator sees it: a hand edit of the wrong
-    type (`extra_domains = [1]`, `data_ro = "/x"`) was a traceback or stored as-is (22 Nov 2026, review #22).
-    `bool` keys and the fingerprint (a string or a list) are typed by their own validators."""
+    type (`extra_domains = [1]`, `data_ro = "/x"`) is refused with AgentboxError. `bool` keys and the fingerprint (a string or a list) are typed by their own validators."""
     num = lambda v: isinstance(v, int) and not isinstance(v, bool)
     if key.arity == "bool" or key.validate == "fingerprint":
         return
@@ -689,7 +649,8 @@ def _shape(key, where, value):
 
 
 def validate_value(name, where, value, *, settings=None):
-    """Validate one stored value against its key's own validator, returning the normalised value."""
+    """Validate one stored value against its key's own validator, returning the normalised value. Raises
+    AgentboxError."""
     _shape(BY_NAME[name], where, value)
     return VALIDATORS[BY_NAME[name].validate](name, where, value, settings=settings)
 
@@ -698,10 +659,9 @@ def validate_entry(name, entry, *, settings=None):
     """Validate a WHOLE registry entry: no unknown keys, and every stored value through its own validator.
 
     Run before saving (`ab project add`/`set`) and when loading one (session start), so an entry can never
-    be stored that the next `ab session start` would refuse, and a hand-written key or value is caught where it is
-    written (audit F11). `set` used to validate only the keys the command touched, so a bad stored `swap`
-    or `extra_domains` survived the save and failed later. Returns the normalised entry; grants are
-    resolved by the caller, which holds the protected-path context (paths.check_grant/check_overlaps)."""
+    be stored that the next `ab session start` would refuse. Returns the normalised entry; raises
+    AgentboxError. Grants are resolved by the caller, which holds the protected-path context
+    (paths.check_grant/check_overlaps)."""
     where = f"project {name}"
     unknown = sorted(set(entry) - PROJECT_KEYS)
     if unknown:

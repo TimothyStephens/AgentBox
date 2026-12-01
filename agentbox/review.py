@@ -1,4 +1,5 @@
-"""Reviewer projects: a separate clone of a builder's repository, synced on the host (decisions.md, 11 Nov 2026).
+"""Reviewer projects: a separate clone of a builder's repository, synced on the host. See docs/decisions.md,
+"2026-11-11 · Reviewer projects are separate clones, synced on the host (`--reviews`, `ab project sync`)".
 
   ab project add <name> --reviews <builder> --preset P    clone the builder next to its root and register it
   ab project sync <reviewer | builder>                     bring the clone to the builder's last commit and
@@ -30,13 +31,12 @@ REVIEWS_DIR = "reviews"          # in the reviewer's clone; listed in its .git/i
 HANDOVER_DIR = ".review"         # in the builder's root
 MAX_REVIEW_BYTES = 1 << 20
 BRANCH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$")
-# Host-side git in a repository an agent can write: no hooks, no fsmonitor command, no submodule recursion
-# (scan.GIT_SAFE is the one list). .git/hooks and .git/config are read-only inside sessions too; this does
-# not rely on that.
+# Host-side git in a repository an agent can write (scan.GIT_SAFE: no hooks, fsmonitor or submodule recursion).
 SAFE_GIT = ["git", *GIT_SAFE]
 
 
 def _git(repo, *args, check=True):
+    """Safe host-side `git -C repo <args>`; raises AgentboxError on failure when `check`."""
     p = subprocess.run(SAFE_GIT + ["-C", repo, *args], capture_output=True, text=True)
     if check and p.returncode != 0:
         raise AgentboxError(f"git {' '.join(args)} in {repo} failed: {(p.stderr or p.stdout).strip()[-400:]}")
@@ -44,6 +44,7 @@ def _git(repo, *args, check=True):
 
 
 def _real(path):
+    """`path` with `~` expanded and links resolved."""
     return os.path.realpath(os.path.expanduser(path))
 
 
@@ -64,12 +65,14 @@ def default_root(builder_root, name):
 
 
 def reviewers_of(reg, builder):
+    """The names of the projects in `reg` that review `builder`, sorted."""
     return sorted(n for n, e in reg.items() if e.get(KEY) == builder)
 
 
 def check(name, entry, reg):
     """At add, set and sync: the builder is another registered project, not itself a reviewer; this project is
-    nobody's builder; and its root is a clone whose origin is the builder's root (what sync fetches from)."""
+    nobody's builder; and its root is a clone whose origin is the builder's root (what sync fetches from).
+    Raises AgentboxError; a project with no `reviews` key only gets the first check."""
     builder = entry.get(KEY)
     theirs = reviewers_of({n: e for n, e in reg.items() if n != name}, name)
     if builder and theirs:
@@ -93,7 +96,8 @@ def check(name, entry, reg):
 
 def make_clone(builder_root, dest):
     """Clone the builder's repository at `dest` for a new reviewer. Returns True when it made one (the caller
-    removes it if registration then fails), False when `dest` already is a clone of the builder (reused)."""
+    removes it if registration then fails), False when `dest` already is a clone of the builder (reused).
+    Raises AgentboxError when the builder is not a repository, `dest` is something else, or the clone fails."""
     broot, dest = _real(builder_root), os.path.abspath(os.path.expanduser(dest))
     if not os.path.isdir(os.path.join(broot, ".git")):
         raise AgentboxError(f"{broot} is not a git repository, so there is nothing to clone for a reviewer")
@@ -190,7 +194,8 @@ def sync(reg, reviewer, *, branch=None, out=print, clones_dir=None):
     """Fetch the builder's commits into the reviewer's clone, check out `branch` (default: the builder's current
     branch) detached, and hand the reviews over. Refuses rather than overwrite tracked changes in the clone.
     `clones_dir` is the builder's per-session clones directory (settings.clones_dir), named in the clone-mode
-    note; None when the caller has no settings."""
+    note; None when the caller has no settings. Progress lines go to `out`. Returns the review files copied;
+    raises AgentboxError."""
     entry = reg[reviewer]
     check(reviewer, entry, reg)
     builder = entry[KEY]

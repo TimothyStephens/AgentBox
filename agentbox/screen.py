@@ -9,7 +9,7 @@ layouts and config.
 
 Layouts come from <config dir>/screen.toml when that file exists (AB_CONFIG_DIR moves it with the rest;
 the older name ab-ws.toml is read when screen.toml is absent), otherwise from the built-in defaults, which
-`--print-config` prints. This was contrib/ab-ws until 10 Nov 2026 (docs/decisions.md).
+`--print-config` prints.
 """
 import os
 import shlex
@@ -131,10 +131,12 @@ RUN_KINDS = {"builder", "reviewer", "shell"}
 
 
 class ConfigError(Exception):
-    pass
+    """A layout config that cannot be read or does not validate; the message names the file and the place."""
 
 
 def load_config(path):
+    """(config dict, source label) from `path` when it exists, else the built-in defaults. Raises ConfigError
+    for invalid TOML."""
     if os.path.exists(path):
         with open(path, "rb") as f:
             try:
@@ -145,6 +147,8 @@ def load_config(path):
 
 
 def validate(cfg, source):
+    """Raise ConfigError naming the layout, window and pane of anything in `cfg` that is not a valid layout
+    config; `source` names the file in the message."""
     layouts = cfg.get("layout")
     if not isinstance(layouts, list) or not layouts:
         raise ConfigError(f"{source}: no [[layout]] defined")
@@ -203,6 +207,8 @@ def validate(cfg, source):
 
 
 def pick_layout(cfg, requested, cols):
+    """The layout named `requested` (or the config's default); for "auto", the one with the largest min_cols
+    that fits `cols`, else the narrowest. Raises ConfigError for an unknown name."""
     layouts = cfg["layout"]
     name = requested or cfg.get("default", "auto")
     if name != "auto":
@@ -256,6 +262,8 @@ def split_pct(this_share, remaining_share):
 
 
 class Tmux:
+    """Runs `tmux <args>` when called; with `dry`, prints the commands and returns fake pane ids instead."""
+
     def __init__(self, dry):
         self.dry = dry
         self.n = 0
@@ -273,6 +281,7 @@ class Tmux:
 
 
 def pane_dir(p, builder_dir, reviewer_dir):
+    """The working directory for pane `p`: its `dir` key, resolved, or its role's project root."""
     d = p.get("dir") or ("reviewer" if p["run"] == "reviewer" else "builder")
     if d == "builder":
         return builder_dir
@@ -304,6 +313,8 @@ def pane_command(p, builder, reviewer, agent="claude", live=None):
 
 
 def build(t, session, layout, builder, reviewer, builder_dir, reviewer_dir, cols, rows, agent="claude", live=None):
+    """Create tmux session `session` with `layout`'s windows and panes through `t` (a Tmux), typing each pane's
+    command. Raises ConfigError for sizes that do not add up."""
     first = True
     for wi, win in enumerate(layout["window"]):
         plan = plan_window(win, bool(reviewer),
@@ -354,6 +365,7 @@ def build(t, session, layout, builder, reviewer, builder_dir, reviewer_dir, cols
 # ---- tmux, as a queryable thing -------------------------------------------------------------------------
 
 def tmux_available():
+    """Is tmux on PATH?"""
     return shutil.which("tmux") is not None
 
 
@@ -379,16 +391,19 @@ def workspaces():
 
 
 def workspace_name(project):
+    """The tmux session name of a project's workspace."""
     return PREFIX + project
 
 
 def _attach_argv(name):
+    """tmux args that join session `name`: switch-client from inside tmux, attach otherwise."""
     return ["switch-client", "-t", name] if os.environ.get("TMUX") else ["attach", "-t", name]
 
 
 # ---- the verbs --------------------------------------------------------------------------------------------
 
 def config_path(settings, given=None):
+    """The layout config path: `given`, else <config dir>/screen.toml (or the legacy name when only it exists)."""
     if given:
         return os.path.expanduser(given)
     new = os.path.join(settings.config_dir, CONFIG_NAME)
@@ -468,6 +483,7 @@ def start(settings, a, *, out=print, err=lambda m: print(m, file=sys.stderr)):
 
 
 def _open_or_refuse(project):
+    """The project's open workspace name; raises AgentboxError when none is open."""
     name = workspace_name(project)
     have = workspaces()
     if any(w["name"] == name for w in have):

@@ -12,7 +12,7 @@ from .config import load_toml
 from .errors import AgentboxError
 from .fsutil import write_private
 
-# \Z and fullmatch: `$` let a trailing newline through (22 Nov 2026, review #18)
+# \Z, not $: $ also matches before a trailing newline.
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 
 # Every key a project may carry, derived from the one settings table (projectkeys.KEYS) -- preset-resolvable
@@ -22,11 +22,13 @@ PROJECT_KEYS = projectkeys.PROJECT_KEYS
 
 
 def load(path):
+    """{name: entry} from projects.toml; {} when the file does not exist. Raises AgentboxError for an empty
+    (truncated) file or one whose shape is not a table of project tables. Values are not validated here."""
     if not os.path.exists(path):
         return {}
     if os.path.getsize(path) == 0:
-        # save() always writes a header, so an empty file is a truncated one (a crash mid-write before saves
-        # were fsynced). Read as "no projects", the next add would overwrite every registration (item 49).
+        # save() always writes a header, so an empty file is a truncated one; reading it as "no projects"
+        # would let the next add overwrite every registration.
         raise AgentboxError(f"{path} is empty, so it was probably truncated; restore it from a backup, or "
                             "delete it if you really have no projects registered")
     doc = load_toml(path)
@@ -50,7 +52,7 @@ _local = threading.local()
 def locked(path):
     """Hold the registry's edit lock (an flock on `<registry>.lock`, next to it) for a load-modify-save, so two
     commands editing it at once -- `ab project set` here, `ab deploy` storing its address there -- cannot lose
-    an update (22 Nov 2026, review #20). Re-entrant within one thread (the depth is per thread; another
+    an update. Re-entrant within one thread (the depth is per thread; another
     thread of this process takes the flock on its own fd, and waits). Readers take no lock: save() replaces
     the file atomically."""
     lock = path + ".lock"
@@ -80,6 +82,7 @@ def locked(path):
 
 
 def _quote(s):
+    """`s` as a TOML basic string; TypeError for a non-string."""
     if not isinstance(s, str):
         raise TypeError(f"registry values must be strings, got {s!r}")
     out = s.replace("\\", "\\\\").replace('"', '\\"')
@@ -93,6 +96,7 @@ def _key(k):
 
 
 def _value(v):
+    """`v` (bool, int, str, list or dict) as a TOML value; TypeError for anything else."""
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, int):
@@ -107,6 +111,7 @@ def _value(v):
 
 
 def dump(projects):
+    """The registry file's text for `projects`, header included. Raises AgentboxError for a bad project name."""
     lines = [
         "# agentbox project registry -- written by `ab project add` / `ab project set`.",
         "#",
@@ -128,12 +133,10 @@ def dump(projects):
 
 
 def save(path, projects):
+    """Write `projects` to `path` atomically (0600, fsynced, then renamed). Nothing is written if `dump` refuses."""
     text = dump(projects)                 # before anything is touched: a bad name writes nothing
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    # Made fresh (a stale or planted `.tmp` link is not written through) and fsynced before the rename, so a
-    # power cut leaves the old file or the new one, never an empty one (item 49).
-    # A temporary of its own per write: a shared `.tmp` let one writer's rename take the other's file away
-    # (ENOENT) even outside the lock (22 Nov 2026, review #20).
+    # A unique temporary per write, so two writers' renames cannot take each other's file away.
     suffix = f".{os.getpid()}.{secrets.token_hex(4)}.tmp"
     try:
         write_private(path, text, tmp_suffix=suffix)
@@ -147,5 +150,6 @@ def save(path, projects):
 
 
 def check_name(name):
+    """Raise AgentboxError unless `name` is a valid project name."""
     if not NAME.fullmatch(name or ""):
         raise AgentboxError(f"project name {name!r}: use lower-case letters, digits, '-' or '_' (max 40)")
