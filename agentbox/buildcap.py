@@ -1,7 +1,7 @@
 """Build-time memory cap: the part of the step 5 gate that puts every build under agentbox.slice.
 
 Builds run inside the podman service, not under `ab`, so they only get a cap if the build request
-carries one. Measured on this host (docs/decisions.md, 29 Sep):
+carries one. Measured on the host (docs/decisions.md, "2026-09-29 · The build cap check, and when a slice is idle"):
   * the build API's `cgroupparent` is a cgroupfs path, not a systemd unit name;
   * a child path under the slice is capped by the slice only while the slice is active; while it is
     idle, the runtime creates the path itself and the build runs with memory.max = max, silently.

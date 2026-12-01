@@ -4,4 +4,5 @@ import sys
 
 
 def warn(msg):
+    """Print `msg` to stderr."""
     print(msg, file=sys.stderr)

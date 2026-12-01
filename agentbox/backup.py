@@ -14,14 +14,14 @@ from .fsutil import rmtree
 EXCLUDE_NAMES = (".venv", "venv", "node_modules", "__pycache__", ".cache", ".pytest_cache", ".mypy_cache",
                  ".ruff_cache", ".tox", ".nox", ".gradle", ".parcel-cache", ".turbo", ".next")
 SNAP = re.compile(r"^(\d{8})-(\d{6})-(.+)$")
-# The Cache Directory Tagging spec (bford.info/cachedir): a folder holding a CACHEDIR.TAG that starts with
-# this line is a cache its tool can rebuild, and backups may leave it out. Cargo tags every `target/`, which
-# in a Rust project is most of the tree (a 56 GB target/ in a 65 GB project took the backup to 53 GB).
+# The Cache Directory Tagging spec (bford.info/cachedir): a folder whose CACHEDIR.TAG starts with this line is
+# a rebuildable cache backups may leave out. Cargo tags every `target/`, often most of a Rust project.
 CACHEDIR_TAG = "CACHEDIR.TAG"
 CACHEDIR_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 
 
 def _tagged_cache(path):
+    """True if `path` holds a CACHEDIR.TAG that starts with the spec's signature."""
     try:
         with open(os.path.join(path, CACHEDIR_TAG), "rb") as f:
             return f.read(len(CACHEDIR_SIGNATURE)) == CACHEDIR_SIGNATURE
@@ -63,11 +63,13 @@ def cache_dirs(grant, skip_rel=(), exclude_rel=()):
 def _rsync_literal(s):
     """Escape rsync's exclude-pattern wildcards (\\ * ? [ ]) so a real file name is matched literally. Without
     this a covered name like `prod[1].key` is read as a character class: the real file slips into the backup
-    and `prod1.key` is excluded instead (audit 2026-10-15 #5)."""
+    and `prod1.key` is excluded instead."""
     return re.sub(r"([\\*?\[\]])", r"\\\1", s)
 
 
 def rsync_argv(src, dst, *, link_dest=None, skip_rel=(), exclude_rel=()):
+    """The rsync argv copying `src` into `dst`, leaving out EXCLUDE_NAMES, the folders `skip_rel` and the files
+    or folders `exclude_rel` (both relative to `src`, matched literally), hard-linking against `link_dest`."""
     argv = ["rsync", "-a", "--delete", "--numeric-ids", "--stats"]
     for n in EXCLUDE_NAMES:
         argv.append(f"--exclude={n}/")
@@ -99,9 +101,8 @@ def _run_rsync(argv, progress=None):
         return p.returncode, p.stdout, p.stderr
     argv = argv[:1] + ["--info=progress2", "--no-inc-recursive"] + argv[1:]
     with tempfile.TemporaryFile() as err:
-        # Its own process group: a local rsync is two processes (sender and receiver), and killing only the
-        # one we started left the receiver writing into the snapshot while it was being removed, so an
-        # interrupted backup could leave `.incomplete` behind (seen under load, 17 Nov).
+        # Its own process group: a local rsync is a sender and a receiver, and killing only the sender left the
+        # receiver writing into the snapshot while it was being removed.
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err, start_new_session=True)
         kept, buf = [], b""
         try:
@@ -145,12 +146,14 @@ def _remove(path):
 
 
 def _snapshots(backups):
+    """The complete snapshot names under `backups`, oldest first."""
     if not os.path.isdir(backups):
         return []
     return sorted(d for d in os.listdir(backups) if SNAP.match(d) and not d.endswith(".incomplete"))
 
 
 def _total_size(stats):
+    """The "Total file size" from rsync's --stats output, in bytes (0 if absent)."""
     m = re.search(r"Total file size: ([\d,]+) bytes", stats)
     return int(m.group(1).replace(",", "")) if m else 0
 
@@ -165,7 +168,8 @@ def snapshot(backups, session, grants, *, skip_rel_for=lambda g: (),
 
     `step(grant)`, when given, returns the context manager that reports on the copy of that grant (a
     progress.Step); its `progress` gets rsync's share done. An interrupted copy (Ctrl-C) removes its
-    half-written snapshot as a failed one does, so no `.incomplete` directory is left behind."""
+    half-written snapshot as a failed one does, so no `.incomplete` directory is left behind. Raises
+    AgentboxError when rsync is missing or fails; warns when the snapshot is over `warn_mb`."""
     now = now or datetime.datetime.now()
     os.makedirs(backups, mode=0o700, exist_ok=True)
     prev = _snapshots(backups)
@@ -206,10 +210,8 @@ def snapshot(backups, session, grants, *, skip_rel_for=lambda g: (),
                 with step(g) as st:
                     argv, (rc, out, err) = copy(st.progress)
         except OSError as e:
-            # The pre-session snapshot is the session's only undo, so a missing rsync has to stop the
-            # session -- but as a condition with a fix in it, not a traceback (the same shape as a missing
-            # podman binary, audit F-2). Only a missing binary gets the install advice: a full /tmp or a
-            # closed stderr is an OSError too (review 16 Nov, R-7).
+            # The snapshot is the session's only undo, so this stops the session. Only a missing binary gets the
+            # install advice: a full /tmp or a closed stderr is an OSError too.
             _remove(work)
             if not (isinstance(e, FileNotFoundError) and e.filename in (None, argv[0])):
                 raise AgentboxError(f"backup of {g} failed: {e}")
@@ -232,7 +234,8 @@ def snapshot(backups, session, grants, *, skip_rel_for=lambda g: (),
 
 def retain(backups, *, keep=5, daily_days=7, today=None):
     """Keep the newest `keep` snapshots in the project's backups directory, plus the newest snapshot of each
-    of the last `daily_days` days. `agent-state-<stamp>/` directories (reset-state) are not snapshots and stay."""
+    of the last `daily_days` days. `agent-state-<stamp>/` directories (reset-state) are not snapshots and stay.
+    Also removes `.incomplete` leftovers older than a day. Returns the snapshot names removed."""
     snaps = _snapshots(backups)
     keep_set = set(snaps[-keep:]) if keep else set()
     today = today or datetime.date.today()

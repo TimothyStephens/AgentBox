@@ -1,4 +1,4 @@
-"""The gate's record of the images it built, per project (Tim, 2 Oct).
+"""The gate's record of the images it built, per project.
 
 The dev tier may run or build from an image this project built through the gate in any session. Which images
 those are is decided by this record, never by labels: anyone can put agentbox's labels on an image built
@@ -7,6 +7,7 @@ removes the image.
 
 <data>/projects/<project>/built-images.json (config.py): {"images": {"<64-hex id>": {"session": ..., "built": <unix time>}}}
 Written under an exclusive lock (two sessions of one project may build at once), replaced atomically.
+See docs/decisions.md, "2026-10-02 · A project's own builds are the gate's record, not labels (Tim)".
 """
 import fcntl
 import json
@@ -21,10 +22,12 @@ ID = re.compile(r"^[0-9a-f]{64}$")
 
 
 def path_for(data_dir, project):
+    """The record's path for `project`."""
     return os.path.join(config.project_dir(data_dir, project), config.BUILT_RECORD)
 
 
 def load(path):
+    """{image id: entry} from the record at `path`; {} when it is missing or unreadable. Bad IDs are dropped."""
     try:
         with open(path) as f:
             doc = json.load(f)
@@ -35,10 +38,12 @@ def load(path):
 
 
 def ids(path):
+    """The set of image IDs in the record at `path`."""
     return set(load(path))
 
 
 def _update(path, change):
+    """Apply `change(images)` to the record under its lock and write it back atomically."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with open(path + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -49,6 +54,7 @@ def _update(path, change):
 
 
 def add(path, image_id, session):
+    """Record `image_id` (with or without `sha256:`) as built by `session`. Raises ValueError for a non-ID."""
     image_id = image_id.split(":", 1)[-1]
     if not ID.match(image_id):
         raise ValueError(f"not an image ID: {image_id!r}")
@@ -56,6 +62,7 @@ def add(path, image_id, session):
 
 
 def remove(path, image_ids):
+    """Drop `image_ids` from the record at `path`."""
     gone = {i.split(":", 1)[-1] for i in image_ids}
     _update(path, lambda images: [images.pop(i, None) for i in gone])
 
@@ -74,9 +81,9 @@ def remove_everywhere(data_dir, image_ids):
 
 class BuildWatcher:
     """Reads a libpod build reply (raw HTTP, as it streams past) and remembers the image ID it ends with. A
-    successful build's last stream line is the full 64-hex ID (podman 5.7, checked 2 Oct); an error line, any
-    later stream line, or a status other than 200 clears it. Only the ID the reply *ends* with counts: a RUN
-    step can print any 64-hex string (review of 785ee15, H1)."""
+    successful build's last stream line is the full 64-hex ID (podman 5.7); an error line, any later stream
+    line, or a status other than 200 clears it. Only the ID the reply *ends* with counts: a RUN step can print
+    any 64-hex string."""
 
     def __init__(self):
         self.raw = b""                    # bytes not yet parsed as HTTP framing
@@ -89,6 +96,7 @@ class BuildWatcher:
         self.image_id = None
 
     def feed(self, data):
+        """Parse the next bytes of the reply (head, then plain or chunked body)."""
         self.raw += data
         if self.head is None:
             if b"\r\n\r\n" not in self.raw:
@@ -137,6 +145,7 @@ class BuildWatcher:
             self.buf = b""
 
     def close(self):
+        """Finish parsing; the built image ID, or None if the build failed or did not end with one."""
         if self.buf:
             self._line(self.buf)
             self.buf = b""

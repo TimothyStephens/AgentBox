@@ -37,6 +37,8 @@ def confirm(a, c, project, lan_addr, stdin=None):
 
 
 def cmd_deploy(s, a):
+    """`ab deploy`: dispatch to --down, --adopt-volumes or a deploy (under the project's deploy lock unless
+    --check). Refuses inside a session. Returns the exit status."""
     if os.environ.get("AGENTBOX_SESSION"):
         raise AgentboxError("`ab deploy` runs on the host, not inside a session: it is the user's review of "
                             "what the agent wrote, and it starts the live stack")
@@ -129,6 +131,8 @@ def _adopt(s, p, stdin=None):
 
 
 def _deploy(s, a, p, lan, host):
+    """Run every check, print the review, then (unless --check) confirm and deploy. Returns the exit status:
+    0 done or checked, 1 declined or failed, 2 refused."""
     root = p.root
     c = deploy.check(s, p.name, root, ref=a.commit or "HEAD", compose=p.deploy_compose)
     problems = []
@@ -199,6 +203,7 @@ def _deploy(s, a, p, lan, host):
 
 
 def add_command(sub, add, ex):
+    """The `ab deploy` subparser, built with the CLI's own `add` and `ex` helpers."""
     x = add(sub, "deploy", "start a project's live stack from a reviewed commit (host only)",
             ex("ab deploy filelab --check", "ab deploy filelab --lan 192.0.2.10:8095", "ab deploy filelab",
                "ab deploy filelab --commit 3f2a9c1", "ab deploy filelab --down"))

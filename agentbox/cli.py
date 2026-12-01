@@ -1,4 +1,5 @@
-"""`ab` command line."""
+"""`ab` command line: the top-level parser, dispatch, and the once-per-boot gc. The verbs live in cli_<noun>.py
+and are re-exported here."""
 import argparse
 import os
 import sys
@@ -32,6 +33,8 @@ def cmd_screen(s, a):
 
 
 def parser(settings=None):
+    """The `ab` argparse parser. `settings` supplies the presets dir for `--preset` choices (built-ins without it).
+    Raises AgentboxError for a broken preset file."""
     raw = argparse.RawDescriptionHelpFormatter
     # `--preset`'s choices and help come from the presets that actually exist, so an unknown name is
     # refused at parse time with the full list, user presets included.
@@ -172,8 +175,8 @@ GC_ON_FIRST_USE = {"cmd_run", "cmd_selftest", "cmd_ls"}
 
 
 def gc_once_per_boot(s):
-    """The design's "gc runs automatically on the launcher's first use after boot": a marker named after the
-    kernel's boot id, in the run dir (review 2026-10-01, doc claims)."""
+    """Run `session.gc` on the launcher's first use after boot, tracked by a marker named after the kernel's
+    boot id in the run dir. Returns True if it ran. A gc failure is a warning, never an error."""
     try:
         with open("/proc/sys/kernel/random/boot_id") as f:
             boot = f.read().strip()
@@ -182,10 +185,8 @@ def gc_once_per_boot(s):
     marker = os.path.join(s.run_dir, f".gc-{boot}")
     if os.path.exists(marker):
         return False
-    # The sweep is maintenance, and the command it rides on is not: a `podman images` that takes longer
-    # than the podman timeout (a 1465-image store, 12 Nov: 3.5 min cold) must not fail the session start
-    # that happened to come first. Report it, name the by-hand command, and mark the boot as done anyway,
-    # so the next command does not pay the same wait again.
+    # A slow sweep (a large image store can outlast the podman timeout) must not fail the command it rides on;
+    # the boot is marked done anyway so the next command does not wait again.
     try:
         removed = session.gc(s, Podman(s.podman), warn=warn)
     except AgentboxError as e:
@@ -201,6 +202,7 @@ def gc_once_per_boot(s):
 
 
 def main(argv=None):
+    """Run `ab` with `argv` (default sys.argv[1:]); returns the exit status (2 on an AgentboxError, 130 on Ctrl-C)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     # `ab session start ... -- <args>` passes everything after the first `--` to the agent/shell. Split it off
     # before argparse so the positionals and flags on the left parse normally (a REMAINDER would swallow --shell).

@@ -1,4 +1,4 @@
-"""Pi (`@earendil-works/pi-coding-agent`, CLI `pi`) adapter (docs/pi-proposal.md; decided 18 Nov 2026).
+"""Pi (`@earendil-works/pi-coding-agent`, CLI `pi`) adapter (docs/pi-proposal.md).
 
 Pi is the project OMP forked from. It is treated like OMP and Claude -- per-project state, the host-owned
 profile, the inbox, keys only through `ab keys`, Toulmin through MCP -- with Pi's own file names and rules.
@@ -8,8 +8,8 @@ profile, the inbox, keys only through `ab keys`, Toulmin through MCP -- with Pi'
     its databases), with the places Pi loads code from covered empty and read-only (CODE_DIRS). Files Pi
     would LOAD from there at the next start (a SYSTEM.md replaces the system prompt, AGENTS.override.md the
     session notes, trust.json trusts a repo, themes) are moved to the inbox at every start, so one session
-    cannot steer the next (Tim chose per-project state with that over a fresh dir each session, 18 Nov;
-    decisions.md). An empty cover is not an option for SYSTEM.md: an existing file, even empty, IS the prompt;
+    cannot steer the next (see docs/decisions.md, "18 Nov 2026: the Pi adapter (core), and `$` refused in the
+    shared model seed"). An empty cover is not an option for SYSTEM.md: an existing file, even empty, IS the prompt;
   * **generated per session, read-only:** `agent/models.json` (P4: the OMP seed
     `~/.config/agentbox/omp/models.yml` through the same `build_models` checks, keys as `${AB_KEY_<NAME>}`;
     the local model server's models are asked from it at start when the seed does not list them, because Pi
@@ -61,24 +61,21 @@ LOADED_AT_START = ("SYSTEM.md", "APPEND_SYSTEM.md", "AGENTS.override.md", "AGENT
 # (packages come from `ab profile install pi`, never from a settings file).
 CODE_SETTINGS = ("packages", "extensions", "shellPath", "shellCommandPrefix", "npmCommand", "selfUpdateCommand",
                  "httpProxy", "sessionDir", "externalEditor")
-# Resource lists Pi loads prompts from (review 30 Nov, #13). Allowed in the seed, but not pointing into the
-# per-project agent dir (a relative entry is resolved against it), which a session writes: that would load what
-# an earlier session left there.
+# Resource lists Pi loads prompts from: allowed in the seed, but not pointing into the writable agent dir (a
+# relative entry resolves against it), which would load what an earlier session left there.
 RESOURCE_SETTINGS = ("skills", "prompts", "themes")
-# pi-web-search reads a model choice from `<agent dir>/web-search.json` (or this variable's path) and sends every
-# search to the model named there (review 30 Nov, #6; pi-web-search 1.7.0 src/utils.ts). Pointed at a path that
-# cannot exist on the read-only root, so a file a session leaves in the agent dir is never read and search uses
-# the session's own model, which is what the Pi profile's plugins.toml intends.
+# pi-web-search sends every search to the model named in `<agent dir>/web-search.json` or this variable's path
+# (pi-web-search 1.7.0 src/utils.ts): a path that cannot exist keeps search on the session's own model.
 WEB_SEARCH_CONFIG = {"PI_WEB_SEARCH_CONFIG": "/nonexistent/agentbox/web-search.json"}
 FORCED_SETTINGS = {"defaultProjectTrust": "never", "enableInstallTelemetry": False}
-# A second layer behind --no-approve. `.claude/rules`: pi-rules (in the Pi profile) loads `<cwd>/.claude/rules`
-# with no trust check (review 30 Nov, #13; pi-rules 0.1.1 dist/discovery/index.js), `<cwd>/.pi/rules` is under `.pi`.
+# A second layer behind --no-approve. pi-rules loads `<cwd>/.claude/rules` with no trust check (pi-rules 0.1.1
+# dist/discovery/index.js); `<cwd>/.pi/rules` is under `.pi`.
 REPO_CODE = (".pi", ".claude/rules")
 SETTINGS_SEED = "settings.json"
 # The installed package tree (installer.C_PI_TREE, the same path: the installer mounts it here too).
 TREE_DST = os.path.join(C_PI, "packages")
-# Pi packages kept IN the profile (`packages/<name>/`, 20 Nov: pi-essentials): the session's profile snapshot of
-# that directory, read-only, listed in settings.json after the tree's. Nothing is fetched for them.
+# Pi packages kept IN the profile (`packages/<name>/`): the session's profile snapshot of that directory,
+# read-only, listed in settings.json after the tree's. Nothing is fetched for them.
 PROFILE_PACKAGES_DST = os.path.join(C_PI, "profile-packages")
 MODELS_SEED = ("omp", "models.yml")                    # P4: the OMP seed, shared
 # Pi's ids for agentbox's provider names (OMP's seed spells Gemini `gemini`), and the providers Pi has built in:
@@ -175,6 +172,7 @@ def _seed_snippet(name, conf):
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Turns any redirect into an HTTPError instead of following it."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         raise urllib.error.HTTPError(req.full_url, code, "a redirect, which is not followed", headers, fp)
 
@@ -297,6 +295,8 @@ def profile_packages(snapshot_dir, warn):
 
 
 class PiAdapter(Adapter):
+    """Pi: ~/.pi is a session tmpfs with per-project state and read-only pieces on top; see the module docstring."""
+
     def mcp_server(self, sess, setup, name, server):
         """Toulmin through Pi's built-in MCP: a per-session `mcp.json` with the server, `exposure: direct` so its
         tools reach the model as tools (as with Claude and OMP), mounted read-only over the generated empty one."""
@@ -307,6 +307,8 @@ class PiAdapter(Adapter):
         setup.mounts.append((path, dst, True))
 
     def prepare_session(self, sess, sandbox_notes):
+        """Generate models.json, AGENTS.md, auth.json, mcp.json and settings.json, move agent-dir prompt files
+        aside, and return the SessionSetup. Raises AgentboxError under a preset with approvals on."""
         s, p = sess.settings, sess.project
         if p.value("approvals") != "off":
             raise AgentboxError(f"project {p.name}: Pi has no tool approvals, so it does not run under preset "
@@ -376,6 +378,7 @@ class PiAdapter(Adapter):
 
 
 def _pi_notes(doc, packages=()):
+    """The Pi section of the generated AGENTS.md, naming the providers in `doc` and the loaded `packages`."""
     names = ", ".join(sorted(doc.get("providers", {}))) or "none"
     pkgs = ""
     if packages:
@@ -404,8 +407,8 @@ ADAPTER = PiAdapter(
     required_tools=["bash", "git", "pi", "node", "rg", "fd"],
     approvals_off_args=[],
     approvals_on_args=[],                 # never used: prepare_session refuses approvals on (P1)
-    # Each one the profile lacks is an empty read-only cover (review 30 Nov, #4, #5): `agents` because
-    # pi-essentials' subagent tool loads user sub-agents from ~/.pi/agent/agents, with write tools.
+    # Each one the profile lacks is an empty read-only cover: `agents` because pi-essentials' subagent tool
+    # loads user sub-agents from ~/.pi/agent/agents, with write tools.
     profile_mounts={"skills": f"{C_AGENT}/skills", "prompts": f"{C_AGENT}/prompts", "agents": f"{C_AGENT}/agents",
                     "packages": PROFILE_PACKAGES_DST},
     state_mirrors={C_AGENT: "agent"},     # ~/.pi/agent is a bind of <state>/agent

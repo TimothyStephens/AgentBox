@@ -1,5 +1,5 @@
-"""`ab profile` and `ab image`: the host-owned profile, the inbox it feeds, and the personal image layer (split out
-of cli.py; the parser scaffolding stays there)."""
+"""`ab profile` and `ab image`: the host-owned profile, the inbox it feeds, and the personal image layer (the
+parser scaffolding is in cli.py)."""
 import os
 import shlex
 
@@ -15,8 +15,8 @@ def _link_in(path):
     """The first symlink (or other non-regular entry) in an inbox item, the item itself included, or None.
 
     An inbox item is agent-written. A copy into the profile follows links, and the profile is loaded by every
-    session of every project, so a planted `key -> ~/.ssh/id_ed25519` would be published by `promote`
-    (item 4). Walked without following links, as profile._walk does for the profile itself."""
+    session of every project, so a planted `key -> ~/.ssh/id_ed25519` would be published by `promote`.
+    Walked without following links, as profile._walk does for the profile itself."""
     if os.path.islink(path):
         return path
     if os.path.isfile(path):
@@ -50,6 +50,7 @@ def _inbox_rows(s, agent):
 
 
 def cmd_image_build(s, a):
+    """`ab image build <agent>`: build the personal image layer (userimage.build)."""
     from . import userimage
     from .podman import Podman
     userimage.build(s, Podman(s.podman), a.agent, force=a.force)
@@ -114,7 +115,7 @@ def cmd_profile_harvest(s, a):
 
 def _shown(text):
     """Agent-written text (an inbox item's name, its sidecar's fields) made safe for a terminal: every
-    non-printable character, escape sequences included, is shown as its escape (review 30 Nov, #15)."""
+    non-printable character, escape sequences included, is shown as its escape."""
     text = str(text if text is not None else "")
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
 
@@ -129,6 +130,7 @@ def _origin(prof):
 
 
 def _find_item(s, agent, spec):
+    """The inbox row named by `spec` (`<project>/<item>` or `<item>`). Raises AgentboxError if none or several."""
     rows = [r for r in _inbox_rows(s, agent)
             if spec in (f"{r['project']}/{r['name']}", r["name"])]
     if not rows:
@@ -157,14 +159,12 @@ def cmd_profile_promote(s, a):
                                 f"{', '.join(profile.ITEMS)}). {src} is not plainly a skill directory.")
     if dest.startswith("/") or ".." in dest.split("/"):
         raise AgentboxError(f"--as {dest!r} must be a relative path inside the profile")
-    if row["link"]:                   # refused before anything is copied: the copy would follow it (item 4)
+    if row["link"]:                   # refused before anything is copied
         raise profile._link_refused(row["link"])
     dst = os.path.join(prof, dest)
     origin = _origin(prof)
     if origin:
-        # Review 30 Nov, #1: the live profile is a deployed clone of a profile repository, and `./build.sh deploy`
-        # refuses a clone that has diverged from it, so a commit here would block the next deploy. The item goes
-        # into the source repository instead, by the user.
+        # A commit in a deployed clone would make the next `./build.sh deploy` refuse it as diverged.
         q = shlex.quote
         print(f"{prof} is a deployed clone of {origin}; agentbox does not commit there (the next "
               "`./build.sh deploy` would refuse the diverged clone). Promote it in the profile repository:\n")
@@ -182,8 +182,7 @@ def cmd_profile_promote(s, a):
         return 1
     if os.path.lexists(dst):
         raise AgentboxError(f"{dst} already exists; remove it or choose another --as")
-    # The profile directory first: ensure_repo makes a repository only of a directory that exists, so on a
-    # first promotion the copy used to land in a plain directory and the commit then failed (item 47).
+    # The directory first: ensure_repo makes a repository only of a directory that exists.
     os.makedirs(prof, mode=0o700, exist_ok=True)
     profile.ensure_repo(prof, out=print)
     os.makedirs(os.path.dirname(dst) or prof, mode=0o700, exist_ok=True)
@@ -195,9 +194,8 @@ def cmd_profile_promote(s, a):
            + ("provenance: unverified (from the item's own sidecar, which a session can write)\n"
               if doc.get("unverified") else ""))
     try:
-        # Links are copied AS links and the copy is checked again (review 30 Nov, #15): the item is agent-written
-        # and can change between the check above and this copy, and a copy that followed a link planted in that
-        # window would publish its target.
+        # Links are copied AS links and the copy checked again: the agent-written item can change after the
+        # check above, and following a link planted meanwhile would publish its target.
         if os.path.isdir(src) and not os.path.islink(src):
             shutil.copytree(src, dst, symlinks=True,
                             ignore=shutil.ignore_patterns("*" + profile.SIDECAR))
@@ -206,8 +204,7 @@ def cmd_profile_promote(s, a):
         link = _link_in(dst)
         if link:
             raise profile._link_refused(link)
-        # Only the promoted path is staged and committed (review 30 Nov, #2): `add -A` also committed whatever
-        # else was uncommitted in the profile, under this item's provenance.
+        # Only the promoted path, so nothing else uncommitted in the profile goes in under this item's provenance.
         profile._git(prof, "add", "--", dest)
         profile._git(prof, "-c", "user.name=agentbox", "-c", "user.email=agentbox@localhost",
                      "commit", "-qm", msg, "--", dest)
@@ -259,7 +256,8 @@ def cmd_profile_install(s, a):
 
 def _profile_resolve(s, a, installer):
     """`ab profile install <agent> --resolve`: each entry's pin beside what its source has today. Changes
-    nothing; the new pins are for the user to paste into the profile repo's plugins.toml (TODO 2.1)."""
+    nothing; the new pins are for the user to paste into the profile repo's plugins.toml. Returns 1 if any
+    entry could not be checked."""
     from . import plugins
     path = os.path.join(s.profile_src(a.agent), "plugins.toml")
     if a.dry_run:
@@ -297,6 +295,7 @@ def _profile_resolve(s, a, installer):
 
 
 def cmd_profile_dismiss(s, a):
+    """`ab profile dismiss <item>`: mark an inbox item reviewed and dismissed; nothing is deleted."""
     from . import profile
     row = _find_item(s, a.agent, a.item)
     inbox = s.inbox_dir(row["project"], a.agent)

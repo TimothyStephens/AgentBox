@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Adapter:
+    """What one agent needs from a session: image, argv, model domains, state and profile layout. Subclasses
+    override the hook methods below; the defaults do nothing."""
     name: str
     image: str
     command: list                     # argv of the agent itself
@@ -35,6 +37,7 @@ class Adapter:
     per_session_dirs: tuple = ()
 
     def agent_argv(self, approvals):
+        """The agent's argv for `approvals` ("off" or "on")."""
         return list(self.command) + list(self.approvals_off_args if approvals == "off" else self.approvals_on_args)
 
     def seed_state(self, settings, state_dir, sandbox_notes, profile_on=True):
@@ -95,14 +98,13 @@ class SessionSetup:
     project_covers: list = field(default_factory=list)  # paths inside the project hidden (empty, read-only)
 
 
-# Every agent agentbox knows, in one place. "For each agent" is asked in several places -- the CLI's
-# --agent choices, `ab profile ls`, `ab session gc`'s sweep of personal image layers -- and an agent
-# missing from one of those lists is a silent no-op rather than an error (a sweep that skips an agent's
-# images, say). tests/unit/test_gc_layers.py pins the list against the adapters and against the CLI.
+# Every agent, in one place: an agent missing from a per-agent loop is a silent no-op, not an error.
+# tests/unit/test_gc_layers.py pins this against the adapters and the CLI.
 NAMES = ("claude", "omp", "pi")
 
 
 def get(name):
+    """The Adapter for agent `name`. Raises AgentboxError for an unknown name."""
     from . import claude, omp, pi
     adapters = {"claude": claude.ADAPTER, "omp": omp.ADAPTER, "pi": pi.ADAPTER}
     if name not in adapters:

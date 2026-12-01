@@ -6,6 +6,7 @@ from .errors import AgentboxError
 
 
 def slice_dir(name, uid=None):
+    """The slice's cgroup directory under /sys/fs/cgroup."""
     uid = os.getuid() if uid is None else uid
     return f"/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/{name}"
 
@@ -42,6 +43,7 @@ def slice_memory_max(name):
 
 
 def _read(path):
+    """A file's stripped text, or None if it cannot be read."""
     try:
         with open(path) as f:
             return f.read().strip()
@@ -59,6 +61,8 @@ def usage(name):
 
 
 def check(settings, warn):
+    """Refuse (AgentboxError) when the configured slice is not installed with a memory cap; `warn` when its
+    memory or task use is above `slice_warn_fraction`. Does nothing when cgroup_parent is empty."""
     name = settings.cgroup_parent
     if not name:
         return

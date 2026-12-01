@@ -1,8 +1,8 @@
 """OMP (oh-my-pi) adapter.
 
-Nothing a session loads comes from the host's ~/.omp: that directory is not read at all (5-6 Nov; the
-setting that named it is retired, config.RETIRED). `~/.omp` in a session is a tmpfs of the session user,
-with these mounted on top:
+Nothing a session loads comes from the host's ~/.omp: that directory is not read at all (the setting that
+named it is retired, config.RETIRED). `~/.omp` in a session is a tmpfs of the session user, with these
+mounted on top:
 
   * **the installed plugin tree**, `~/.config/agentbox/omp/plugins`, which `ab profile install omp` builds
     from the profile's `plugins.toml` in one hardened container against the image's own OMP (installer.py).
@@ -10,7 +10,7 @@ with these mounted on top:
     `~/.omp/marketplaces.json` (`plugin_mounts`). The tree's lockfile names the image it was built against,
     and the session says so when that no longer matches or `plugins.toml` has changed since (`plugin_notes`).
     `--no-profile` and `profile = "off"` mount none; lockdown mounts the tree but runs OMP with
-    `--no-extensions`, so nothing in it loads (decisions.md, 15 Oct).
+    `--no-extensions`, so nothing in it loads.
   * **the two user files** Tim creates himself under `~/.config/agentbox/omp/` (USER_FILES): `config.yml`,
     mounted read-only at `~/.omp/agentbox-config.yml` and named in `PI_CONFIG_FILES` as an overlay OMP ranks
     above its own `agent/config.yml`; and `mcp.json`, mounted read-only at `agent/.mcp.json`. Neither is
@@ -40,68 +40,42 @@ from ..fsutil import write_private
 from . import Adapter, SessionSetup
 
 C_OMP = os.path.join(HOME, ".omp")                     # ~/.omp inside the session
-# The installed plugin tree and the marketplace registry beside it, at the paths OMP decides. A session
-# mounts them READ-ONLY from `~/.config/agentbox/omp/plugins`, which `ab profile install omp` builds.
-# These are the only two things a session gets for plugins, and nothing at all comes from the host's
-# ~/.omp any more (5 Nov; installer.py and decisions.md say what that replaced and why).
+# The installed plugin tree and the marketplace registry beside it, at the paths OMP decides (plugin_mounts).
+# See docs/decisions.md, "6 November 2026 -- `~/.omp` stops being an input".
 TREE_DST = os.path.join(C_OMP, "plugins")
 MARKETPLACES_DST = os.path.join(C_OMP, "marketplaces.json")
-# Files Tim creates himself under ~/.config/agentbox/omp/ (never copied from ~/.omp, never parsed or cleaned:
-# he is responsible for what is in them), mounted read-only at OMP's own path when they exist.
-#
-# `config.yml` joined them on 4 Nov. It used to come from `~/.omp/agent/config.yml` -- the host OMP's OWN
-# config -- so changing the default model of the OMP Tim runs himself changed the default model of every
-# agentbox session with it. agentbox's copy is now the only one a session sees.
-#
-# Since 12 Nov it is NOT mounted over `agent/config.yml`: OMP saves its settings by write-and-rename, and a
-# rename onto a bind mount fails with EBUSY, which killed the first interactive session that saved anything.
-# It is mounted read-only at CONFIG_OVERLAY and named in PI_CONFIG_FILES, an overlay OMP ranks ABOVE its own
-# `agent/config.yml` (reference/omp/settings.md, "Precedence"), so the host's values still win over anything a
-# session writes, and `agent/config.yml` is ordinary per-project agent state OMP may write. An explicit
-# `--config` (the lockdown overlay) ranks above PI_CONFIG_FILES, so lockdown wins over the host file too.
+# Files the user creates under ~/.config/agentbox/omp/ (never parsed or cleaned), mounted read-only when they
+# exist. config.yml is an overlay above `agent/config.yml`, not a mount over it (a rename onto a bind fails).
+# See docs/decisions.md, "2026-11-12 · OMP's `config.yml` is an overlay (`PI_CONFIG_FILES`), not a mount over
+# `agent/config.yml`".
 USER_FILES = (("config.yml", "agentbox-config.yml"),
               ("mcp.json", "agent/.mcp.json"))
-# `mags-codedev.yaml` is no longer a user file (15 Nov): MAGS-CodeDev f48ef34 dropped the ~/.omp/agent path
-# and reads ~/.config/mags-codedev/config.yaml only; a file mounted at the old path was simply ignored.
 CONFIG_OVERLAY = f"{C_OMP}/agentbox-config.yml"
-# agentbox's own privacy settings, always mounted and named FIRST in PI_CONFIG_FILES (20 Nov). OMP 18.13.3's
-# default web search chain starts with Parallel's keyless public endpoint, which is sent the query, the
-# session id and the model name, then Exa, Firecrawl and public scrapers; its fetch tool can fall back to
-# r.jina.ai. This pins search to the session model's own (`web/hosted`, no fallbacks: a model without search
-# gets none) and fetch to the in-process reader. OMP lets a later overlay win key by key, so Tim's config.yml
-# can still change one of these deliberately; the session's own agent/config.yml ranks below both and cannot.
-# pi-lens (a plugin in both the OMP and Pi profiles) installs linters and language servers at runtime, and
-# refreshes them: archives are checked against pinned sha256s, but its npm, pip, pipx and gem installs take
-# whatever is latest. Off in every OMP and Pi session (20 Nov); it uses the tools the image has.
+# pi-lens's runtime installs and refreshes (npm, pip, pipx and gem take whatever is latest), off in every OMP and
+# Pi session. See docs/decisions.md, "20 Nov 2026: pi-lens installs nothing at runtime".
 PI_LENS_NO_INSTALL = {"PI_LENS_DISABLE_TOOL_INSTALL": "1", "PI_LENS_DISABLE_LSP_INSTALL": "1",
                       "PI_LENS_DISABLE_TOOL_REFRESH": "1"}
+# Always mounted and named FIRST in PI_CONFIG_FILES, so the user's config.yml can override it key by key and the
+# session's own agent/config.yml cannot. See docs/decisions.md, "20 Nov 2026: OMP sessions keep web search and
+# page fetches off third-party services".
 PRIVACY_OVERLAY = f"{C_OMP}/agentbox-privacy.yml"
 PRIVACY_SETTINGS = ("modelRoles:\n  web: web/hosted\n"
                     "retry:\n  fallbackChains:\n    web: []\n"
                     "providers:\n  fetch: native\n")
 CONFIG_FILES_ENV = "PI_CONFIG_FILES"
-# Places in the per-project agent dir OMP loads code or code-running config from. They are covered read-only
-# (empty) so one session cannot plant something every later session of the project runs (review 2026-10-01
-# #2). The prompt dirs (skills, rules, prompts, agents, commands) are the profile's read-only mounts, or an empty
-# read-only cover where the profile has none (PROFILE_DIRS; review 30 Nov, #4); autolearn writes only to
-# AUTOLEARN_DIR.
+# Places in the per-project agent dir OMP loads code from, covered empty and read-only so one session cannot
+# plant something every later session runs. The prompt dirs are PROFILE_DIRS.
 CODE_DIRS = ("agent/extensions", "agent/hooks", "agent/tools")
-# Autolearn's own output directory. OMP writes learned skills ONLY here; `agent/skills` holds authored
-# skills and autolearn never writes to it, and both are discovered unconditionally
-# (oh-my-pi: packages/coding-agent/src/autolearn/managed-skills.ts, discovery/builtin.ts, docs/skills.md).
-# That is what makes a read-only profile at agent/skills safe: see docs/decisions.md, 29 Oct.
+# The only place autolearn writes learned skills, which is what makes a read-only profile at agent/skills safe.
+# See docs/decisions.md, "2026-10-29 — The host-owned agent profile, and the inbox".
 AUTOLEARN_DIR = "agent/managed-skills"
-# The profile's load paths: host-owned skills, rules, prompts, sub-agents and commands, read-only. Authored
-# content, which is exactly what the profile is -- so `agent/skills` is the right home for it.
 PROFILE_DIRS = ("skills", "rules", "prompts", "agents", "commands")
 CODE_FILES = ("agent/.mcp.json", "agent/mcp.json", "agent/settings.json")
 SECRET_HEADER = re.compile(r"auth|key|token|secret|cookie|session", re.I)
 LOCAL_PROVIDER = "llama-cpp"
 LOCKDOWN_OVERLAY = f"{C_OMP}/agentbox-lockdown.yml"
-# Code and config a repo can ship for OMP (or that OMP reads from Claude's layout). In lockdown each one that
-# exists is covered, empty and read-only: --no-extensions does not stop custom tools (itest, 1 Oct). The
-# project's .omp is covered whole rather than by a hand-picked list of its loaders (review step 5C, L1); Claude's
-# settings files are where its hooks are declared.
+# Code and config a repo can ship for OMP (or that OMP reads from Claude's layout), covered empty and read-only
+# in lockdown: --no-extensions does not stop custom tools. .omp is covered whole rather than loader by loader.
 REPO_CODE = (".omp", ".claude/extensions", ".claude/hooks", ".claude/tools", ".claude/settings.json",
              ".claude/settings.local.json", ".mcp.json")
 LOCKDOWN_SETTINGS = "mcp:\n  enableProjectConfig: false\n"
@@ -109,15 +83,9 @@ PATH = f"{C_OMP}/bin:/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 
 
 def plugin_mounts(settings, warn, plugins=True):
-    """[(host src, container dst)] for the installed plugin tree, read-only. [] when there is nothing to
-    mount, which is a normal state and not an error.
-
-    **This replaced a whitelist.** Plugins used to come from the host's `~/.omp`, which only
-    `omp-env install` produced, and most of `adapters/omp.py` existed because that directory was one
-    agentbox did not control: the provisioned-link validation, the `versions/<v>` resolution, the
-    referenced-version scan, the credential hard-link check and a mid-start recheck in case an
-    `omp-env install` moved something underneath a starting session. agentbox owns this tree, builds it
-    itself, and replaces it whole, so none of that is needed: a session mounts two paths read-only.
+    """[(host src, container dst)] for the installed plugin tree and its marketplaces.json, read-only. []
+    when there is nothing to mount, which is a normal state and not an error (a line goes to `warn`).
+    Raises AgentboxError if the tree or marketplaces.json is a symlink.
 
     `plugins=False` (`ab session start --no-profile`, or `profile = "off"`) returns nothing. agentbox's own
     `config.yml` still arrives either way -- the flag turns off the profile and its plugins, not
@@ -161,6 +129,7 @@ def plugin_notes(settings, warn, image_labels, plugins=True):
 
 
 def _walk_strings(obj):
+    """Every string in a nested dict/list structure."""
     if isinstance(obj, dict):
         for v in obj.values():
             yield from _walk_strings(v)
@@ -201,8 +170,8 @@ def _ip(host):
 
 def profile_instructions(settings, agent, profile_on):
     """The profile's own AGENTS.md, to follow the sandbox notes in the generated AGENTS.md ("" when the profile is
-    off, or has none), as Claude's CLAUDE.md is the notes and then the profile's CLAUDE.md (19 Nov: OMP and Pi
-    wrote the notes alone, so the profile's shared rules reached neither). A symlink is not followed."""
+    off, or has none), as Claude's CLAUDE.md is the notes and then the profile's CLAUDE.md. A symlink is not
+    followed."""
     if not profile_on:
         return ""
     path = os.path.join(settings.profile_src(agent), "AGENTS.md")
@@ -217,8 +186,10 @@ def build_models(seed, *, keys, model_host, model_port, warn, label="OMP"):
     """The session's models.yml from the keyless seed.
 
     Returns (doc, domains, used_keys): providers are kept only when their key file exists, except the local
-    model server, which is always there when `model_host` is set (agentbox.toml; no committed default). Each kept key is referenced by its variable name (AB_KEY_<NAME>);
-    its API domains are returned for the proxy's model allowlist.
+    model server, which is always there when `model_host` is set (agentbox.toml; no committed default). Each
+    kept key is referenced by its variable name (AB_KEY_<NAME>); its API domains are returned for the proxy's
+    model allowlist. Raises AgentboxError for a seed that carries a key, a credential header, a `!command`,
+    a `$` reference or a bad baseUrl; a provider left out is a line on `warn`.
     """
     seed = seed or {}
     if not isinstance(seed, dict) or not isinstance(seed.get("providers", {}), dict):
@@ -238,9 +209,8 @@ def build_models(seed, *, keys, model_host, model_port, warn, label="OMP"):
                 raise AgentboxError(f"{where}: header {h!r} looks like a credential; use `ab keys set {name}`")
         if any(s.startswith("!") for s in _walk_strings(conf)):
             raise AgentboxError(f"{where}: `!command` values are not allowed in the seed")
-        # `$NAME`/`${NAME}` is expanded from the agent's environment (Pi since 0.77, the OMP lineage): a header
-        # `${AB_KEY_OPENAI}` on another provider's baseUrl would send that key there. agentbox writes the only
-        # references itself (Tim, 18 Nov 2026).
+        # `$NAME` expands from the agent's environment, so a seed could send one provider's key to another.
+        # See docs/decisions.md, "18 Nov 2026: the Pi adapter (core), and `$` refused in the shared model seed".
         if any("$" in s for s in _walk_strings(conf)) or any("$" in str(h) for h in (conf.get("headers") or {})):
             raise AgentboxError(f"{where}: `$` is not allowed in the seed (it would expand an environment "
                                 "variable, such as another provider's key); agentbox adds the key references")
@@ -291,19 +261,16 @@ def build_models(seed, *, keys, model_host, model_port, warn, label="OMP"):
     return doc, sorted(domains), used
 
 
-# Prompt files OMP loads from its agent dir at start (review 30 Nov, #5; OMP 18.13.3: a SYSTEM.md replaces the
-# system prompt, the others add to it, set the personality, the watchdog or the title prompt). The agent dir is
-# per-project writable state, so a file left there by one session would steer every later one: moved to the
-# inbox before each start, as Pi's are (an empty read-only file is not an option: an existing file, even
-# empty, IS the prompt). AGENTS.md is generated and mounted read-only.
+# Prompt files OMP loads from its writable agent dir at start, moved to the inbox before each start (an empty
+# cover is no answer: an existing file, even empty, IS the prompt). See docs/decisions.md, "30 Nov 2026: every
+# profile load path is covered; agent-dir prompt files are moved aside (review 30 Nov, #4, #5, #6, #13)".
 LOADED_AT_START = ("SYSTEM.md", "SYSTEM_TEMPLATE.md", "RULES.md", "APPEND_SYSTEM.md", "PERSONALITY.md",
                    "WATCHDOG.md", "TITLE_SYSTEM.md")
 
 
 def move_loaded_files(sess, agent_dir, names, label):
-    """Move what the agent would load from its per-project agent dir at start into the inbox, each with a
-    provenance sidecar saying it was moved at start (review 30 Nov, #14: teardown gives sidecars only to items
-    that appeared DURING a session, so these had none). Returns the names moved."""
+    """Move each of `names` present in `agent_dir` into the session's inbox, each with a provenance sidecar
+    saying it was moved at start, and warn once. Returns the names moved."""
     import time
     from .. import profile
     inbox = sess.inbox
@@ -333,11 +300,9 @@ def move_loaded_files(sess, agent_dir, names, label):
 
 
 def context_prune_note(agent_dir, label):
-    """A line for the session start when pi-context-prune's saved settings send summaries to a chosen model
-    (review 30 Nov, #6). Its `/pruner` command saves the user's choice in `<agent dir>/context-prune/settings.json`,
-    per-project state a session writes; moving the file aside each start would wipe a real choice, so it is
-    reported instead (decisions.md, 30 Nov). The summarizer can only be a model of this session's registry,
-    i.e. a provider that has a key here. None when it is the default (the session's own model)."""
+    """A line for the session start when pi-context-prune's saved settings (`<agent dir>/context-prune/
+    settings.json`, written by `/pruner`) send summaries to a chosen model; None when it is the default (the
+    session's own model) or unreadable. Reported rather than moved aside, so a real choice survives."""
     path = os.path.join(agent_dir, "context-prune", "settings.json")
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -368,6 +333,8 @@ def _prepare_file(path):
 
 
 class OmpAdapter(Adapter):
+    """OMP: ~/.omp is a session tmpfs with per-project state and read-only pieces on top; see the module docstring."""
+
     def extra_profile_notes(self, inbox, kept=True):
         """Autolearn still works; what changes is where its output ends up."""
         where = (f"at the end of the session everything in it is moved to `{inbox}` for the user to review "
@@ -405,6 +372,8 @@ class OmpAdapter(Adapter):
         setup.mounts.append((path, dst, True))
 
     def prepare_session(self, sess, sandbox_notes):
+        """Generate models.yml and AGENTS.md, move agent-dir prompt files aside, and return the SessionSetup:
+        the ~/.omp tmpfs, state, plugin, user-file, overlay and cover mounts, env and key exports."""
         s = sess.settings
         state = sess.state_dir
         agent_dir, logs_dir = os.path.join(state, "agent"), os.path.join(state, "logs")
@@ -489,7 +458,7 @@ class OmpAdapter(Adapter):
 
 
 def missing_models_note(seed_path, label):
-    """Review 30 Nov, #15: a missing (or symlinked) model seed was silent, and the session simply had no providers
+    """The start-up line for a missing (or symlinked) model seed at `seed_path`: `label` then has no providers
     but the local model server."""
     what = "is a symlink, which is not followed" if os.path.islink(seed_path) and os.path.exists(seed_path) \
         else "does not exist"
@@ -513,6 +482,7 @@ def _missing_seeds_note(missing, seed_dir):
 
 
 def _omp_notes(doc):
+    """The OMP section of the generated AGENTS.md, naming the providers in models.yml `doc`."""
     names = ", ".join(sorted(doc.get("providers", {}))) or "none"
     return ("\n## OMP in this sandbox\n\n"
             f"- Model providers configured for this session: {names}. Other providers have no key here.\n"
@@ -538,21 +508,15 @@ ADAPTER = OmpAdapter(
     env={"NO_UPDATE_NOTIFIER": "1"},
     required_tools=["bash", "git", "omp", "bun", "python", "chromium", "podman", "podman-compose"],
     approvals_off_args=["--approval-mode=yolo"],
-    # With approvals on (lockdown), code shipped in the repo (.omp/, .claude/: extensions, hooks, tools, MCP
-    # servers) must not run unasked. OMP cannot switch off only the repo's extensions (its native loader
-    # reads .omp/ and ~/.omp/agent together), so lockdown drops extension discovery (Tim's plugins too) and
-    # the overlay turns off project MCP config (decisions.md, 1 Oct).
+    # Lockdown drops all extension discovery: OMP cannot switch off only the repo's. See docs/decisions.md,
+    # "2026-10-01 · OMP repo code in lockdown (Tim's decision 1)".
     approvals_on_args=["--approval-mode=always-ask", "--no-extensions", f"--config={LOCKDOWN_OVERLAY}"],
-    # The host-owned profile, read-only, at OMP's own load paths. Safe because autolearn writes only to
-    # agent/managed-skills (AUTOLEARN_DIR above), never to agent/skills -- the question that held this back
-    # until 29 Oct. If an installed OMP ever predates that split, these five mounts are what to drop.
+    # Safe only while autolearn writes to AUTOLEARN_DIR and never to agent/skills.
     profile_mounts={d: f"{C_OMP}/agent/{d}" for d in PROFILE_DIRS},
     state_mirrors={f"{C_OMP}/agent": "agent"},      # ~/.omp/agent is a bind of <state>/agent
-    # Autolearn's output: empty at the start of every session, harvested into the project's inbox at
-    # teardown, and kept by nothing. A learned skill is a proposal, not something later sessions load.
+    # Autolearn's output: empty each session, harvested into the inbox at teardown. A learned skill is a proposal.
     per_session_dirs=(("omp-managed-skills", f"{C_OMP}/{AUTOLEARN_DIR}"),),
-    # The inbox IS wired: a read-write directory at a path OMP does not load from, inside its own agent dir
-    # so it is in front of the agent. It is bound after `agent/` itself, so it survives that mount.
+    # Inside the agent dir so the agent sees it, at a path OMP does not load from; bound after `agent/` itself.
     inbox_mount=f"{C_OMP}/agent/inbox",
     proxy_url_env=["PUPPETEER_PROXY"],      # OMP passes only this to Chromium as --proxy-server
 )

@@ -1,4 +1,4 @@
-"""`ab keys`: model tokens and provider API keys (split out of cli.py; the parser scaffolding stays there)."""
+"""`ab keys`: model tokens and provider API keys (the parser scaffolding is in cli.py)."""
 import os
 
 from . import adapters, keys, tokens
@@ -6,12 +6,14 @@ from .errors import AgentboxError
 
 
 def cmd_keys_set(s, a):
+    """`ab keys set <provider>`: prompt for and store a provider's API key (not for claude)."""
     if a.provider == "claude":
         raise AgentboxError("Claude Code uses a subscription token: `ab keys rotate claude`")
     keys.set_key(s, a.provider)
 
 
 def cmd_keys_ls(s, a):
+    """`ab keys ls`: print each provider with a key, its variable and domains, and the Claude token's state."""
     found = keys.present(s)
     for provider in found:
         known = ", ".join(keys.PROVIDER_DOMAINS.get(provider, [])) or "domain from the model config's baseUrl"
@@ -22,10 +24,12 @@ def cmd_keys_ls(s, a):
 
 
 def cmd_keys_rm(s, a):
+    """`ab keys rm <provider>`: remove the provider's key file."""
     keys.remove(s, a.provider)
 
 
 def cmd_keys_rotate(s, a):
+    """`ab keys rotate claude`: replace the Claude subscription token."""
     if a.agent != "claude":
         raise AgentboxError("only `ab keys rotate claude` is supported")
     tokens.rotate(s.token_file(a.agent), a.agent)
@@ -35,7 +39,7 @@ def add_verbs(ks, add, ex):
     """The `ab keys` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is)."""
     x = add(ks, "rotate", "replace the Claude subscription token (from `claude setup-token`)",
             ex("ab keys rotate claude"))
-    # Only the agents that take a subscription token (22 Nov 2026, review nit: `omp` was offered and refused).
+    # Only the agents that take a subscription token.
     x.add_argument("agent", choices=[n for n in adapters.NAMES if adapters.get(n).token_env],
                    help="the agent whose subscription token to replace (currently: claude)")
     x.set_defaults(fn=cmd_keys_rotate)
