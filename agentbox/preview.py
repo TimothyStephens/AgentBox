@@ -1,5 +1,5 @@
-"""ab session preview: open one dev-tier service of a running session from your desktop browser (design: "Preview and
-deploy"; built 2 Oct after trial 2).
+"""ab session preview: open one dev-tier service of a running session from your desktop browser (design.md,
+"Preview and deploy").
 
     ab session preview <session> <service>:<port> [--port N]    -> http://127.0.0.1:N/ on this host
     ab session preview <session> --stop                         -> remove the session's previews
@@ -23,6 +23,7 @@ COMPOSE_SERVICE_LABELS = ("com.docker.compose.service", "io.podman.compose.servi
 
 
 def parse_target(target):
+    """`<service>:<port>` -> (service, port). Raises AgentboxError on anything else."""
     service, sep, port = (target or "").rpartition(":")
     if not sep or not SERVICE.match(service) or not port.isdigit() or not 0 < int(port) < 65536:
         raise AgentboxError(f"preview target {target!r}: give <service>:<port>, e.g. web:8000")
@@ -30,6 +31,7 @@ def parse_target(target):
 
 
 def free_port():
+    """A port on 127.0.0.1 that was free a moment ago."""
     s = socket.socket()
     try:
         s.bind((BIND, 0))
@@ -39,7 +41,8 @@ def free_port():
 
 
 def find_service(podman, session, service):
-    """The running dev container of `session` named `service` (container name or compose service)."""
+    """The name of the one running dev container of `session` named `service` (container name or compose
+    service). Raises AgentboxError when there is none or more than one."""
     sel = {"agentbox.session": session, "agentbox.role": "dev"}
     found = []
     for c in podman.containers_json(sel):
@@ -58,7 +61,7 @@ def find_service(podman, session, service):
 
 def forwarder_args(settings, project, session, container, port, inner_port, labels):
     """The forwarder's argv after `podman`: published on 127.0.0.1 only, hardened like the session's
-    sidecars, on the session's internal network only."""
+    sidecars, on the session's internal network only. Raises AgentboxError for a port outside 1024-65535."""
     if not 1024 <= port <= 65535:
         raise AgentboxError(f"preview port {port}: use 1024-65535")
     args = ["run", "-d", f"--name={session}-preview-{port}", f"--hostname={session}-preview"]
@@ -74,7 +77,8 @@ def forwarder_args(settings, project, session, container, port, inner_port, labe
 
 
 def start(settings, podman, session_name, target, port=None):
-    """Start a preview; returns (port, desktop command)."""
+    """Start a preview; returns (port, desktop command). Raises AgentboxError when the session is not running,
+    the target is invalid or not found, or podman refuses."""
     from . import session as sessionmod
     info = sessionmod.sessions(settings, podman).get(session_name)
     if not info or not info.get("alive"):

@@ -1,55 +1,19 @@
 """`plugins.toml`: what `ab profile install <agent>` installs, and the rules every entry has to satisfy.
 
-**The schema is the profile repo's, not agentbox's.** `agentbox-profile-omp/plugins.toml` already declares
-plugins as OMP *marketplace* entries pinned by commit sha, with the naming rules OMP itself enforces, and
-that file is deployed to `~/.config/agentbox/omp/profile/plugins.toml` -- where `profile.BUILD_ITEMS`
-already hashes and snapshots it. agentbox reads what the profile declares; it does not get to invent a
-format. (The first version of this module did invent one, modelled on omp-env's `manifest.json`, and was
-wrong: see decisions.md, 5 Nov.)
-
-**Three ways an OMP plugin can arrive** -- the profile's own comment says so, from
-`reference/omp/marketplace.md` and `reference/omp/extensions.md` -- and all three are expressible here now.
-The profile noted that the second and third "need a second entry kind first", and that this is an `ab`
-change rather than a profile change:
+The schema is the profile repo's, not agentbox's. Three entry kinds:
 
   * `[[plugin]]` -- a **marketplace** plugin: `id`, `marketplace`, `source`, `ref`. The source repo carries
     `.omp-plugin/marketplace.json`, or `.claude-plugin/marketplace.json` as the Claude-compatible fallback.
-  * `[[npm]]` -- an **npm package** that declares `omp.extensions` in its `package.json`.
-  * `[[repo]]` -- a **git checkout** linked with `omp plugin link`, for an extension that is neither
-    published to npm nor carrying a marketplace catalog. `extension_dir` is the subdirectory that holds it,
-    `.` when the repo *is* it.
+  * `[[npm]]` -- an **npm package** at an exact `version`.
+  * `[[repo]]` -- a **git checkout**, `extension_dir` being the subdirectory that holds the extension (`.` when
+    the repo is it).
 
-**Everything is pinned to an exact thing, and `ref` is a 40-character sha.** That rule is the profile's,
-with the profile's reason: *"Never a branch or tag: marketplace catalogs are mutable and an unpinned
-install is not reproducible."* It is applied to `[[repo]]` too -- the reason does not stop at marketplaces,
-and a branch would make the tree a session mounts depend on when it happened to be installed. An earlier
-draft of this module allowed a branch for git entries, on the grounds that the sources are tracked on
-`main`; the profile's rule is the better one. "A sha is a nuisance to look up" is a tooling problem --
-`git ls-remote <url> <branch>` prints one, and `ab profile install <agent> --resolve` reports the current
-sha of every entry (17 Nov) -- not a reason to loosen the file. npm entries name an exact version for the
-same reason.
-
-**What the pins do not cover** (corrected 30 Nov 2026, review #10). An earlier draft promised
-`ab profile install --locked` to reproduce a tree from recorded commits, and this docstring then said that with
-every `ref` a sha "the declaration IS the lock". That holds for what the file names -- a catalog or checkout at
-its sha, an npm package at its exact version -- and not for what those pull in: npm (Pi) and Bun (OMP) resolve
-the dependencies at install time, so a re-run can install different transitive versions. There is still no
-committed lockfile and no `--locked`; instead the install records every installed package with its version and
-integrity in the tree's `install.json` (`resolved`, read from the tree's package-lock.json or bun.lock), and says
-what changed since the previous install, at install and at the next sessions' start (installer.py). A
-marketplace entry's own `source` is checked too: a relative path inside the pinned clone, or an object source
-with a 40-character `sha`, or the install is refused (review #11).
-
-**Why this is a validator rather than a loop over a TOML file.** Every string here becomes argv in a
-container that has network, and several become directory names in a tree every OMP session mounts
-read-only. A `ref` that starts with `-` is a git option; a `..` in a path leaves the tree; a credential in
-a URL is a credential in a sandbox; and an unknown key that is silently ignored turns a typo'd `verison`
-into an entry with no version at all.
-
-What is deliberately NOT here: a `pylibs` section. omp-env produced that directory, but nothing declares a
-python dependency, so the installer does not invent a source for one. If a plugin turns out to need python
-libraries, that becomes a `[[pylib]]` section with pinned, hashed requirements -- the rule
-`images/*/Containerfile` already enforces for pip.
+Every `ref` is a 40-character sha and every npm version exact; what those pull in transitively is not pinned
+(the installer records it instead). Every string becomes argv or a directory name in an install container
+with network, so anything doubtful, including an unknown key, is refused with AgentboxError. See
+docs/decisions.md, "5 November 2026 (later) -- `plugins.toml` is the profile's format, and agentbox was wrong
+about it" and "30 Nov 2026: plugin installs record their resolved packages, check catalog sources, and run no
+Bun scripts (review 30 Nov, launcher #10, #11, #12)".
 """
 import os
 import re
@@ -78,18 +42,10 @@ KEYS = {"plugin": {"id", "marketplace", "source", "ref"},
         "repo": {"name", "url", "ref", "extension_dir"}}
 REQUIRED = {"plugin": KEYS["plugin"], "npm": KEYS["npm"], "repo": {"name", "url", "ref"}}
 SECTIONS = ("plugin", "npm", "repo")
-# Which sections each agent's plugins.toml may use. OMP has three ways a plugin can arrive (above). Claude
-# Code has one: a marketplace catalog, loaded from a directory a session can see (the probe of 9 Nov,
-# decisions.md). An `[[npm]]` or `[[repo]]` entry in a Claude profile is a declaration nothing could honour,
-# so it is refused by name rather than installed as nothing.
-# Pi (18 Nov) takes an npm package or a git checkout, the two shapes OMP already has: Pi installs both kinds
-# itself from `npm:` and `git:` sources, and loads a local directory in place. It has no marketplaces. For Pi,
-# a `[[repo]]`'s `extension_dir` is the Pi package's directory inside the repo (`.` when the repo is one).
+# Which sections each agent's plugins.toml may use; a section the agent cannot honour is refused by name.
+# For Pi, a `[[repo]]`'s `extension_dir` is the Pi package's directory inside the repo.
 AGENT_SECTIONS = {"omp": SECTIONS, "claude": ("plugin",), "pi": ("npm", "repo")}
-# A `[[repo]]` entry is cloned to `<tree>/.agentbox/sources/<name>`, and a `[[plugin]]` entry's catalog to
-# `<tree>/.agentbox/sources/<marketplace>`: one directory of names, shared by the two kinds, which is what
-# `_check_unique` checks across them. (npm entries land in `node_modules/` at the tree root, nowhere near
-# it, so no name is reserved for them any more.)
+# `[[repo]]` names and `[[plugin]]` marketplaces share `<tree>/.agentbox/sources/`; `_check_unique` checks them.
 
 
 class Entry:
@@ -248,10 +204,8 @@ def _entry(kind, table, what):
 
 
 def _check_unique(entries):
-    """A label listed twice is a file that cannot say what it means. Two entries that would write the same
-    directory are worse: the second silently wins -- and a `[[repo]]` named like a `[[plugin]]`'s marketplace
-    is exactly that, since both are cloned to `.agentbox/sources/<name>` (the install script's `rm -rf` of
-    the second would delete the first's checkout after it was added)."""
+    """Refuse a label listed twice, one marketplace at two sources or refs, and a `[[repo]]` named like a
+    `[[plugin]]`'s marketplace (both would be cloned to `.agentbox/sources/<name>`)."""
     seen = set()
     dirs = {}
     catalogs = {}
@@ -260,8 +214,7 @@ def _check_unique(entries):
             _refuse(f"{e.kind} {e.label}", "is listed twice")
         seen.add((e.kind, e.label))
         if e.kind == "plugin":
-            # Two plugins from one catalog share one clone, so one source at one commit: otherwise the
-            # second entry silently changes what the first loads (22 Nov 2026, review #24).
+            # Two plugins from one catalog share one clone, so one source at one commit.
             first = catalogs.setdefault(e.marketplace, e)
             if (first.source, first.ref) != (e.source, e.ref):
                 _refuse(f"plugin {e.label}", f"marketplace {e.marketplace!r} is declared at two different "

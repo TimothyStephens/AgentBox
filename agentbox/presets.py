@@ -16,16 +16,10 @@ from .config import load_toml
 from .errors import AgentboxError
 
 # Every one of these is derived from projectkeys.KEYS, the single settings table: which keys a preset may
-# set, their allowed values, and the looseness order a ceiling compares on (audit: five parallel lists).
+# set, their allowed values, and the looseness order a ceiling compares on.
 SETTINGS = projectkeys.PRESET_SETTINGS
-# Ordered keys that are NOT preset settings, so the ceiling must check them against the project entry
-# itself (observe_logs). Derived, so a future ordered key is covered without touching the ceiling.
-#
-# Security-relevant ones only. A ceiling bounds a project's security POSTURE, and a key that grants no
-# capability has no posture to bound: `profile` has an order (off is less than on) but turning the
-# host-owned profile on grants nothing, and a ceiling that refused it would refuse `profile = "on"` under
-# lockdown while an unstored project got "on" anyway -- a rule that means two different things depending on
-# whether the default happens to be written down.
+# Ordered keys that are NOT preset settings, so the ceiling checks them against the project entry itself
+# (observe_logs). Security-relevant ones only: `profile` is ordered but turning it on grants nothing.
 ORDERED_NON_SETTINGS = tuple(k.name for k in projectkeys.KEYS
                              if k.values and k.kind != "preset" and k.security)
 ALLOWED = projectkeys.ALLOWED
@@ -33,12 +27,10 @@ LOOSENESS = projectkeys.LOOSENESS
 EGRESS = projectkeys.BY_NAME["egress"].values
 PODMAN_TIERS = projectkeys.PODMAN_TIERS
 
-# "build" and "script" are the canonical names; "pods" and "python" are kept as true aliases (separate
-# entries holding the identical dict, not a redirect), so a project already using "pods"/"python" resolves
-# exactly as it did before this preset set grew (test_policy.py's parity tests pin this).
+# "pods" and "python" are aliases of "build" and "script": separate entries holding identical values (see ALIASES).
 BUILTIN = {
-    # `ceiling` is preset metadata, not a project setting: overrides may only tighten this preset. It is
-    # an attribute rather than a name test, so a user's own preset can be one too (audit F5).
+    # `ceiling` is preset metadata, not a project setting: overrides may only tighten this preset. An
+    # attribute rather than a name test, so a user's own preset can be one too.
     "lockdown": {"compose": "ro", "egress": "locked", "podman": {"tier": "none"}, "caps": "refused",
                  "secrets": "locked", "approvals": "on", "data": "ro-only", "code": "rw", "ceiling": True},
     "build": {"compose": "rw", "egress": "packages", "podman": {"tier": "dev", "live": "observe"},
@@ -80,9 +72,8 @@ DESCRIPTIONS = {
 }
 
 
-# The old names, kept as aliases of the canonical ones. Both names exist in BUILTIN with identical values
-# (so provenance still reads "preset pods"); this map is what tells the preset-change check that moving a
-# project between the two is a rename, not a change of posture.
+# Both names exist in BUILTIN (so provenance still reads "preset pods"); this map tells the preset-change check
+# that moving between them is a rename, not a change of posture.
 ALIASES = {"pods": "build", "python": "script"}
 
 
@@ -138,6 +129,9 @@ def materialize_open_egress(entry, presets):
 
 
 def load_presets(presets_dir):
+    """{name: values} for the built-ins plus every `<name>.toml` in `presets_dir`. A file named after a
+    built-in customises it; a new name inherits lockdown's values for every key it omits; either is a ceiling
+    unless it says `ceiling = false`. Raises AgentboxError for a redefined lockdown or an invalid value."""
     presets = {k: dict(v) for k, v in BUILTIN.items()}
     if os.path.isdir(presets_dir):
         for fn in sorted(os.listdir(presets_dir)):
@@ -147,9 +141,7 @@ def load_presets(presets_dir):
             custom = load_toml(os.path.join(presets_dir, fn))
             if name == "lockdown":
                 raise AgentboxError("the lockdown preset cannot be redefined")
-            # A brand-new preset name inherits lockdown's restrictive values for every key it omits, so a
-            # minimal user file is fail-closed (it used to inherit `python`, which quietly granted packages
-            # egress and turned approvals off). A file named after a built-in customises that built-in.
+            # A new name inherits lockdown's values, so a minimal user file is fail-closed.
             base = dict(presets.get(name, BUILTIN["lockdown"]))
             base.update(custom)
             # Fail-closed: a preset a user file defines or modifies is a ceiling (overrides may only
@@ -175,7 +167,8 @@ def _validate(values, where):
 
 
 def effective(project_name, project, presets):
-    """Return {setting: (value, source)} for a project."""
+    """Return {setting: (value, source)} for a project. Raises AgentboxError for an unknown preset, an
+    invalid override, or an override that loosens a ceiling preset."""
     preset_name = project.get("preset")
     if preset_name not in presets:
         raise AgentboxError(f"project {project_name}: unknown preset {preset_name!r}; choose one of:\n  "
@@ -192,13 +185,8 @@ def effective(project_name, project, presets):
         out["egress"] = ("packages", f"preset {preset_name} (open only when the project says so)")
 
     if preset.get("ceiling"):
-        # "Overrides may only tighten this preset." Every comparison runs through the settings table's
-        # looseness order, so it covers podman (tier AND live, component-wise) and observe_logs -- which a
-        # hand-written per-key check kept forgetting -- and any ordered key added later.
+        # Every comparison runs through the settings table's looseness order, so any ordered key is covered.
         def refuse(key, value, limit, *, from_preset):
-            # Where the limit comes from, truthfully (audit F-12): a preset VALUE for a setting the preset
-            # resolves, otherwise the settings table's tightest value -- `observe_logs = false` was being
-            # reported as "the preset's own value", which no preset sets.
             why = (f"the preset's own value is {limit!r}" if from_preset
                    else f"a ceiling allows only the tightest value for it, {limit!r}")
             trust = (f". {key} is for an agent you trust with real secrets or live data; a ceiling preset such "

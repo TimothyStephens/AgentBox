@@ -6,8 +6,7 @@ from .fsutil import inside
 
 SYSTEM = ("/etc", "/var", "/usr", "/boot", "/dev", "/run", "/proc", "/sys", "/bin", "/sbin",
           "/lib", "/lib32", "/lib64", "/libx32", "/opt", "/root", "/srv", "/snap", "/mnt", "/media")
-# Every user's scratch space. Refused as a grant in itself (the whole of it is other people's files too);
-# a private directory below one is an ordinary grant, which is why these are not in SYSTEM (item 5).
+# Refused as a grant in itself (other users' files too), but not in SYSTEM: a private directory below is fine.
 SHARED_SCRATCH = ("/tmp", "/var/tmp")
 HOME_PROTECTED = (".ssh", ".gnupg", ".local/share/containers", ".config/containers", ".config/systemd",
                   ".config/autostart", ".local/bin", ".claude", ".claude.json", ".omp",
@@ -17,8 +16,7 @@ HOME_PROTECTED = (".ssh", ".gnupg", ".local/share/containers", ".config/containe
 
 def protected_paths(home, extra=()):
     """Paths no grant may equal, sit inside, or contain: each home entry as written and, where it exists
-    and is a link, where it really is. The grant is realpath'd before the comparison, so a `~/.gnupg` that
-    links to `~/vault/gpg` protected nothing until the target was listed too (item 5)."""
+    and is a link, where it really is (the grant is compared realpath'd, so a link's target must be listed)."""
     out = []
     for p in HOME_PROTECTED:
         literal = os.path.join(home, p)
@@ -39,12 +37,9 @@ def grants_of(entry):
 
 
 def _check_within_one_project(name, mine):
-    """One project's own grants: a read-write grant may not sit inside its own read-only one (audit F-7).
-
-    The deeper mount wins, so that subtree would be writable while `ab project show` lists it under data_ro:
-    the display would say read-only and the session would not be. The other direction is allowed -- a
-    read-only grant inside a read-write one makes that subtree read-only, which is tighter than the display,
-    not looser -- and so is a read-write grant inside the (read-write) root, where both mounts agree."""
+    """One project's own grants: a read-write grant may not sit inside its own read-only one, since the
+    deeper mount wins and the subtree would be writable while listed as read-only. Raises AgentboxError.
+    (Read-only inside read-write is allowed: it is tighter, not looser.)"""
     for mine_real, mine_rw in mine:
         if not mine_rw:
             continue
@@ -65,10 +60,8 @@ def check_overlaps(name, entry, reg):
     """No read-write grant may overlap another project's grants, in either direction; read-only may overlap
     read-only, which is what shared reference data is for.
 
-    This is the only cross-project overlap check. check_grant used to take an `other_roots` list, but it
-    only ever held other projects' ROOTS, so a data_rw grant could sit inside another project's data_rw or
-    data_ro: two projects writing one tree, or one writing what another reads, with neither session able to
-    tell (audit F3). Run at `ab project add`, `ab project set` and session start."""
+    This is the only cross-project overlap check, run at `ab project add`, `ab project set` and session start.
+    Raises AgentboxError on the first overlap."""
     mine = [(os.path.realpath(os.path.expanduser(p)), rw) for p, rw in grants_of(entry)]
     _check_within_one_project(name, mine)
     for other_name, other in sorted(reg.items()):
@@ -90,7 +83,8 @@ def check_overlaps(name, entry, reg):
 
 def check_grant(path, *, home, extra_protected=(), kind="grant"):
     """Resolve a grant and refuse it if it is unsafe in itself: `/`, $HOME or an ancestor, a system
-    directory, or a protected path. Cross-project overlap is check_overlaps' job. Returns the real path."""
+    directory, or a protected path. Cross-project overlap is check_overlaps' job. Returns the real path;
+    raises AgentboxError."""
     if not path:
         raise AgentboxError(f"{kind}: empty path")
     real = os.path.realpath(os.path.expanduser(path))
@@ -98,7 +92,6 @@ def check_grant(path, *, home, extra_protected=(), kind="grant"):
         raise AgentboxError(f"{kind} {path}: not an existing directory")
     home = os.path.realpath(home)
 
-    # `/`, $HOME and every ancestor of $HOME
     if real == "/" or inside(home, real):
         raise AgentboxError(f"{kind} {path}: {real} is / or $HOME or one of its ancestors")
     for s in SYSTEM:
@@ -119,7 +112,7 @@ def check_deploy_binds(name, binds, entry, reg, *, home, extra_protected=()):
     with every project's backups is one), and may not overlap this project's root (agent-written: binding it
     would let the agent change what the live stack reads after the review) or any grant of another project, in
     either direction. The project's own data_ro and data_rw grants may be bound: a media library or a data dir
-    the agent also sees is what D4 is for. Returns the real paths."""
+    the agent also sees is what D4 is for. Returns the real paths; raises AgentboxError."""
     out = []
     for b in binds:
         real = check_grant(b, kind="deploy_bind", home=home, extra_protected=extra_protected)

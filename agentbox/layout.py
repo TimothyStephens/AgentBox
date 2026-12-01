@@ -1,20 +1,8 @@
 """The data directory's project layout: the one-time move into `projects/`, and a project's identity.
 
-**Why `projects/`** (decisions.md, 9 Nov 2026). Project state used to sit directly in the data dir, beside
-agentbox's own `logs/`, `backups/`, `built-images/`, `profiles/` and `tmp/`. Nothing reserved those names, so
-`ab project add logs ...` would have put that project's transcripts inside the kept logs; and one project's
-things were spread over four top-level directories, which is what made `ab project purge` leave the gate's
-built-image record and the backups behind. Now `projects/<name>/` holds everything one project owns
-(config.py lists it), a project name cannot collide with anything, and purge removes one directory.
-
-**Why an identity file.** `ab project rm` keeps the state so that re-adding the name reattaches it, which is
-right when it is the same project and a quiet merge when it is not: a new project given an old name
-inherited the old one's memory, inbox, backups and -- the part that matters under the threat model -- the
-gate's record of the images the old project built, which the dev tier may run. Nothing on disk said which
-root a state directory belonged to; the registry entry was the only link, and `rm` deletes it. So
-`projects/<name>/project.json` records the root the state was made for. `ab project add` compares and
-refuses a different root unless told `--reattach` (carry the state over) or `--fresh` (archive it first);
-a session start compares too, against a registry edited by hand.
+`projects/<name>/` holds everything one project owns; `projects/<name>/project.json` records the root its state
+was made for, so a new project given an old name cannot silently inherit that state. See docs/decisions.md,
+"2026-11-09 · One project is one directory under `projects/`; a project's state knows its root".
 """
 import json
 import os
@@ -41,11 +29,9 @@ def _move(src, dst, moved):
 def migrate(settings, warn=lambda m: None):
     """Move a flat data dir into the `projects/` layout, once. Returns what was moved, as `old -> new` lines.
 
-    Three things lived at the top level keyed by project name: `<name>/` (state), `backups/<name>/` and
-    `built-images/<name>.json`. Each moves under `projects/<name>/` by rename -- same filesystem, atomic, and a
-    live session's bind mounts follow the directory (a mount is attached to the inode, not the path).
-    Anything that is not a project name, or whose destination already exists, is left where it is and named
-    in a warning: guessing would be how two projects' state gets merged."""
+    `<name>/`, `backups/<name>/` and `built-images/<name>.json` move under `projects/<name>/` by rename (atomic;
+    a live session's bind mounts follow the inode). Anything that is not a project name, or whose destination
+    exists, is left in place and reported through `warn`: guessing could merge two projects' state."""
     data = settings.data_dir
     if not os.path.isdir(data):
         return []
@@ -150,6 +136,7 @@ def has_state(settings, project):
 
 
 def mismatch_message(settings, project, ident, root):
+    """The refusal text for a state directory `ident` that belongs to a root other than `root`."""
     base = settings.project_dir(project)
     return (f"project {project}: the state at {base} belongs to {ident['root']} (registered "
             f"{ident.get('created', '?')}), and this root is {root}. Reusing the name would hand the new "

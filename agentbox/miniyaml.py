@@ -19,6 +19,7 @@ def _err(n, msg):
 
 
 def _strip_comment(line):
+    """`line` without a trailing `# comment`; a `#` inside a quoted string is kept."""
     quote = None
     skip = False
     for i, c in enumerate(line):
@@ -26,8 +27,7 @@ def _strip_comment(line):
             skip = False
             continue
         if quote:
-            # `''` inside single quotes and `\"` (any backslash escape) inside double quotes do not end the
-            # string; ending it there cut `'it''s # x'` at the `#` (item 50).
+            # `''` inside single quotes and any backslash escape inside double quotes do not end the string
             if quote == "'" and c == "'" and line[i + 1:i + 2] == "'":
                 skip = True
             elif quote == '"' and c == "\\":
@@ -42,6 +42,7 @@ def _strip_comment(line):
 
 
 def _lines(text):
+    """[[indent, text, line number]] for every non-blank line, comments stripped."""
     out = []
     for n, raw in enumerate(text.splitlines(), 1):
         body = _strip_comment(raw).rstrip()
@@ -155,7 +156,7 @@ def _block(lines, i, indent):
 
 def _nested(lines, i, indent, item=False):
     """The value of a `key:` or `-` with nothing after it: a nested block, or null. A `- x` at the same
-    indent is a `key:`'s compact sequence, but an empty `-` item's next sibling (22 Nov 2026, review #27b)."""
+    indent is a `key:`'s compact sequence, but an empty `-` item's next sibling."""
     if i + 1 < len(lines):
         nxt = lines[i + 1]
         if nxt[0] > indent or (not item and nxt[0] == indent and _is_item(nxt[1])):
@@ -169,9 +170,6 @@ def _seq(lines, i, indent):
         _ind, text, n = lines[i]
         rest = text[1:].lstrip()
         if _is_item(rest):
-            # `- - x`: a sequence inside a sequence on one line. It used to come back as the string "- x";
-            # refused, as every other unsupported form is (item 50). The block form (`-` then an indented
-            # `- x`) is read.
             _err(n, "a nested sequence on one line (`- - x`) is not supported; put the inner list on the "
                     "next lines, indented")
         if not rest:
@@ -211,6 +209,7 @@ def _map(lines, i, indent):
 
 
 def loads(text):
+    """Parse `text` in the supported subset; None for an empty document. Raises AgentboxError naming the line."""
     lines = _lines(text)
     if not lines:
         return None
@@ -223,4 +222,5 @@ def loads(text):
 
 
 def dumps(doc):
+    """`doc` as YAML (indented JSON, which YAML reads), with a trailing newline."""
     return json.dumps(doc, indent=2) + "\n"

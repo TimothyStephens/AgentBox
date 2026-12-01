@@ -1,6 +1,5 @@
 """The end of a session, whoever ends it (the launcher, `ab session kill`, `ab session gc`): logs kept, the
-end-of-session scan, removal; and gc's sweeps of what nothing can use any more. Moved out of session.py
-(item 54); session re-exports it."""
+end-of-session scan, removal; and gc's sweeps of what nothing can use any more. session re-exports it."""
 import json
 import os
 import queue
@@ -23,10 +22,9 @@ SCAN_STATE = "scan-state.json"
 
 
 SIDECAR_LOGS = ("proxy", "sockguard", "sockguard-dev")      # container `<session>-<name>`, kept as <name>
-# agentbox's own containers, removed without a stop timeout: their logs are kept before the removal and none
-# holds state. `-t 5` sat out the full 5 s on the proxy and the holder (sleep as PID 1 ignores SIGTERM), 16 Nov.
-# Every other container of the session -- the agent's, and whatever the agent ran in the dev tier (a
-# database, say) -- keeps a graceful stop.
+# agentbox's own containers, removed with `-t 0` (logs already kept, no state); every other container keeps
+# a graceful stop. See docs/decisions.md, "2026-11-16 · Profiling `ab`: podman waits, not Python; sidecars log
+# to files and stop at once".
 SIDECARS = SIDECAR_LOGS + ("holder",)
 
 
@@ -38,6 +36,7 @@ def log_path(settings, session, started, kind):
 
 
 def _keep(path, data):
+    """Write `data` to a new private file at `path`; False if it already exists."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     try:
         write_private(path, data, atomic=False)
@@ -57,8 +56,7 @@ def _keep_logs(settings, podman, session, started, warn):
         try:
             logs = podman.run(["logs", f"{session}-{kind}"], check=False)
             if logs.returncode == 0 and logs.stdout:
-                # stdout is squid's access log and sockguard's audit; stderr is squid's cache.log, which says why
-                # an upstream connection failed (the egress flake, 2 Oct)
+                # stderr is squid's cache.log, which says why an upstream connection failed
                 text = (logs.stdout or "") + (f"\n--- stderr ---\n{logs.stderr}" if logs.stderr else "")
                 _keep(log_path(settings, session, started, kind), text.encode())
         except (AgentboxError, OSError) as e:
@@ -70,8 +68,7 @@ def _harvest_per_session_dirs(box, inbox, warn):
 
     OMP's autolearn writes learned skills to `agent/managed-skills`, which agentbox gives it empty every
     session: a skill the agent wrote itself is a proposal, so it goes to the review queue rather than
-    straight into what later sessions load. Copied, then left to `_inbox_report` to give provenance to --
-    so a harvested skill carries the same record as anything else in the inbox."""
+    straight into what later sessions load. `_inbox_report` then gives it provenance like any other item."""
     for src in box.get("harvest") or []:
         if not os.path.isdir(src):
             continue
@@ -95,9 +92,7 @@ def _inbox_report(settings, doc, session, warn, now=None):
     inbox = box.get("dir") or settings.inbox_dir(box["project"], box["agent"])
     _harvest_per_session_dirs(box, inbox, warn)
     if box.get("ephemeral"):
-        # Nothing is recorded or promised: this inbox is about to be deleted with the rest of the session's
-        # state. Saying how many items are going is still worth it -- silently dropping the agent's work
-        # would be the surprise.
+        # This inbox is deleted with the session's state: record nothing, but say what is lost.
         going = [n for n in profile.items(inbox) if n not in set(box.get("items") or ())]
         if going:
             warn(f"agentbox: {len(going)} item(s) were written to this lockdown session's inbox "
@@ -133,10 +128,9 @@ def _scan_doc(settings, session, warn):
 
 def _scan_shared(settings, doc, session, warn):
     """The part of the scan that reads what the project's NEXT session writes: the inbox (provenance for the
-    new items, the per-session harvest) and the agent state (memory, instructions, settings). It runs before
-    the project lock is released, so a session started the moment the lock is free cannot have its items
-    recorded as this one's or its memory edits reported as this one's. Both are small. Returns the agent
-    state's (summary, report lines), or None. Never raises."""
+    new items, the per-session harvest) and the agent state (memory, instructions, settings). Must run before
+    the project lock is released, so the next session's changes are not reported as this one's. Returns the
+    agent state's (summary, report lines), or None. Never raises."""
     try:
         _inbox_report(settings, doc, session, warn)
     except Exception as e:
@@ -155,19 +149,17 @@ def _scan_grants(settings, session, started, doc, state, warn, note=lambda: None
     """The grant scan (the long part: it walks every writable grant) and the kept report. Returns the summary
     lines to show, or None. Never raises. `note()` may return a line the report leads with."""
     try:
-        # base_branch comes from the project registry, recorded in the scan state at session start, so
-        # `ab session kill` and `gc` name the same branch the launcher would have.
         summary, text = scan.report(doc["state"], doc["grants"], skip=doc.get("skip"),
                                     base_branch=doc.get("base_branch"))
         if state:
             s2, lines = state
             summary, text = summary + s2, text + "\n" + "\n".join(lines)
-    except Exception as e:           # the scan informs; it must never stop the teardown (review step 5C, H3)
+    except Exception as e:           # the scan informs; it must never stop the teardown
         warn(f"agentbox: end-of-session scan failed: {e!r}")
         return None
     trust = [f"WARNING (recorded at the start): {w}" for w in doc.get("trust") or []]
     if trust:
-        # data_env/data_bind were on: the record of this session says so, first (decisions.md, 19 Nov 2026)
+        # See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)".
         summary, text = trust + list(summary), "\n".join(trust) + "\n" + text
     extra = note()
     if extra:
@@ -190,6 +182,7 @@ def _scan(settings, session, started, warn):
 
 
 def _session_meta(settings, session):
+    """The session's session.json as a dict; {} when missing or unreadable."""
     try:
         with open(os.path.join(settings.session_run_dir(session), "session.json")) as f:
             meta = json.load(f)
@@ -209,7 +202,8 @@ class _Marker:
     """`stopping.json` in the session run dir for as long as a teardown runs: who runs it (pid and start
     time, so liveness can tell a teardown still running from one that died), when it began, the step it is
     on and since when, and whether the project is `released` yet (liveness.stopping_marker reads it). Written
-    only while the run dir exists -- a husk with no run dir gets none -- and removed with the run dir."""
+    only while the run dir exists, and removed with it. See docs/decisions.md, "19 Nov 2026: a session being
+    torn down says so ("stopping")"."""
 
     def __init__(self, settings, session):
         self.path = os.path.join(settings.session_run_dir(session), STOPPING)
@@ -218,6 +212,7 @@ class _Marker:
                     "step_since": now, "released": False}
 
     def step(self, name, **extra):
+        """Record that teardown is now on step `name` (plus any `extra` fields). Never raises."""
         self.doc.update(step=name, step_since=time.time(), **extra)
         if not os.path.isdir(os.path.dirname(self.path)):
             return
@@ -227,7 +222,9 @@ class _Marker:
             pass                     # the marker informs; it must never stop the teardown
 
 
-END_LIMIT = 30 * 60       # seconds for the work after the release: `tm session end` and the grant scan together
+# Seconds for the work after the release: `tm session end` and the grant scan together.
+# See docs/decisions.md, "19 Nov 2026: the work after the release has a time limit (30 min)".
+END_LIMIT = 30 * 60
 
 
 class _CutShort(Exception):
@@ -236,9 +233,8 @@ class _CutShort(Exception):
 
 def _within(deadline, fn):
     """Run fn() in a daemon thread and wait for it until `deadline` (time.monotonic()). Returns (finished,
-    result). One that is not finished is left running and no longer waited for: a daemon thread ends with the
-    process. Nothing in it holds the project any more (the lock is released before), so the only cost of
-    letting it go is the report it would have written."""
+    result). One that is not finished is left running, unwaited; it ends with the process. Only for work
+    after the project lock is released, so abandoning it costs nothing but its report."""
     left = deadline - time.monotonic()
     if left <= 0:
         return False, None
@@ -253,14 +249,11 @@ OUTPUT_DRAIN = 10.0      # seconds teardown waits, at its very end, for its queu
 
 
 class _Outbox:
-    """Teardown's output, written by a thread of its own, in order.
+    """Teardown's output, written by a thread of its own, in order. Call it with a line to queue it.
 
-    A write to a terminal blocks when the terminal stops reading -- output paused (XOFF), or an SSH session
-    whose client went to sleep with the connection still open -- and teardown runs with SIGINT, SIGTERM and
-    SIGHUP ignored, so nothing would get it going again. That is the likeliest reading of the 18 Nov stall:
-    the launcher went quiet right after writing its scan report, in the stretch whose next act was printing
-    the scan summary. So teardown only queues lines; the bookkeeping never waits on the terminal, and the
-    one wait it does -- `drain`, after everything else -- is bounded."""
+    A terminal write can block for good (XOFF, a sleeping SSH client) while teardown ignores SIGINT, SIGTERM
+    and SIGHUP, so teardown only queues lines and its one wait, `drain`, is bounded. See docs/decisions.md,
+    "19 Nov 2026: teardown's output comes last, through a thread of its own"."""
 
     def __init__(self, out):
         self.out = out
@@ -317,7 +310,8 @@ def _teardown(settings, podman, session, warn, exit_reason, limit):
     come here, so each keeps the logs and runs the end-of-session scan. `exit_reason` is what the Toulmin end
     message carries: agent_exit, signal, kill, gc or error (toulmin.EXITS).
 
-    The order is the point (19 Nov 2026, after a launcher held its project for 22 hours past its scan):
+    The order is the point (see docs/decisions.md, "19 Nov 2026: teardown frees the project as soon as nothing
+    of the session runs"):
       1. stop the service and gate (nothing new can be created), keep the logs, remove the containers, pods,
          volumes and networks -- no failure here skips the rest;
       2. the bookkeeping that touches what the project's next session uses: the inbox and agent-state part of
@@ -327,7 +321,7 @@ def _teardown(settings, podman, session, warn, exit_reason, limit):
          The first two share one time limit (`limit` seconds); a step still running when it is up is left
          behind with a warning naming it, and the steps after it are skipped. The run dir always goes.
     Returns the lines of the scan (its summary, the inbox count, its own warnings), for the caller to show
-    after all of that: output is the one thing here that can block (19 Nov 2026).
+    after all of that: output is the one thing here that can block.
     """
     later = []
     sel = {"agentbox.session": session, **settings.labels}
@@ -363,9 +357,7 @@ def _teardown(settings, podman, session, warn, exit_reason, limit):
         doc = _scan_doc(settings, session, later.append)
         state = _scan_shared(settings, doc, session, later.append) if doc is not None else None
         _mcp_remove(settings, meta, warn)
-        # Whatever ended this session -- its own exit, an exception, a signal, `ab session kill`, `gc` -- the
-        # project's slot is free again, as soon as nothing of the session runs. Silently: a lock that works is
-        # not news. The marker says so first, so no reader ever sees the lock free and the session still live.
+        # Marker first, so no reader sees the lock free while the session still looks live.
         mark.step("Toulmin session end", released=True)
         released_at = time.time()
         projectlock.release_for_session(settings, session)
@@ -416,6 +408,7 @@ def _teardown(settings, podman, session, warn, exit_reason, limit):
 
 
 def _minutes(seconds):
+    """`seconds` as "45s" or "30 min"."""
     return f"{seconds:g}s" if seconds < 60 else f"{seconds / 60:g} min"
 
 
@@ -453,8 +446,8 @@ def stop_running_teardown(settings, session, warn, wait=5.0):
 def _remove(settings, podman, session, sel, warn):
     """Every container, pod, volume and network labelled with the session.
 
-    A listing that cannot be read must not look like "nothing to remove": warn per kind, keep going with the
-    others, and never let a failed listing pass for a clean teardown (audit F-2/F-10)."""
+    A listing that cannot be read must not look like "nothing to remove": warn per kind and keep going with
+    the others."""
     quick = {f"{session}-{k}" for k in SIDECARS}
     for kind, argv in (("container", ["rm", "-f", "-v", "-t", "5"]),   # -v: its anonymous volumes too
                        ("pod", ["pod", "rm", "-f"]),
@@ -468,8 +461,6 @@ def _remove(settings, podman, session, sel, warn):
                  f"label=agentbox.session={session}`.")
             continue
         for target in found:
-            # a removal that fails leaves a container or network behind under a name the next session
-            # may reuse; say so with the command, instead of a teardown that looks clean (item 17)
             if kind == "container" and target in quick:
                 argv = ["rm", "-f", "-v", "-t", "0"]
             elif kind == "container":
@@ -524,7 +515,8 @@ def _toulmin_end(settings, meta, session, exit_reason, warn):
 def gc_images(settings, podman, now=None, warn=lambda m: None):
     """Session-built images (labelled agentbox.role=dev, with their project and session) older than
     image_keep_days are removed, except the newest image carrying each tag. Never forced: an image a
-    container still uses stays. ab session kill leaves images alone (decision, 1 Oct)."""
+    container still uses stays. Returns the removed images as lines; warns about each one kept.
+    See docs/decisions.md, "2026-10-01 · Session-built images (Tim's decision 3)"."""
     now = time.time() if now is None else now
     filters = label_filters({**settings.labels, "agentbox.role": "dev"})
     p = podman.run(["images", "--format", "json"] + filters, check=False)
@@ -557,10 +549,7 @@ def _current_user_layer(settings, podman, agent):
     """The personal image layer a session would run for this agent right now, or None when that cannot be
     answered -- no Containerfile in the profile, or no readable harness image to key on.
 
-    None means "sweep nothing", deliberately. Without a current key every layer looks superseded, so the
-    permissive reading of an unknown state would delete all of them: the same shape as the liveness
-    fail-open the third audit closed. A deleted Containerfile and an unreadable profile directory are not
-    distinguishable from here, and `podman rmi` is always available by hand."""
+    None means "sweep nothing": without a current key every layer would look superseded and be deleted."""
     recipe = profile.containerfile(settings.profile_src(agent))
     if recipe is None:
         return None
@@ -575,19 +564,10 @@ def gc_user_layers(settings, podman, now=None, warn=lambda m: None):
     """Personal image layers (`ab image build`, labelled agentbox.user-layer=<agent>) that are superseded
     and past the keep window.
 
-    `gc_images` cannot see these: it filters on agentbox.role=dev plus the settings labels, and a layer
-    carries neither. They are produced routinely -- every harness rebuild and every Containerfile edit is a
-    new key, and the old tag stays in storage.
-
-    Two rules, and the reason for each:
-      * the CURRENT key is never removed, however old it is. Age is not staleness here: a layer built in
-        September that still matches today's harness image and Containerfile is the one a session runs.
-      * a superseded layer stays for image_keep_days, because the documented rollback is `podman tag` onto
-        the previous layer (decisions.md, 4 Nov). A sweep that ran the moment a rebuild superseded it would
-        take away the thing being rolled back to.
-
-    Never forced, like gc_images: a layer a container still uses, or one carrying a rollback tag of its
-    own, makes `rmi` fail and is reported and kept."""
+    The current key is never removed, however old; a superseded layer stays for image_keep_days so the
+    `podman tag` rollback still has it. Never forced: a layer a container uses is reported and kept.
+    Returns the removed layers as lines. See docs/decisions.md, "5 November 2026 -- `ab session gc` sweeps
+    personal image layers and profile snapshots"."""
     now = time.time() if now is None else now
     cutoff = now - float(settings.image_keep_days) * 86400
     removed = []
@@ -615,21 +595,12 @@ def gc_profile_snapshots(settings, podman, now=None, warn=lambda m: None):
     """Profile snapshots (<data>/profiles/<agent>/<hash>) that are neither the agent's current profile
     content nor used within the keep window.
 
-    Small (text) but unbounded: a directory per distinct profile content, so one per skill edit.
-
-    **Nothing is swept while any session is alive.** A snapshot is a live session's read-only mount source,
-    and session.json does not record which hash a session took -- the metadata is written before the
-    profile is loaded (`_write_meta` runs first, on purpose, so a session starting right now is visible).
-    So "which snapshots are in use" cannot be answered, and the lesson of three liveness audits is to
-    refuse an unanswerable question rather than guess at it. `sessions()` raising on an unreadable podman
-    keeps that fail-closed: gc removes nothing rather than deciding the host is idle.
-
-    Only directories shaped like a hash are ever removed, so a `.<hash>.<pid>.tmp` another process is
-    half-way through writing, and anything a person put there, are not this sweep's to touch."""
+    Nothing is swept while any session is alive (and `sessions()` raises on an unreadable podman): which
+    snapshot a live session mounts is not recorded. Only hash-shaped directories are removed. Returns the
+    removed snapshots as lines. See docs/decisions.md, "5 November 2026 -- `ab session gc` sweeps personal
+    image layers and profile snapshots"."""
     now = time.time() if now is None else now
-    # Silently: gc runs by itself on the first `ab session start`/`ab ls` after boot, and "a session is running so
-    # I did not tidy up" is not news. (It was a warning for one test run, which `ab ls` then printed at
-    # anyone with a live session -- tests/unit/test_cli.py's test_ls_does_not_flag_a_busy_session.)
+    # Silently: gc runs unasked on `ab ls`, and a busy host is not news.
     for name, info in sessions(settings, podman).items():
         if session_is_alive(settings, name, info)[0]:
             return []
@@ -669,7 +640,7 @@ def gc(settings, podman, warn=lambda m: None):
 
     Then the storage nothing can use any more, each with its own rules: session-built images
     (`gc_images`), superseded personal image layers (`gc_user_layers`) and unused profile snapshots
-    (`gc_profile_snapshots`)."""
+    (`gc_profile_snapshots`). Returns what was removed, as lines."""
     removed, kept = [], set()
     for s, info in sessions(settings, podman).items():
         alive, why = session_is_alive(settings, s, info)

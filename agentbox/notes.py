@@ -1,9 +1,10 @@
-"""What the agent is told about its sandbox (the generated CLAUDE.md / AGENTS.md text). Moved out of
-session.py (item 54); session re-exports it."""
+"""What the agent is told about its sandbox (the generated CLAUDE.md / AGENTS.md text). session re-exports
+it."""
 from .mounts import data_dir
 
 
 def dev_notes(podman_live, dev_images=()):
+    """The note lines on the dev-tier podman socket's rules, plus the live-stack socket when `podman_live`."""
     lines = [
         "- **Podman (dev tier):** `/run/agentbox/podman.sock` (`CONTAINER_HOST`, `DOCKER_HOST`) runs your own dev "
         "stack: `podman`, `podman build` and `podman-compose` work, with these rules, enforced outside the "
@@ -63,9 +64,7 @@ def profile_notes(profile_loaded, inbox, inbox_kept=True, adapter=None):
                    "inbox included, is deleted when the session ends (that is what this preset is for). "
                    "Anything worth keeping has to go in your reply to the user, not on disk.")
     if inbox and adapter:
-        # Whatever is true of THIS agent: Claude's memory shortcuts, OMP's autolearn directory. It used to
-        # be a Claude-specific paragraph here, which an OMP session was told as well, and OMP neither reads
-        # CLAUDE.md nor has a `#` shortcut.
+        # Agent-specific notes (Claude's memory shortcuts, OMP's autolearn directory) come from the adapter.
         out += adapter.extra_profile_notes(inbox, inbox_kept)
     return out
 
@@ -125,6 +124,8 @@ def playwright_notes(version):
 
 def sandbox_notes(project, egress, podman_live=None, podman_dev=False, profile=None, inbox="",
                   inbox_kept=True, adapter=None, clone=None, playwright=None):
+    """The whole sandbox section of the agent's instructions file, as one string: mounts, masks, network,
+    podman, Playwright, profile and inbox, for this project and session."""
     logs = "logs, " if project.observe_logs else ""
     data_env = getattr(project, "data_env", "off") == "on"
     data_bind = getattr(project, "data_bind", "off") == "on"

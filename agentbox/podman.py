@@ -18,6 +18,7 @@ def label_filters(labels):
 
 
 def set_log(path):
+    """Log every podman call from now on to `path` (appended); None turns logging off."""
     global _LOG
     _LOG = path
 
@@ -47,11 +48,16 @@ def _log_end(argv, t0, rc):
 
 
 class Podman:
+    """The podman CLI. Every method raises AgentboxError when podman cannot be run or its answer read, so a
+    broken podman is never mistaken for "nothing there"."""
+
     def __init__(self, binary="podman", timeout=120):
         self.binary = binary
         self.timeout = timeout
 
     def run(self, args, *, check=True, capture=True, input=None, timeout=None):
+        """Run `podman <args>` and return the CompletedProcess (text mode, output captured unless `capture` is
+        false). Raises AgentboxError on a timeout, a binary that cannot run, or (with `check`) a non-zero exit."""
         argv = [self.binary] + list(args)
         _log(argv)
         t0 = time.monotonic()
@@ -64,8 +70,7 @@ class Podman:
             raise AgentboxError(f"podman {' '.join(args[:2])} timed out")
         except OSError as e:
             _log_end(argv, t0, "error")
-            # A missing or unexecutable binary is a condition to report, not a traceback: every safety
-            # decision that asks podman a question has to be able to tell "no" from "cannot tell".
+            # Safety decisions must tell "no" from "cannot tell", so this is an AgentboxError, not a traceback.
             raise AgentboxError(f"cannot run podman ({self.binary}): {e}")
         _log_end(argv, t0, p.returncode)
         if check and p.returncode != 0:
@@ -85,10 +90,8 @@ class Podman:
     def ids(self, kind, labels):
         """IDs/names of containers or networks carrying all `labels`.
 
-        Raises when the listing fails. It used to pass check=False and split whatever came back, so a failed
-        or empty-on-error listing meant "nothing matches" -- which teardown reads as "nothing to remove",
-        the session namer reads as "that name is free", and the selftest reads as "no leftovers" (audit
-        F-2/F-10)."""
+        `kind` is container, network, pod or volume. Raises AgentboxError when the listing fails: callers read
+        an empty list as "nothing to remove" or "that name is free"."""
         filters = label_filters(labels)
         if kind == "container":
             p = self.run(["ps", "-a", "--format", "{{.Names}}"] + filters)
@@ -105,10 +108,8 @@ class Podman:
     def networks_json(self, labels):
         """Every network carrying all `labels`, as podman reports it.
 
-        `--format json`, not a Go template: podman 5.7 refuses `{{index .Labels "agentbox.session"}}` on
-        this command ("error calling index: cannot index slice/array with type string"), and because the
-        call was swallowed (`check=False`), network-based session detection had never worked at all. Keys in
-        this report are LOWERCASE (`name`, `labels`) -- `ps --format json` capitalises its own."""
+        `--format json`, not a Go template: podman 5.7 refuses `{{index .Labels ...}}` on this command. Keys in
+        this report are LOWERCASE (`name`, `labels`), unlike `ps --format json`."""
         filters = label_filters(labels)
         p = self.run(["network", "ls", "--format", "json"] + filters)
         try:
@@ -118,8 +119,8 @@ class Podman:
                                 f"refusing to treat that as 'no networks'")
 
     def image_json(self, ref):
-        """One image's inspect report, as podman gives it. `--format json` read in Python, never a Go
-        template: the `network ls` episode (above) is what that habit cost."""
+        """One image's inspect report, as podman gives it (JSON, not a Go template). Raises AgentboxError when
+        the image is missing or the report unreadable."""
         p = self.run(["image", "inspect", ref, "--format", "json"])
         try:
             docs = json.loads(p.stdout or "[]") or []
@@ -141,9 +142,7 @@ class Podman:
     def image_exists(self, ref):
         """Does this image exist locally? `podman image exists` answers by exit status: 0 yes, 1 no.
 
-        Anything else is neither answer and raises, rather than reading as "no" -- a broken podman must not
-        look like a missing image, which is how a stale personal layer would be silently rebuilt or a
-        current one silently skipped."""
+        Anything else raises AgentboxError: a broken podman must not look like a missing image."""
         p = self.run(["image", "exists", ref], check=False)
         if p.returncode in (0, 1):
             return p.returncode == 0
@@ -162,9 +161,8 @@ class Podman:
     def containers_json(self, labels):
         """Every container carrying all `labels`, as podman reports it.
 
-        Raises when `ps` fails or its output cannot be parsed. This used to return [] in both cases, so
-        "podman is broken" and "nothing is running" were the same answer -- the defect behind two of the
-        third audit's findings, since liveness, the live-stack ownership check and gc all ask this."""
+        Raises AgentboxError when `ps` fails or its output cannot be parsed, never "nothing is running":
+        liveness, the live-stack ownership check and gc all ask this."""
         filters = label_filters(labels)
         p = self.run(["ps", "-a", "--format", "json"] + filters)
         try:

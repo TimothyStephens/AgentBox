@@ -1,5 +1,5 @@
 """Which sessions exist and which are still doing work: the predicates `ab session ls`, `gc`, the project
-lock and the registry guards rest on. Moved out of session.py (item 54); session re-exports it."""
+lock and the registry guards rest on. session re-exports it."""
 import json
 import os
 import time
@@ -41,6 +41,7 @@ def stopping_marker(settings, session):
 
 
 def minutes(seconds):
+    """A duration for people: "under a minute", "12 min" or "2 h 5 min"."""
     m = int(max(0, seconds) // 60)
     if m < 1:
         return "under a minute"
@@ -59,6 +60,7 @@ def stopping_text(mark, now=None):
 
 
 def stopping_since(mark):
+    """The clock time (HH:MM) a teardown marker's teardown began, or "?"."""
     try:
         return time.strftime("%H:%M", time.localtime(float(mark.get("began"))))
     except (TypeError, ValueError):
@@ -94,20 +96,12 @@ def session_metas(settings):
 def project_is_live(settings, podman, name):
     """Is anything of this project running? Returns (live, why).
 
-    EVERY signal is consulted, ANY of them says live, and a signal that cannot be READ also says live.
-
-    Three audits found this question answered wrong, each time the same way -- one signal taken for the
-    whole truth, and an unreadable signal read as "nothing is running":
-      * the launcher PID alone, so a dead launcher hid running containers (F2);
-      * then container labels alone, so a session still in prepare() -- session.json written, containers not
-        yet created -- was invisible (F-1);
-      * and `podman ps` failing, a missing binary or unparseable output all returning "no containers",
-        which every caller read as "nothing is running" (F-2, F-10).
-
-    So the signals are: a running container labelled with the project; a session.json naming it whose
-    launcher is alive; and any session run dir whose session.json cannot be read -- that one cannot be
-    attributed to a project, so it counts for every project rather than being guessed at by parsing the
-    session name."""
+    EVERY signal is consulted, ANY of them says live, and a signal that cannot be READ also says live. The
+    signals: a running container labelled with the project; a session.json naming it whose launcher (or
+    teardown) is alive; and any session run dir whose session.json cannot be read, which counts for every
+    project because it cannot be attributed to one.
+    See docs/decisions.md, "2026-10-28 — Third audit: liveness fail-closed by construction, one grant
+    preflight, and the rest"."""
     reasons = []
     try:
         for c in podman.containers_json(settings.labels):
@@ -168,15 +162,15 @@ def sessions(settings, podman):
         info["meta"] = meta
         mark = stopping_marker(settings, s)
         info["marker"] = mark
-        # a teardown that is still running (its process, which may not be the launcher: `ab session kill`)
+        # the teardown's process, which may not be the launcher (`ab session kill`)
         info["stopping"] = mark if mark and _alive(mark) else None
-        # The launcher keeps running through its own teardown, so its pid alone would call a session that has
-        # removed everything and freed its project "running" for as long as the end-of-session scan takes.
+        # The launcher outlives the release during its own teardown, so its pid alone is not "alive".
         info["alive"] = bool(meta) and _alive(meta) and not released(info)
     return out
 
 
 def _newest_mtime(path):
+    """The newest mtime of `path` and everything under it (links not followed); None if `path` is gone."""
     newest = None
     try:
         newest = os.stat(path).st_mtime
@@ -212,12 +206,8 @@ def _young(settings, session, seconds=60):
     """Was this session's run dir touched just now? Used to tell a session starting right now (no metadata
     yet) from a dead leftover.
 
-    A run dir that does NOT EXIST is not a session starting up -- `prepare()` creates it and writes
-    session.json before anything else of the session exists -- so absence is an answer: not young. Any other
-    error means "cannot tell", which must still read as young, so gc never reaps a session mid-start.
-
-    (The fail-open sweep made every OSError read as young, including ENOENT, which is how a crashed
-    session's husk became unreapable: itest test_f_gc_stops_what_a_crashed_session_left, 29 Oct.)"""
+    A missing run dir is an answer (not young: `prepare()` creates it first). Any other error means "cannot
+    tell" and reads as young, so gc never reaps a session mid-start."""
     try:
         return time.time() - os.stat(settings.session_run_dir(session)).st_mtime < seconds
     except FileNotFoundError:
@@ -234,15 +224,9 @@ INFRA_ROLES = ("proxy", "sockguard", "gate", "holder", "dev")
 def session_is_alive(settings, name, info):
     """Is this SESSION still doing work? Returns (alive, reason).
 
-    Deliberately NOT `project_is_live`, and the difference is the point:
-
-      * `project_is_live` guards a registry EDIT, so it is pessimistic -- any running container labelled
-        with the project counts, and a signal it cannot read counts too. That is right there: editing a
-        project under a running session is what it must prevent.
-      * this guards REAPING, where the pessimistic answer is the wrong one. A crashed session leaves its
-        proxy, sockguard and networks running; treating those as "alive" would make the husk immortal, and
-        because project_is_live *does* count them, the husk's project would stay unmanageable for good
-        (no `ab project set`/`rm` while it is live). `ab session kill <name>` stays the manual way out.
+    Deliberately NOT `project_is_live`: that guards a registry EDIT and counts any running container, while
+    this guards REAPING, where counting a crashed session's leftover proxy and sockguard would make the husk
+    (and so its project) unremovable for good.
 
     Alive: a teardown of it is running ("stopping": nothing may reap a session whose end is still being
     written; `released(info)` says whether it still holds its project), the launcher process is alive

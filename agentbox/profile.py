@@ -40,6 +40,7 @@ SKIP = {".git"}
 
 
 def _link_refused(path):
+    """The AgentboxError for a symlink found in the profile (returned, not raised)."""
     return AgentboxError(f"profile {path} is a symlink; refusing to use it (a link here would be followed "
                          "into the snapshot and mounted into every session)")
 
@@ -47,15 +48,9 @@ def _link_refused(path):
 def _walk(src):
     """(relpath, absolute path) for the profile files that are hashed and snapshotted, sorted.
 
-    An ALLOWLIST (`SNAPSHOT_ITEMS`), not the whole tree minus `.git`. A profile is a git repository its
-    owner works in: it has a README, a `build.sh`, `tests/`, reference material, notes. None of that is ever
-    loaded -- but while this walked everything, editing any of it changed the profile hash, which copied a
-    fresh snapshot and told every session's log that the profile had changed when nothing a session reads
-    had. The hash now means "what sessions get", which is the only thing it was ever used to answer.
-
-    Refuses a symlink or anything that is not a regular file: the snapshot copy would follow a link out of
-    the profile (`~/.ssh/id_ed25519` is one bind away), and a device or socket has no business being
-    mounted into a sandbox."""
+    Only `SNAPSHOT_ITEMS`: the rest of the profile repo (README, build.sh, tests) is never loaded, so it must
+    not change the hash. Raises AgentboxError on a symlink (the copy would follow it out of the profile) or
+    anything that is not a regular file."""
     out = []
     for item in sorted(SNAPSHOT_ITEMS):
         top = os.path.join(src, item)
@@ -120,9 +115,7 @@ def snapshot(settings, agent, src=None):
     base = os.path.join(settings.profiles_dir, agent)
     dst = os.path.join(base, digest)
     if os.path.isdir(dst):
-        # The snapshot's mtime is its "last used" mark, and `ab session gc` reads it: a snapshot is only
-        # swept once it is neither the current content nor used within the keep window. Without this, mtime
-        # would mean "first copied", and a snapshot in daily use would be swept the moment it aged out.
+        # The mtime is the "last used" mark `ab session gc` sweeps by.
         try:
             os.utime(dst, None)
         except OSError:
@@ -137,8 +130,7 @@ def snapshot(settings, agent, src=None):
         os.makedirs(os.path.dirname(out), mode=0o700, exist_ok=True)
         shutil.copyfile(full, out, follow_symlinks=False)
         shutil.copymode(full, out, follow_symlinks=False)
-    # Named by the hash of what was COPIED (review 30 Nov, #15): the profile can change between the hash above
-    # and the copy, and a snapshot whose name is another content's hash would be reused for that content.
+    # Named by the hash of what was COPIED: the profile can change between the hash above and the copy.
     digest = tree_hash(tmp)
     dst = os.path.join(base, digest)
     if not digest or os.path.isdir(dst):
@@ -158,6 +150,7 @@ def snapshot(settings, agent, src=None):
 # --- the profile's git history -----------------------------------------------------------------------
 
 def _git(src, *args, check=True):
+    """`git -C src <args>`; raises AgentboxError on failure when `check`."""
     p = subprocess.run(["git", "-C", src, *args], capture_output=True, text=True, timeout=60)
     if check and p.returncode != 0:
         raise AgentboxError(f"git {' '.join(args[:2])} in {src} failed: {(p.stderr or '').strip()[-200:]}")
@@ -165,8 +158,8 @@ def _git(src, *args, check=True):
 
 
 def ensure_repo(src, out=None):
-    """The profile is version-controlled, so what the agent was taught has a history and a promotion is a
-    commit. Initialised on first use; an existing repo is left exactly as it is."""
+    """Make the profile directory a git repository with its contents committed, if it is not one yet. Returns
+    True when it did; an existing repo is left exactly as it is."""
     if not os.path.isdir(src):
         return False
     if os.path.isdir(os.path.join(src, ".git")):
@@ -184,10 +177,8 @@ def ensure_repo(src, out=None):
 def commit_state(src):
     """(commit, dirty) for the profile's git repo: ("", False) without one.
 
-    Recorded beside the content hash, and separately from it, because they answer different questions. The
-    hash says what a session loaded. The commit says which reviewed state that came from. `dirty` says the
-    two have drifted -- the session loaded something that is in nobody's history, which is exactly what you
-    want to know when a skill turns out to have misbehaved."""
+    Recorded beside the content hash: the hash says what a session loaded, the commit which reviewed state
+    it came from, and `dirty` that the session loaded something in nobody's history."""
     if not os.path.isdir(os.path.join(src, ".git")):
         return "", False
     p = _git(src, "rev-parse", "--short", "HEAD", check=False)
@@ -212,13 +203,13 @@ def items(path):
 
 
 def sidecar_path(inbox, name):
+    """Path of an inbox item's provenance sidecar."""
     return os.path.join(inbox, name + SIDECAR)
 
 
-# Review 30 Nov, #14: the inbox and its sidecars are written by sessions (the inbox is mounted read-write), so a
-# sidecar is a claim, not a record. What the host decided -- the provenance it wrote at teardown, and the content
-# it saw when an item was reviewed -- lives in a ledger beside the agent's state dir, which no session mounts:
-# `<data>/projects/<project>/inbox-<agent>.json`. The sidecar is still written, for a person reading the inbox.
+# Sessions can write sidecars, so a sidecar is a claim; the host's record lives in a ledger no session mounts.
+# See docs/decisions.md, "30 Nov 2026: promote leaves a deployed profile alone; inbox review state lives on
+# the host (review 30 Nov, #1, #2, #14, #15)".
 
 def ledger_path(inbox):
     """The host-only ledger for an inbox at `<project dir>/<agent>/inbox`."""
@@ -227,6 +218,7 @@ def ledger_path(inbox):
 
 
 def _read_ledger(inbox):
+    """The inbox's ledger as a dict; {} when missing, unreadable or a symlink."""
     try:
         fd = os.open(ledger_path(inbox), os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:
@@ -282,13 +274,10 @@ def write_sidecar(inbox, name, doc):
 
 
 def record_new_items(settings, project, agent, before, *, session, preset, egress, now=None):
-    """Give every inbox item this session added a provenance record, and return their names.
+    """Give every inbox item this session added (not in `before`) a provenance record, and return their names.
 
-    Written at teardown from the before/after difference, which is the only moment the host knows which
-    items are new: nothing hooks the agent's individual writes. Provenance matters because an item is
-    reviewed later, out of context -- and `egress` in particular says whether the session that produced it
-    could reach the whole internet. A sidecar the session wrote itself for a new item is overwritten: only the
-    ledger's own earlier record (a second teardown of the same session) is kept."""
+    Called at teardown, the only moment the host knows which items are new. A sidecar the session wrote
+    itself for a new item is overwritten; only the ledger's own earlier record for the same session is kept."""
     inbox = settings.inbox_dir(project, agent)
     new = [n for n in items(inbox) if n not in set(before or ())]
     ledger = _read_ledger(inbox)
@@ -315,6 +304,7 @@ def all_inboxes(settings, agent):
 
 
 def _hash_file(h, path):
+    """Feed the file at `path` into hash `h`, in chunks."""
     with open(path, "rb") as f:
         while True:
             chunk = f.read(1 << 16)
@@ -363,6 +353,7 @@ class Loaded:
 
     @property
     def names(self):
+        """The basenames of the load paths the profile supplies (empty covers excluded)."""
         return [os.path.basename(dst) for _src, dst, _ro in self.mounts if dst not in self.covers]
 
     @property
@@ -370,9 +361,8 @@ class Loaded:
         return bool(self.off_reason)
 
     def log_line(self):
+        """The session-log line recording what was loaded (or why nothing was)."""
         if self.off:
-            # Nothing was read, so there is no hash, commit or snapshot to record -- only that it was off
-            # and which of the two switches did it.
             return f"profile {self.agent}=off reason={self.off_reason}\n"
         return (f"profile agent={self.agent} hash={self.hash or '(none)'} commit={self.commit or '(no repo)'} "
                 f"dirty={'yes' if self.dirty else 'no'} snapshot={self.dir or '(none)'} "
@@ -380,6 +370,7 @@ class Loaded:
 
     @property
     def display(self):
+        """A short description for people: the hash and commit, or why the profile is off."""
         if self.off:
             return f"off ({self.off_reason})"
         return (f"{self.hash or '(none)'}"
@@ -396,10 +387,8 @@ def migrate_legacy_seed(settings, agent, out=None):
     """Move a pre-profile seed (`~/.config/agentbox/<agent>/settings.json`, `CLAUDE.md`, `commands/`) down
     into `profile/`, once, and say so.
 
-    Explicit rather than a fallback: if the loader also read the old location, there would be two places a
-    skill or an instruction file could live and no way to tell which one a session used. Moved, not copied,
-    so there is exactly one. Nothing is overwritten -- an item already in the profile wins and the old one
-    is left for the user to resolve."""
+    Moved, not read in place, so there is one location. Nothing is overwritten: an item already in the
+    profile wins and the old one is left, with a message through `out`. Returns the names moved."""
     if agent not in LEGACY_SEED_AGENTS:
         return []                    # Pi's seed dir holds its live settings.json, never a pre-profile seed
     base = os.path.join(settings.config_dir, agent)
@@ -451,16 +440,16 @@ def user_image_key(harness_id, recipe):
     """The tag a user layer built on THIS harness image from THIS recipe carries.
 
     Keyed on the harness image ID and the Containerfile, deliberately NOT on the profile hash: adding a
-    skill must not invalidate a built image, and a new harness image must. The build context adds nothing:
-    `check_user_containerfile` refuses a COPY/ADD from it (review 30 Nov, #15). The image ID rather than the
-    `:latest` tag it was built from, because that tag moves -- which is the entire staleness this exists to
-    notice."""
+    skill must not invalidate a built image, and a new harness image must. The build context adds nothing
+    (`check_user_containerfile` refuses a COPY/ADD from it). See docs/decisions.md, "4 November 2026 -- the
+    personal image layer, and why it is keyed on the harness image ID"."""
     h = hashlib.sha256()
     h.update(harness_id.encode() + b"\0" + recipe)
     return h.hexdigest()[:16]
 
 
 def user_image_ref(agent, harness_id, recipe):
+    """The full image reference of the user layer for this agent, harness image and recipe."""
     return f"{USER_IMAGE_REPO.format(agent=agent)}:{user_image_key(harness_id, recipe)}"
 
 
@@ -486,7 +475,8 @@ def _directives(recipe):
 
 
 def check_user_containerfile(recipe):
-    """Raise unless the recipe follows CONTRACT. Returns the directives when it does."""
+    """Raise AgentboxError unless the recipe follows CONTRACT and copies nothing from the build context.
+    Returns the directives when it does."""
     ds = _directives(recipe)
     froms = [i for i, (word, _rest) in enumerate(ds) if word == "FROM"]
     if len(froms) != 1:
@@ -533,13 +523,11 @@ def load_for_session(settings, adapter, *, out=None, off_reason=""):
     """Snapshot the agent's profile and work out what to mount read-only where.
 
     `adapter.profile_mounts` maps a profile load DIRECTORY to the container path the agent loads it from; one
-    the profile does not have (or has empty) gets an empty read-only cover there instead (`empty_cover`). `adapter.profile_copies` are the exceptions that cannot be
-    read-only (Claude Code writes its own settings.json), copied into the per-project state instead.
+    the profile does not have (or has empty) gets an empty read-only cover there instead (`empty_cover`).
+    `adapter.profile_copies` (files the agent writes itself) are handled by `copy_into_state` instead.
 
-    With `off_reason` set (`ab session start --no-profile`, or `profile = "off"` on the project) nothing is read at
-    all: no snapshot is taken, no repo is created, no legacy seed is migrated. A session that does not load
-    the profile must not reach into it either, or "off" would still be deciding what the host profile looks
-    like for the next run that is on."""
+    With `off_reason` set (`ab session start --no-profile`, or `profile = "off"` on the project) nothing is
+    read or changed at all: no snapshot, no repo, no legacy-seed migration. Returns a `Loaded`."""
     if off_reason:
         return Loaded(adapter.name, settings.profile_src(adapter.name), off_reason=off_reason)
     src = settings.profile_src(adapter.name)
@@ -553,10 +541,9 @@ def load_for_session(settings, adapter, *, out=None, off_reason=""):
         if path and os.path.exists(path):
             loaded.mounts.append((path, dst, True))
         else:
-            # Review 30 Nov, #4: the snapshot holds files only, so a load directory the profile lacks, or has
-            # empty, used to get no mount at all -- and the agent then loaded that path from its writable
-            # per-project state, where one session could plant a sub-agent or command for every later one.
-            # Every load directory the adapter declares is therefore mounted: the profile's, or empty.
+            # Unmounted, the agent would load this path from its writable state, where a session could plant
+            # items for later ones. See docs/decisions.md, "30 Nov 2026: every profile load path is covered;
+            # agent-dir prompt files are moved aside (review 30 Nov, #4, #5, #6, #13)".
             loaded.mounts.append((empty_cover(settings, adapter.name), dst, True))
             loaded.covers.append(dst)
     return loaded
@@ -576,11 +563,9 @@ def empty_cover(settings, agent):
 
 
 def copy_into_state(settings, adapter, state_dir):
-    """The profile items that cannot be mounted read-only, copied into the per-project state dir.
-
-    Claude Code writes settings.json itself (it records `skipDangerousModePermissionPrompt` on first start
-    with approvals off), so a read-only one would make it fail at every launch. Copied at every start, so
-    the host profile still decides what it says -- the session's edits to it do not survive."""
+    """Copy the profile items that cannot be mounted read-only (`adapter.profile_copies`, e.g. Claude Code's
+    settings.json, which it writes itself) into the per-project state dir, replacing what is there. Called at
+    every start, so a session's edits do not survive. Returns the items copied."""
     src = settings.profile_src(adapter.name)
     copied = []
     for item in adapter.profile_copies or ():
@@ -588,8 +573,7 @@ def copy_into_state(settings, adapter, state_dir):
         if os.path.islink(s) or not os.path.isfile(s):
             continue
         if os.path.islink(d) or (os.path.lexists(d) and not os.path.isfile(d)):
-            # The state dir is the agent's: a link or directory a session left here is dropped, not
-            # followed or crashed on (a directory is removed with its tree; review 2026-11-21 #23).
+            # The state dir is the agent's: a link or directory a session left here is dropped, not followed.
             if os.path.isdir(d) and not os.path.islink(d):
                 shutil.rmtree(d)
             else:

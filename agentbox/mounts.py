@@ -15,13 +15,11 @@ from .errors import AgentboxError
 from .fsutil import inside, write_private
 
 # The one list of secret file NAMES: the masks hide them, grantcheck (SECRET_FILES) and the history check look
-# for them, and a swap target must be one. Widened 16 Nov (review item 28) from `.env`/`.env.*`/`*.pem`/`*.key`:
-# `*.env` (prod.env), `.netrc`/`.pgpass` (plaintext passwords by convention), `*.p12`/`*.pfx`/`*.jks` (key stores).
-# Exact names only in MASK_EXEMPT: a committed example under another name (`example.env`) is masked.
+# for them, and a swap target must be one. MASK_EXEMPT holds exact names only, so `example.env` is masked.
+# See docs/decisions.md, "2026-11-16 · Review 2026-11-16: fixes and the decisions they carried".
 MASK_FILES = (".env", ".env.*", "*.env", ".netrc", ".pgpass", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks")
 MASK_EXEMPT = (".env.example", ".env.sample", ".env.template", ".env.dev")
-# MASK_FILES as one compiled pattern: `_masked` runs once per file of every grant, several times per session
-# start, and a fnmatch call per pattern was about 1-1.4 s of a 20 000-file grant (tests/perf, 16 Nov).
+# One compiled pattern: `_masked` runs per file of every grant, and fnmatch per pattern was too slow.
 _MASK_RE = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in MASK_FILES))
 MASK_DIRS = ("secrets",)
 WALK_SKIP = (".git", "node_modules", ".venv", "venv", "__pycache__")
@@ -29,8 +27,7 @@ COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-c
                  "podman-compose.yml", "podman-compose.yaml")
 DEFAULT_SWAP = {".env": ".env.dev"}
 # The env-file names among MASK_FILES: what the `data_env` project setting unmasks, in the project root grant
-# only, for an agent the user trusts with real secrets (decisions.md, 19 Nov 2026). `.netrc`, `.pgpass`, the
-# key files and `secrets/` stay masked under it, as does every env file in a data grant.
+# only. See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)".
 ENV_FILES = (".env", ".env.*", "*.env")
 _ENV_RE = re.compile("|".join(f"(?:{fnmatch.translate(p)})" for p in ENV_FILES))
 # The live-data directory the `data_bind` project setting leaves visible and writable: `<root>/data`.
@@ -39,17 +36,18 @@ DATA_DIR = "data"
 
 @dataclass(frozen=True)
 class Mount:
+    """One mount of the plan: a bind of `src` at `dst`, a mask (the empty mask file) or a tmpfs at `dst`."""
     kind: str          # bind | mask | tmpfs
     dst: str
     src: str = ""
     ro: bool = False
 
     def podman_arg(self, mask_file=None):
+        """The `--mount=` argument for podman; a mask needs `mask_file`. Raises ValueError otherwise."""
         if self.kind == "bind":
             return f"--mount=type=bind,src={self.src},dst={self.dst}" + (",ro" if self.ro else "")
         if self.kind == "mask":
-            # An empty regular file, read-only: it reads empty and cannot be written. Not /dev/null: a
-            # character device in the tree breaks a rootless `podman build` of that directory (found in step 5).
+            # Not /dev/null: a character device in the tree breaks a rootless `podman build` of that directory.
             if not mask_file:
                 raise ValueError("a mask needs the session's empty mask file")
             return f"--mount=type=bind,src={mask_file},dst={self.dst},ro"
@@ -60,25 +58,20 @@ class Mount:
 
 @dataclass
 class Plan:
+    """A session's mounts, the host paths to create before start, and notes for the user."""
     mounts: list
     create_dirs: list      # host dirs to create before start (mount points)
     create_files: list     # host files to create (mode 0600) before start
     notes: list
-    # The directory listings plan() read, for grantcheck.preflight to walk the same snapshot (see Tree). Not
-    # part of the plan's value: never compared, never shown, dropped once the scan has used it.
+    # The listings plan() read, so grantcheck.preflight walks the same snapshot (see Tree); not part of its value.
     tree: object = field(default=None, compare=False, repr=False)
 
 
 class Tree:
-    """One `os.scandir` listing per directory, shared by every walk of one session start's tree work.
-
-    The plan's walks (find_git_dirs, the secret, user and hard-link masks, the compose covers) and grantcheck's
-    scan each walked the whole grant on their own: four walks of every directory, plus an `islink` per
-    subdirectory in each, and the first walk paid the cold dentry cache (19 Nov, toulmin-build). Each now asks
-    this object for a directory's listing; the first ask reads it, every later one gets the same answer, so
-    two consumers cannot see two different trees. The skip rules stay with each consumer: `walk` prunes
-    nothing but what `os.walk(top, followlinks=False)` prunes (symlinks), and the listing reads lazily, so a
-    directory no consumer enters (`node_modules`) is never read.
+    """One `os.scandir` listing per directory, shared by every walk of one session start's tree work, so
+    every consumer (the plan's walks, grantcheck's scan) sees the same tree and each directory is read once,
+    lazily. The skip rules stay with each consumer. See docs/decisions.md, "19 Nov 2026: the start's tree work
+    reads each directory once (mounts.Tree)".
 
     A listing is os.walk's split of the entries: `dirs` are entries whose `is_dir()` (following a symlink) is
     true, `files` the rest, in scandir order; `links` the names that are symlinks, from the entry's d_type
@@ -136,21 +129,14 @@ class Tree:
 
 
 def effective_swap(stored=None):
-    """The dev-swap map a session uses: the project's own entries ON TOP OF the default `.env` -> `.env.dev`.
-
-    A stored swap used to REPLACE the default (audit F-12), so adding one `.env.local` mapping silently
-    stopped `.env.dev` standing in for `.env` -- the mapping every `ab project init` project is built around. A
-    stored entry for the same target still wins. Idempotent, so it is safe at every boundary that reads a
-    swap (load_project, grantcheck.preflight, the history scan, and the plan itself)."""
+    """The dev-swap map a session uses: the project's own entries ON TOP OF the default `.env` -> `.env.dev`
+    (a stored entry for the same target wins). Idempotent, so safe at every boundary that reads a swap."""
     return {**DEFAULT_SWAP, **(stored or {})}
 
 
 def _masked(name):
-    """Would the secret masks hide a file with this name?
-
-    There used to be a `name in swap_targets` arm here, so a swap target was masked whatever it was called.
-    Since F6 every target must itself be a masked name, so the pattern test below already answers True --
-    the arm could not change an answer (deadness pinned by test_projectkeys.SwapTargetsAreAlwaysMaskedNames)."""
+    """Would the secret masks hide a file with this name? (Every swap target is a masked name, so this
+    covers swap targets too.)"""
     if name in MASK_EXEMPT:
         return False
     return _MASK_RE.match(name) is not None
@@ -167,6 +153,7 @@ def data_dir(root):
 
 
 def _walk(grant, skip_rel, tree):
+    """`tree.walk(grant)`, sorted, without WALK_SKIP names, symlinked dirs or the `skip_rel` subtrees."""
     skip_abs = {os.path.normpath(os.path.join(grant, s)) for s in skip_rel}
     for dirpath, dirnames, filenames in tree.walk(grant):
         links = tree.listing(dirpath)[2]
@@ -185,11 +172,9 @@ def secret_mounts(grant, *, ro, skip_rel=(), swap=None, notes=None, real_env=Fal
     `real_env` (the project root under `data_env = "on"`): the env files (`env_file`) are neither masked nor
     swapped, so the agent sees the real ones; every other masked name stays masked.
 
-    A missing swap target is created empty (0600) as the mount point -- documented since 29 Sep -- but only in
-    a read-write grant: a read-only grant is not ours to write into, so there the swap is skipped and noted
-    (nothing is hidden by skipping it: there is no real file). A target that exists as something other than
-    a regular file or symlink (a `.env/` directory, a FIFO) cannot take a file bind; it is skipped and noted
-    instead of failing `podman run` (item 37). `tree`: the start's shared listings (Tree), or a fresh one."""
+    A missing swap target is created empty (0600) as the mount point, but only in a read-write grant; in a
+    read-only one the swap is skipped and noted. A target that is neither a regular file nor a symlink cannot
+    take a file bind, so it is skipped and noted. `tree`: the start's shared listings (Tree), or a fresh one."""
     tree = tree if tree is not None else Tree()
     swap = effective_swap(swap)
     if real_env:
@@ -219,9 +204,7 @@ def secret_mounts(grant, *, ro, skip_rel=(), swap=None, notes=None, real_env=Fal
                 mounts.append(Mount("bind", dst, os.path.join(dirpath, dev), ro=ro))
                 handled.add(target)
         for fn in filenames:
-            # The name test first: it is a regex, the two file-type tests are a stat each, and nearly every
-            # file in a tree is not a mask candidate (two stats per file were 45% of a session's mask plan on
-            # a 100k-file Rust tree, 17 Nov).
+            # The name test first: it is a regex, the file-type tests are a stat each.
             if fn in handled or not _masked(fn) or (real_env and env_file(fn)):
                 continue
             full = os.path.join(dirpath, fn)
@@ -252,9 +235,7 @@ def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None):
         full = os.path.normpath(os.path.join(root, rel))
         if not inside(full, grant) or full == grant:
             continue
-        # `inside` is lexical: through a symlinked parent (`link -> ../outside`) the path is somewhere else, and
-        # creating it made a directory outside the grant (review 21 Nov, #27c). Not masked: what it reaches
-        # is not mounted from here, and the real path, if it is in a grant, can be masked by that name.
+        # `inside` is lexical: through a symlinked parent the path may be outside the grant; never create there.
         real_parent = os.path.realpath(os.path.dirname(full))
         if not inside(real_parent, os.path.realpath(grant)):
             notes.append(f"mask {rel}: {os.path.dirname(full)} is a symlink to {real_parent}, outside the grant; "
@@ -291,7 +272,7 @@ def _is_git_dir(path):
 
 def _is_worktree_git_dir(path):
     """A linked worktree's own git dir (`<repo>/.git/worktrees/<name>`): HEAD, commondir and gitdir, no objects of
-    its own. Its hooks are the common dir's; its `config.worktree` is its own (19 Nov 2026)."""
+    its own. Its hooks are the common dir's; its `config.worktree` is its own."""
     return all(os.path.isfile(os.path.join(path, f)) for f in ("HEAD", "commondir", "gitdir"))
 
 
@@ -320,11 +301,10 @@ def _worktree_config_on(common):
 
 def _gitfile_target(path):
     """The git dir a `.git` file points to (`gitdir: <path>`), resolved, or None when it is not a gitdir
-    pointer. Refuses when the file cannot be READ: that would leave the repository it names uncovered, so
-    its hooks and config would be writable in the session and nothing would say so (audit F-10's class)."""
+    pointer. Raises AgentboxError when the file cannot be read: the repository it names would be left
+    uncovered."""
     try:
-        # bytes, decoded as the file system names are: git takes any bytes, and a `.git` file that is not UTF-8
-        # raised UnicodeDecodeError out of the plan and the grant scan (review 23 Nov, #12)
+        # bytes, decoded as file names are: git accepts a `.git` file that is not UTF-8
         with open(path, "rb") as f:
             line = os.fsdecode(f.readline()).strip()
     except OSError as e:
@@ -341,9 +321,9 @@ def find_git_dirs(grant, skip_rel=(), tree=None, work_trees=None, errors=None):
     (worktrees, submodule checkouts, --separate-git-dir), bare repos, and submodule git dirs under modules/,
     plus each one's commondir. Returns (set of real paths, [(checkout, target outside this grant)]).
     `tree`: the start's shared listings (Tree), or a fresh one. `work_trees`, when given, is filled with
-    {git dir: the checkout whose `.git` file names it}, for `_git_work_tree` (review 21 Nov, #4). `errors`,
-    when given (a list), collects (path, message) for each `.git` file that cannot be read, and the walk goes
-    on; without it the first one raises (review 23 Nov, #12)."""
+    {git dir: the checkout whose `.git` file names it}, for `_git_work_tree`. `errors`, when given (a list),
+    collects (path, message) for each `.git` file that cannot be read, and the walk goes on; without it the
+    first one raises AgentboxError."""
     tree = tree if tree is not None else Tree()
     found, outside = set(), []
     skip_abs = {os.path.normpath(os.path.join(grant, s)) for s in skip_rel}
@@ -404,9 +384,8 @@ def git_config_paths(cfg, work):
     (where hooks run), a relative include against the config file's own directory. Nothing is followed:
     `--file` turns includes off, so this is one file's own entries.
 
-    git parses its own format (quoting, continuation lines, subsections); a hand parser would disagree with
-    it exactly where an agent would want it to. Raises when the file cannot be read or parsed (git exits 128):
-    a config the launcher cannot read is one whose hooks path it cannot cover (audit F-10's class)."""
+    git parses its own format, since a hand parser would disagree with it where an agent would want it to.
+    Raises AgentboxError when the file cannot be read or parsed: its hooks path could not be covered."""
     fix = "make it readable or move the repo out of the grant"
     try:
         with open(cfg, "rb"):
@@ -442,8 +421,7 @@ def _git_work_tree(g, work_trees=None):
     """Where a git dir's hooks run, and so what a relative `core.hooksPath` is relative to: the checkout for a
     `.git` directory; the checkout whose `.git` file names it for a separate git dir or a submodule's under
     `.git/modules` (`work_trees`, from find_git_dirs); a linked worktree's own dir from its `gitdir` file; the
-    git dir itself for a bare repo. A git dir not named `.git` was taken for a bare one, so the cover went on
-    `<gitdir>/.husky` while git ran `<worktree>/.husky/pre-commit` (review 21 Nov, #4)."""
+    git dir itself for a bare repo."""
     if os.path.basename(g) == ".git":
         return os.path.dirname(g)
     if work_trees and g in work_trees:
@@ -463,9 +441,7 @@ def git_config_targets(g, work_trees=None):
     work = _git_work_tree(g, work_trees)
     todo = [os.path.join(g, n) for n in ("config", "config.worktree")]
     if _is_worktree_git_dir(g) and not _is_git_dir(g):
-        # A linked worktree has no `config` of its own: git there reads the common one, and resolves a relative
-        # hooksPath in it against THIS worktree, so `.husky` runs `<worktree>/.husky/*`; read here only from
-        # the common dir, that path went uncovered (review 23 Nov, #15).
+        # A linked worktree reads the common config, resolving a relative hooksPath against THIS worktree.
         todo.append(os.path.join(_common_dir(g), "config"))
     seen, out = set(), []
     while todo and len(seen) < CONFIG_DEPTH * 2:
@@ -484,26 +460,25 @@ def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
     """Read-only hooks/, config and config.worktree for every git dir that sits inside a writable grant,
     plus whatever those configs point at inside a grant: a `core.hooksPath` (husky's `.husky`, a repo's
     `.githooks`) is where the OWNER's git runs hooks from, and an `include.path` is config the owner's git
-    reads, so a writable one would let a session plant a hook the read-only `.git/hooks` was meant to stop
-    (review 16 Nov, item 15). A missing target is created empty and covered: it would otherwise be the
+    reads, so a writable one would let a session plant a hook the read-only `.git/hooks` was meant to stop.
+    A missing target is created empty and covered: it would otherwise be the
     agent's to create. A target outside every grant, or a symlink, is not covered here; `grantcheck` reports
     it, so the session refuses until it is accepted or the config is changed. A git dir outside every grant
     is not mounted, so the agent cannot reach it at all.
 
     `ro_git_dirs` are git dirs in READ-ONLY grants: they get no covers of their own (nothing there is
     writable), but their configs are read the same way, and a target they name inside a writable grant is
-    covered (read-only root proposal, section 3). A config there that cannot be read refuses the plan, as it
-    does in a writable grant: the launcher cannot tell whether it names a path in a writable grant (decision
-    19 Nov 2026). With no writable grant at all there is nothing it could name, so it is not read."""
+    covered. A config there that cannot be read raises AgentboxError, as in a writable grant. With no
+    writable grant at all there is nothing it could name, so it is not read. See docs/decisions.md, "19 Nov
+    2026: an unreadable git config in a read-only grant refuses the session".
+
+    Returns (mounts, dirs to create, files to create)."""
     mounts, create_dirs, create_files = [], [], []
     todo = [(g, False) for g in sorted(git_dirs)] + [(g, True) for g in sorted(ro_git_dirs)]
     for g, in_ro in todo:
         if in_ro:
-            # nothing writable to name, or covered as one of the writable ones: only a git dir the writable
-            # pass handled, i.e. one in git_dirs AND inside a writable grant. A repo in a data_ro grant nested in
-            # the root is not walked as the root's (review 21 Nov, #7), and a worktree or `--separate-git-dir`
-            # checkout in the root puts a read-only repo's git dir into git_dirs, where the writable pass skips
-            # it as outside every writable grant: `g in git_dirs` alone left its config unread (review 23 Nov, #5).
+            # Skip only what the writable pass handled: in git_dirs AND inside a writable grant (a worktree can
+            # put a read-only repo's git dir in git_dirs, outside every writable grant).
             if not grants or (g in git_dirs and any(inside(g, gr) for gr in grants)):
                 continue
             targets = git_config_targets(g, work_trees)  # raises on an unreadable config: refused, as in a writable grant
@@ -534,6 +509,7 @@ def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
 
 
 def compose_overlays(grant, skip_rel=(), tree=None):
+    """Read-only self-binds of every compose file in the grant."""
     tree = tree if tree is not None else Tree()
     out = []
     for dirpath, _dirnames, filenames in _walk(grant, skip_rel, tree):
@@ -554,7 +530,8 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     and a mask over it is refused when the setting is stored (project.check_trust).
 
     Every walk here reads one shared Tree, and the plan carries it (`Plan.tree`) so grantcheck.preflight's
-    scan walks the same listings instead of reading the grant again (19 Nov 2026)."""
+    scan walks the same listings. Returns a Plan; raises AgentboxError on an unreadable git config or a
+    covered file that cannot be stat'ed."""
     tree = Tree()
     mounts, dirs, files, notes = [], [], [], []
     ro_root = code == "ro"
@@ -567,10 +544,8 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     for g in data_ro[1 if ro_root else 0:]:
         mounts.append(Mount("bind", g, g, ro=True))
     def skips(g):
-        """mask_skip under g, and, for a writable grant, every read-only grant nested in it: walked as part of
-        the root, a data_ro grant inside it got the root's dev swap (a writable `.env`, created on the host in
-        the read-only grant) and its hooks covers. It keeps its own masks from its own read-only walk
-        (decisions.md, 19 Nov; review 21 Nov, #7)."""
+        """mask_skip under g, and, for a writable grant, every read-only grant nested in it, which gets its own
+        read-only walk instead of the root's swap and covers."""
         out = _rel_skips(root, g, mask_skip)
         if g in rw_grants:
             out += [os.path.relpath(d, g) for d in data_ro if d != g and inside(d, g)]
@@ -589,7 +564,7 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     for g in data_ro:                            # their configs may name a path in a writable grant
         try:
             ro_git_dirs |= find_git_dirs(g, skips(g), tree, work_trees)[0]
-        except AgentboxError as e:               # read-only: it did not refuse the plan before either
+        except AgentboxError as e:
             notes.append(f"{e}; a hooks path its repository names in a writable grant is not covered")
     m, d, f = git_overlays(git_dirs, rw_grants, ro_git_dirs, work_trees)
     mounts += m
@@ -614,8 +589,7 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     by_dst = {}
     for m in mounts:
         by_dst[m.dst] = m
-    # Nothing is mounted inside a directory mask (audit 6 Oct, N2): a git dir or compose file under
-    # secrets/ would otherwise get a real bind on top of the empty cover, showing the real file.
+    # Nothing is mounted inside a directory mask: a bind under secrets/ would show a real file through it.
     covers = [d for d, m in by_dst.items() if m.kind == "tmpfs"]
     kept = [m for d, m in by_dst.items() if not any(inside(d, c) and d != c for c in covers)]
     dirs = [d for d in dirs if not any(inside(d, c) and d != c for c in covers)]
@@ -644,9 +618,7 @@ def hidden(plan):
         if m.kind in ("mask", "tmpfs"):
             out.add(os.path.realpath(m.dst))
         elif m.kind == "bind" and os.path.realpath(m.src) != os.path.realpath(m.dst):
-            # A dev-swap: the agent sees the stand-in, read-only or not. (This said `not m.ro` from 28 Oct
-            # to 11 Nov, meaning to exclude the read-only covers -- but those all bind a path onto itself, so
-            # the src/dst test already does, and a swap in a data_ro grant was reported as the secret.)
+            # A dev-swap, read-only or not (read-only covers bind a path onto itself).
             out.add(os.path.realpath(m.dst))
     return sorted(out)
 
@@ -654,10 +626,10 @@ def hidden(plan):
 def covered(plan, roots):
     """Paths the agent's own container mounts over and a container it SPAWNS would not: `hidden()` plus the
     read-only covers (git hooks/config, compose files). The gate refuses a spawned container's bind that
-    reaches any of these, since none of these in-container mounts exist there (crit 5 Oct).
+    reaches any of these, since none of these in-container mounts exist there.
 
     A read-only bind whose destination is a grant root is not a cover: it is a data_ro grant the agent may
-    read, and the gate keeps it read-only in spawned containers (`ro_roots`, audit 5 Oct H3)."""
+    read, and the gate keeps it read-only in spawned containers (`ro_roots`)."""
     real_roots = {os.path.realpath(r) for r in roots}
     out = set(hidden(plan))
     for m in plan.mounts:
@@ -668,9 +640,10 @@ def covered(plan, roots):
 
 
 def hardlink_masks(mounts, grants, root, mask_skip, notes, tree=None):
-    """A cover hides a path, not an inode (audit 6 Oct, N4; spec 4.4): every other name of a covered regular
-    file (a mask, a file under a mask dir, the real file behind the .env swap, a read-only cover such as
-    .git/config) is masked too. `tree`: the start's shared listings (Tree), or a fresh one."""
+    """Mask mounts for every other hard link of a covered regular file (a mask, a file under a mask dir, the
+    real file behind the .env swap, a read-only cover such as .git/config): a cover hides a path, not an inode.
+    Appends a line to `notes` for each. Raises AgentboxError when a file cannot be stat'ed.
+    `tree`: the start's shared listings (Tree), or a fresh one."""
     tree = tree if tree is not None else Tree()
     covered_files, cover_dirs = set(), []
     for m in mounts:

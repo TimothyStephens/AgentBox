@@ -14,12 +14,12 @@ from .errors import AgentboxError
 from .fsutil import write_private
 from .tokens import check_token_file
 
-# \Z and fullmatch: `$` let a trailing newline through (22 Nov 2026, review #18)
+# \Z, not $: $ also matches before a trailing newline.
 PROVIDER = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}\Z")
 CONTAINER_DIR = "/run/agentbox/keys"
 
 # API domains per provider name, allowed through the proxy in every egress mode when the provider has a key.
-# A provider's `baseUrl` host is allowed too (docs/decisions.md lists these).
+# See docs/decisions.md, "2026-09-30 · Provider API keys: one file each, exported like the Claude token (step 3)".
 PROVIDER_DOMAINS = {
     "anthropic": ["api.anthropic.com"],
     "openai": ["api.openai.com"],
@@ -34,20 +34,24 @@ PROVIDER_DOMAINS = {
 
 
 def check_provider(name):
+    """Return `name` if it is a valid provider name; raise AgentboxError otherwise."""
     if not PROVIDER.fullmatch(name or ""):
         raise AgentboxError(f"provider name {name!r}: use lower-case letters, digits, '-' or '_' (max 40)")
     return name
 
 
 def keys_dir(settings):
+    """The key directory: the `keys_dir` setting, else <config>/keys."""
     return os.path.expanduser(settings.values.get("keys_dir") or "") or os.path.join(settings.config_dir, "keys")
 
 
 def key_file(settings, provider):
+    """Path of `provider`'s key file (it may not exist). Raises AgentboxError for an invalid name."""
     return os.path.join(keys_dir(settings), check_provider(provider))
 
 
 def env_name(provider):
+    """The session environment variable that carries `provider`'s key, e.g. AB_KEY_MY_LLM."""
     return "AB_KEY_" + check_provider(provider).upper().replace("-", "_")
 
 
@@ -78,7 +82,7 @@ WARNING = (
 
 def _clash(names):
     """{env var: [names]} for the provider names that map to one variable (`my-llm`, `my_llm`): in a session
-    one key would silently replace the other (22 Nov 2026, review #22)."""
+    one key would silently replace the other."""
     by_var = {}
     for n in names:
         by_var.setdefault(env_name(n), []).append(n)
@@ -86,11 +90,14 @@ def _clash(names):
 
 
 def set_key(settings, provider, read=getpass.getpass, out=None):
+    """Prompt for `provider`'s key with `read` and write it as a 0600 file, printing the cost warning to `out`.
+
+    Raises AgentboxError if the name maps to the same variable as another key, or the key is empty or has
+    whitespace.
+    """
     out = out or sys.stderr
     path = key_file(settings, provider)
-    # The names only, not present(): that checks every key file, so one broken file -- the very one this
-    # replaces, say, at a wrong mode -- refused `ab keys set` before it asked (review 23 Nov). Sessions and
-    # `ab keys ls` still refuse a broken one.
+    # Names only, not present(), which would refuse here on the broken file this call is meant to replace.
     d = keys_dir(settings)
     names = [fn for fn in (sorted(os.listdir(d)) if os.path.isdir(d) else [])
              if not fn.startswith(".") and not fn.endswith(".new") and PROVIDER.fullmatch(fn)]
@@ -113,6 +120,7 @@ def set_key(settings, provider, read=getpass.getpass, out=None):
 
 
 def remove(settings, provider, out=None):
+    """Delete `provider`'s key file. Raises AgentboxError if there is none."""
     out = out or sys.stderr
     path = key_file(settings, provider)
     if not os.path.lexists(path):
