@@ -1,5 +1,6 @@
-"""Gate findings of the whole-tree review of 21 Nov (docs/reviews/2026-11-21-whole-verified.md): #1, #2, #14,
-#18 (gate_http), #19, #28 (gate parts) and the gate nits. Each behavioural test failed before its fix."""
+"""Gate behaviours: continuation comments and ARG scoping in a Containerfile, BuildArgs spelling, the whole
+Containerfile parsed, HTTP head tokens and chunk framing, registry detection, post-create checks and the
+gate's connection, build-secret and label wiring. The findings are in docs/reviews/2026-11-21-whole-verified.md."""
 import io
 import json
 import tarfile
@@ -19,8 +20,8 @@ def images(text, args=None):
 
 
 class ContinuationComments(unittest.TestCase):
-    """#1: buildkit skips a comment line and an empty line inside a continuation; the gate ended the instruction
-    there, so the flags on the next line were read as a new (unknown) instruction and never checked."""
+    """buildkit skips a comment line and an empty line inside a continuation, and so must the gate: ending the
+    instruction there reads the flags on the next line as a new (unknown) instruction that is never checked."""
 
     def test_comment_inside_a_continuation(self):
         self.assertIn(("COPY", FOREIGN), images(f"FROM alpine\nCOPY \\\n  # from builder\n  --from={FOREIGN} /a /b\n"))
@@ -40,7 +41,7 @@ class ContinuationComments(unittest.TestCase):
 
 
 class ArgScoping(unittest.TestCase):
-    """#2: the last global ARG wins for FROM; ARGs declared inside a stage do not reach later FROMs, nor do
+    """The last global ARG wins for FROM; ARGs declared inside a stage do not reach later FROMs, nor do
     global ARGs reach a stage that does not declare them again; ENV in a stage overrides an ARG; an undeclared
     build arg is not seen (buildkit and buildah alike). An unresolvable reference stays refused."""
 
@@ -95,9 +96,8 @@ class ArgScoping(unittest.TestCase):
 
 
 class BuildArgsSpelling(unittest.TestCase):
-    """Found while fixing #2: rewrite_build dropped a non-lowercase `BuildArgs` key and forwarded only its own
-    `buildargs`, so the build lost the client's args. A functional fix: the image check reads the rewritten
-    query, so it never checked args podman did not get (review 23 Nov, #13)."""
+    """rewrite_build keeps the args of a non-lowercase `BuildArgs` key, so the build gets the client's args; the
+    image check reads the rewritten query, so it checks exactly the args podman gets."""
 
     def test_rewrite_keeps_the_build_args_the_check_used(self):
         g = Fake()
@@ -108,7 +108,7 @@ class BuildArgsSpelling(unittest.TestCase):
 
 
 class ContainerfileSize(unittest.TestCase):
-    """#19: only the first 1 MiB was parsed; a FROM after 1 MiB of padding was never checked."""
+    """The whole Containerfile is parsed: a FROM after 1 MiB of padding is checked."""
 
     def test_a_containerfile_over_the_limit_is_refused(self):
         seen = []
@@ -138,7 +138,7 @@ class ContainerfileSize(unittest.TestCase):
 
 
 class HeadTokens(unittest.TestCase):
-    """#18 (gate part): TOKEN ended in `$` and was used with match, so a trailing newline passed."""
+    """A header token is matched in full: a trailing newline must not pass (as it does for `$` with match)."""
 
     def test_trailing_newline_in_a_header_name_refused(self):
         with self.assertRaises(gate.Deny):
@@ -158,7 +158,7 @@ class _NoMore:
 
 
 class Chunks(unittest.TestCase):
-    """Nit: read_chunked did not check the CRLF after a chunk and took any int(..., 16) spelling as a size."""
+    """read_chunked checks the CRLF after a chunk and takes only a plain hex size, not any int(..., 16) spelling."""
 
     def test_well_formed_chunks_with_an_extension_decode_and_leave_the_rest(self):
         self.assertEqual(gate_http.read_chunked(_NoMore(), b"3\r\nabc\r\na;x=1\r\n0123456789\r\n0\r\n\r\nrest"),
@@ -181,7 +181,7 @@ class Chunks(unittest.TestCase):
 
 
 class RegistryDetection(unittest.TestCase):
-    """Nit: one helper for "does this reference name a registry" (gate_dockerfile, gate_images)."""
+    """One helper for "does this reference name a registry" (gate_dockerfile, gate_images)."""
 
     def test_has_registry_and_the_name_helpers_agree_on_registry_names(self):
         for ref, want in (("alpine", False), ("library/alpine", False), ("localhost/x", True), ("quay.io/x", True),
@@ -195,7 +195,7 @@ class RegistryDetection(unittest.TestCase):
 
 
 class PostCreateChecks(unittest.TestCase):
-    """#14: one stored-doc mutation per post-create check that had no test."""
+    """One stored-doc mutation per post-create check."""
 
     def doc(self):
         return container("c" * 64)
@@ -236,7 +236,7 @@ class PostCreateChecks(unittest.TestCase):
 
 
 class GateWiring(unittest.TestCase):
-    """#28 (gate parts)."""
+    """The connection slots, build-secret spellings and label stamping."""
 
     def test_the_129th_connection_gets_no_slot_and_releases_are_bounded(self):
         self.assertEqual(gate.MAX_CONNECTIONS, 128)

@@ -1,4 +1,4 @@
-"""docs/TODO.md §4.3, rows E9 and E10: the gate's HTTP framing and build-context error paths. Each test pins
+"""The gate's HTTP framing and build-context error paths. Each test pins
 the fail-closed answer: the request is refused with an error status, nothing reaches podman, the build is not
 started. Already covered elsewhere and not repeated here (test_review_step5.py): Transfer-Encoding twice
 (Item10RequestHead), one oversized chunk on a plain body (Item43ClientLimits), bytes after a body
@@ -63,7 +63,7 @@ class GateCase(unittest.TestCase):
         self.assertNotIn("connected", up.result, "the gate connected to podman")
 
 
-# ---- E9: request framing --------------------------------------------------------------------------------------
+# ---- request framing --------------------------------------------------------------------------------------
 
 class AmbiguousFraming(GateCase):
     def test_content_length_with_transfer_encoding_refused_on_any_endpoint(self):
@@ -166,8 +166,7 @@ class SizeLimits(GateCase):
         self.assertEqual(checked, [])
         self.assertUpstreamUntouched(up)
 
-    # Found while writing these tests (17 Nov): spool_body buffered a whole chunk before the limit applied, so a
-    # chunk declared at 8 GiB could take 8 GiB of memory first. It now refuses on the declared size and streams.
+    # Refused on the declared size: buffering the chunk first would let one declared at 8 GiB take 8 GiB of memory.
     def test_an_oversized_build_chunk_is_refused_before_it_is_read(self):
         sock = s5.FakeSock([b"x" * 250] * 4 + [b"\r\n0\r\n\r\n"])      # a whole, well-formed 1000-byte chunk
         with self.assertRaises(gate.Deny):
@@ -190,7 +189,7 @@ class SizeLimits(GateCase):
                             io.BytesIO())
 
 
-# ---- E10: build-context errors --------------------------------------------------------------------------------
+# ---- build-context errors --------------------------------------------------------------------------------
 
 def write_tar(test, entries):
     """A build context: entries are (name, bytes) files or (name, TarInfo-type, linkname) others."""
@@ -318,10 +317,7 @@ class EscapeDirective(GateCase):
             g.check_build_images(ctx, BuildContextErrors.Q)
         self.assertIn("live-app", str(e.exception))
 
-    # Found while writing these tests (17 Nov): the gate took `# escape=` from any of the first five lines, while
-    # buildkit/buildah honour it only in the leading run of directive lines (after leading whitespace and a BOM).
-    # A misplaced directive made "`" a continuation for the gate only, hiding the next FROM. Fixed in
-    # gate_dockerfile.parser_escape.
+    # A misplaced directive must not make "`" a continuation for the gate only: that would hide the next FROM.
     def test_an_escape_directive_after_an_instruction_is_ignored(self):
         self.assertEqual(gate.dockerfile_images("FROM alpine\n# escape=`\nRUN true `\nFROM localhost/live-app\n"),
                          self.LIVE)

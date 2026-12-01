@@ -1,5 +1,6 @@
 """A failed install reports the proxy's state, its last log lines and who is on the install network, read on the
-host before teardown (19 Nov: the OMP install's proxy name stopped resolving after the proxy reported ready)."""
+host before teardown: an install's proxy name can stop resolving after the proxy reports ready (see
+docs/decisions.md, "19 Nov 2026: install scripts wait for their proxy's name, and say what they saw")."""
 import unittest
 from unittest import mock
 

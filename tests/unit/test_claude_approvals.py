@@ -1,4 +1,4 @@
-"""Review 2026-10-01 #2: with approvals on, Claude neither pre-trusts the folder nor accepts bypass mode, and a
+"""With approvals on, Claude neither pre-trusts the folder nor accepts bypass mode, and a
 managed policy keeps a repo's own hooks and permission rules from applying."""
 import json
 import os

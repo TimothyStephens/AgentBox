@@ -10,9 +10,7 @@ def base(extra=()):
     return hardening.fixed_flags(S, cgroup_parent="agentbox.slice") + list(extra) + ["img"]
 
 
-# The session's one empty mask file, as `session.py` emits it. `/dev/null` used to be accepted here too,
-# from before step 5 -- a character device in the project tree broke rootless builds -- and these tests were
-# the only thing that reached that branch, so they drive the live path now (D-E8).
+# The session's one empty mask file, as `session.py` emits it.
 MASK = "/r/sessions/s/mask-empty"
 
 
@@ -39,8 +37,7 @@ class HardeningTest(unittest.TestCase):
                                     "--mount=type=tmpfs,dst=/proj/secrets,notmpcopyup"])))
 
     def test_the_agent_container_must_be_on_a_session_network(self):
-        """`--network=none` used to be waved through, for the base Session that had no network. There is
-        one kind of session now (D-E9, 5 Nov), so the agent container's network IS a session network and
+        """There is one kind of session, so the agent container's network IS a session network and
         anything else -- including a tighter one that arrived by another route -- is refused. It reads as a
         loosening only if you forget that the session network is where the proxy and the gate are."""
         for net in ("none", "sess-egr", "bridge"):
@@ -63,7 +60,7 @@ class HardeningTest(unittest.TestCase):
                 audit(base([bad]))
 
     def test_mount_source_type_and_propagation_refused_with_an_allowed_destination(self):
-        """E1/T1: the existing forbidden cases use a destination outside the grants, so the destination
+        """The other forbidden cases use a destination outside the grants, so the destination
         check refuses first and the source/type/propagation checks are never reached. Here the destination
         is allowed (under /proj), so each of those checks is what bites."""
         # bind source outside the grants
@@ -96,8 +93,8 @@ class HardeningTest(unittest.TestCase):
 
 
 class RequiredFlagsWin(unittest.TestCase):
-    """Review 21 Nov, #16: the audit used to check that each required flag was PRESENT, not that it won. podman
-    takes the last value of a repeated flag, so a second, weaker value after the fixed ones undid them."""
+    """The audit checks that each required flag WINS, not just that it is present: podman takes the last value
+    of a repeated flag, so a second, weaker value after the fixed ones would undo them."""
 
     def test_a_second_weaker_value_of_a_required_flag_is_refused(self):
         for bad in ("--read-only=false", "--read-only=true", "--pids-limit=-1", "--pids-limit=0",
@@ -133,9 +130,8 @@ class RequiredFlagsWin(unittest.TestCase):
 
 
 class ImagePosition(unittest.TestCase):
-    """Review 21 Nov, #17: the audit stopped at the first argument without a dash and took it for the image, so
-    `--label x --privileged img` hid `--privileged` after a bare value. The image is the last element now, and
-    everything before it must be an `--option[=value]`."""
+    """The image is the last element, and everything before it must be an `--option[=value]`: taking the first
+    argument without a dash for the image would let `--label x --privileged img` hide `--privileged`."""
 
     def test_a_flag_after_a_bare_value_is_refused(self):
         for argv in (["--label", "x", "--privileged"], ["--label", "x"], ["--name", "n", "--user=root"]):
@@ -150,7 +146,7 @@ class ImagePosition(unittest.TestCase):
 
 
 class MaskFile(unittest.TestCase):
-    """Step 5: masks are read-only binds of one empty file (a /dev/null character device in the tree broke
+    """Masks are read-only binds of one empty file (a /dev/null character device in the tree broke
     rootless builds of the project directory). A writable mount of that file is refused."""
 
     def argv(self, mount):
@@ -171,9 +167,10 @@ class MaskFile(unittest.TestCase):
 
 
 class DevShm(unittest.TestCase):
-    """30 Nov 2026: `--read-only` with `--read-only-tmpfs=false` left podman's /dev/shm read-only, and Python's
-    multiprocessing (Lock, Queue, Pool) failed with EROFS in every session. The fixed flags now mount a small
-    writable tmpfs there, and the audit accepts that one spec and no other /dev tmpfs."""
+    """`--read-only` with `--read-only-tmpfs=false` leaves podman's /dev/shm read-only, which breaks Python's
+    multiprocessing (Lock, Queue, Pool) with EROFS, so the fixed flags mount a small writable tmpfs there; the
+    audit accepts that one spec and no other /dev tmpfs (see docs/decisions.md, "30 Nov 2026: /dev/shm is a
+    small writable tmpfs (review 30 Nov, launcher #9)")."""
 
     def test_fixed_flags_mount_a_capped_noexec_shm(self):
         f = hardening.fixed_flags(S, cgroup_parent="")

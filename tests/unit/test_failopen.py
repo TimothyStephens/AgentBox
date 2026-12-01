@@ -1,8 +1,8 @@
-"""The fail-open sweep (third audit, after F-2/F-10): every safety decision that rested on a swallowed
-error now fails closed.
+"""The fail-open sweep: every safety decision that rests on a reader whose error could be swallowed fails
+closed.
 
-The defect behind two of the audit's findings was not a missing check but a swallowed one -- a reader that
-answered "no" when it meant "cannot tell". These are the remaining sites of that shape, each refusing or
+The defect this guards against is not a missing check but a swallowed one -- a reader that answers "no"
+when it means "cannot tell". These are the sites of that shape, each refusing or
 reporting instead of assuming the safe-looking answer. (The podman readers and the liveness predicate are in
 test_liveness.py.)
 """
@@ -20,8 +20,8 @@ from .helpers import SettingsCase, TempCase
 
 class GitFileThatCannotBeRead(TempCase):
     """A `.git` FILE names the real git directory (worktrees, submodules, --separate-git-dir). If it cannot
-    be read, that repository's hooks/ and config are left uncovered -- writable by the agent -- and the
-    session used to start anyway."""
+    be read, that repository's hooks/ and config are left uncovered -- writable by the agent -- so the
+    session must not start."""
 
     def test_an_unreadable_git_file_refuses_the_plan(self):
         root = self.mkdir("proj")
@@ -121,8 +121,8 @@ class MountAuditSocketStat(TempCase):
 
 class CoverIdentities(TempCase):
     """`cover_ids()` is what the gate's rename detection works from: a cover missing from the map is a cover
-    the gate can no longer tell was renamed or replaced mid-session. An identity that cannot be read used to
-    be skipped silently."""
+    the gate can no longer tell was renamed or replaced mid-session, so an identity that cannot be read must
+    not be skipped silently."""
 
     class _CoversOnly(session.Session):
         """Only `covered_paths()` matters here, and a real session needs rsync (prepare() makes the backup)."""
@@ -160,7 +160,7 @@ class CoverIdentities(TempCase):
 
 class SessionListingsAreStrict(SettingsCase):
     def test_a_failing_network_listing_raises(self):
-        """sessions() feeds gc and `ab session ls`; a listing that silently came back empty made a live
+        """sessions() feeds gc and `ab session ls`; a listing that silently came back empty would make a live
         session's network invisible."""
         os.environ["FAKE_PODMAN_FAIL"] = "network"
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_FAIL", None)

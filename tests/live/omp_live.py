@@ -1,8 +1,9 @@
 """make omp-live: OMP with the real installed plugin tree, the real provider keys and the real models, through squid.
 
 Run by Tim, never by the builder: it brings in the real installed plugin tree (~/.config/agentbox/omp/plugins,
-mounted read-only) and reads the real key files in place (~/.config/agentbox/keys/, never copied). The keyless model seed ~/.config/agentbox/omp/models.yml is copied
-into the test config if it exists (it holds no keys; the launcher refuses one that does). Everything else
+mounted read-only) and reads the real key files in place (~/.config/agentbox/keys/, never copied). The keyless
+model seed ~/.config/agentbox/omp/models.yml is copied into the test config if it exists (it holds no keys; the
+launcher refuses one that does). Everything else
 lives under /tmp/abt-<run>/ and is removed afterwards.
 
   1. `omp -p` must answer AB_OK with the default model (the local model server must be up, or a keyed

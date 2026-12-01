@@ -1,4 +1,4 @@
-"""Agent memory persists per project across sessions; make it visible (Tim, 2 Oct, after trial 2): the
+"""Agent memory persists per project across sessions; make it visible: the
 end-of-session scan diffs memory/instruction/settings files of the agent state, `ab project reset-state` wipes
 it (asking first, keeping a copy), and lockdown sessions start from empty state every time."""
 import os
@@ -38,8 +38,8 @@ class StateScan(TempCase):
 
 
 class StateScanReach(TempCase):
-    """Review 23 Nov, #16: Claude's commands/, agents/ and rules/ and Pi/OMP's agent/web-search.json were not
-    in the end-of-session state report, though the agent reads them in the next session."""
+    """Claude's commands/, agents/ and rules/ and Pi/OMP's agent/web-search.json are in the end-of-session
+    state report: the agent reads them in the next session."""
 
     def test_claude_commands_agents_and_rules_are_reported(self):
         st = self.mkdir("state")
@@ -93,7 +93,7 @@ class StateLifecycle(SettingsCase):
         self.assertTrue(os.path.isfile(os.path.join(mem, "MEMORY.md")), "kept for the project")
 
     def test_settings_json_the_agent_writes_at_startup_is_not_flagged(self):
-        """7 Oct: on a fresh project with approvals off, Claude Code writes settings.json
+        """On a fresh project with approvals off, Claude Code writes settings.json
         ({skipDangerousModePermissionPrompt: true}) on first start. The adapter establishes that in the scan
         baseline, so the agent's own startup write is not reported as a change the user made."""
         import json
@@ -153,7 +153,7 @@ class StateLifecycle(SettingsCase):
         os.environ["FAKE_PODMAN_PSJSON"] = json.dumps(
             [{"Names": ["s1-agent"], "State": "running",
               "Labels": {"agentbox.project": "p1", "agentbox.session": "s1", "agentbox-test": "1"}}])
-        try:                                  # a running container of p1 blocks the reset (audit F2)
+        try:                                  # a running container of p1 blocks the reset
             with self.assertRaises(AgentboxError):
                 cli.cmd_project_reset_state(self.settings, type("A", (), {"name": "p1", "yes": True})())
         finally:

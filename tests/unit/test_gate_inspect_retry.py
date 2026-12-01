@@ -1,8 +1,8 @@
-"""A podman 500 on a container lookup is retried before the gate gives up (19 Nov itest, test_step6_covers RODATA):
-`podman run --rm` removes the container in the service while the client also sends DELETE; the gate's ownership
-lookup for that DELETE hit podman mid-removal, got a 500, and the client printed the gate's error over the
-container's output. A lookup that settles to 404 is "no such container", which podman ignores for --rm; one that
-stays 500 still fails closed."""
+"""A podman 500 on a container lookup is retried before the gate gives up: `podman run --rm` removes the container
+in the service while the client also sends DELETE, so the gate's ownership lookup for that DELETE can hit podman
+mid-removal and get a 500, which the client would print over the container's output. A lookup that settles to 404
+is "no such container", which podman ignores for --rm; one that stays 500 still fails closed. See
+docs/decisions.md, "19 Nov 2026: the gate retries a podman 5xx on a lookup before failing closed"."""
 import unittest
 from unittest import mock
 

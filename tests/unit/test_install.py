@@ -27,8 +27,10 @@ class Install(TempCase):
         return out.getvalue()
 
     def test_a_module_in_the_current_directory_does_not_run(self):
-        """Review 30 Nov, #3: `python3 -m agentbox` put the current directory first on sys.path, and `ab` runs
-        from inside grants an agent writes, so an agent's `json.py` ran on the host at the next `ab`."""
+        """`python3 -m agentbox` puts the current directory first on sys.path, and `ab` runs from inside grants
+        an agent writes, so the launcher must drop it: an agent's `json.py` would run on the host at the next
+        `ab` (see docs/decisions.md, "30 Nov 2026: the launcher runs a pinned interpreter with the current
+        directory off sys.path (review 30 Nov, #3)")."""
         b = self.mkdir("bin")
         self.run_install(b)
         cwd = self.mkdir("grant")
@@ -73,7 +75,7 @@ class Install(TempCase):
 
     def test_refuses_inside_a_session(self):
         """`make install` writes into the user's ~/.local/bin: a host-only action. Inside an agentbox session
-        that directory is a throwaway home, so an install there only looks like it worked (review 16 Nov)."""
+        that directory is a throwaway home, so an install there only looks like it worked."""
         b = self.mkdir("bin")
         os.environ["AGENTBOX_SESSION"] = "abt-s-1"
         with self.assertRaises(SystemExit) as cm:

@@ -93,7 +93,7 @@ class Lock(unittest.TestCase):
         ENV.ab("session", "kill", project)                  # whatever is left, named by project
         harness.wait_for(lambda: not containers_of(project) or None, timeout=60)
 
-    # (a)
+    # (a) -- while the session runs
 
     def test_a_second_run_is_refused_while_one_is_live(self):
         _proc, _master, sid = self.start()
@@ -136,7 +136,7 @@ class Lock(unittest.TestCase):
         logs = os.listdir(os.path.join(ENV.data, "logs"))
         self.assertTrue([n for n in logs if n.startswith(sid) and n.endswith("-scan.log")], logs)
 
-    # (c)
+    # (c) -- SIGKILL, where no handler runs
 
     def test_sigkill_leaves_a_husk_that_the_next_run_reports(self):
         """SIGKILL cannot run a handler, so the lock stays and the session's containers stay up.

@@ -102,8 +102,8 @@ class Rules(unittest.TestCase):
         self.assertFalse(self.one({"image": "busybox", "volumes": [long]}, ctx={"binds": ["/srv/x"]}).failed)
 
     def test_the_committed_repo_root_can_be_bound(self):
-        """21 Nov review #11: the root was "" in the tracked dirs but "." from the compose path, so `.:/app:ro`
-        failed as uncommitted."""
+        """`.:/app:ro` is committed: the root is "" in the tracked dirs and "." from the compose path, and the
+        two must compare equal."""
         self.assertFalse(self.one({"image": "busybox", "volumes": [".:/app:ro"]},
                                   tracked=("compose.yaml", "app.py")).failed)
         self.assertFalse(self.one({"image": "busybox", "volumes": ["..:/app:ro"]},
@@ -196,8 +196,8 @@ class InASession(unittest.TestCase):
 
 
     def test_without_a_stored_path_it_takes_the_first_compose_file_in_order(self):
-        """Review 23 Nov (possible): the in-session selection (no `compose` in the contract) had no test. With
-        compose.yml and docker-compose.yaml both at the root it reads compose.yml, and says so."""
+        """The in-session selection (no `compose` in the contract): with compose.yml and docker-compose.yaml
+        both at the root it reads compose.yml, and says so."""
         import json
         with open(deploycheck.CONTRACT_PATH, "w") as f:
             json.dump({"root": self.root, "lan_addr": LAN, "ports": [8090]}, f)
@@ -217,8 +217,7 @@ class InASession(unittest.TestCase):
 
 
 class OneComposeOrder(unittest.TestCase):
-    """21 Nov review #12: the in-session check tried compose.yaml first, `ab deploy` compose.yml first. Both
-    now look in design.md's order, and this pins them together."""
+    """The in-session check and `ab deploy` look for the compose file in the same order, design.md's."""
 
     def test_the_in_session_order_is_ab_deploys(self):
         from agentbox import deploy

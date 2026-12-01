@@ -151,7 +151,8 @@ class TheReview(DeployCase):
 
 
     def test_a_gitattributes_cannot_hide_a_key_file_diff(self):
-        """21 Nov review #9: `compose.yaml -diff` made the review print `Binary files ... differ`."""
+        """A `.gitattributes` line `compose.yaml -diff` must not turn the review's diff into `Binary files ...
+        differ`."""
         first = self.git("rev-parse", "HEAD")
         deploy.record(self.settings, "web", {"commit": first, "result": "ok"})
         self.write("projects/web/.gitattributes", "compose.yaml -diff\n")
@@ -170,7 +171,7 @@ class TheReview(DeployCase):
         self.assertIn("*.lock -diff", text)
 
     def test_a_non_ascii_path_gets_its_full_diff(self):
-        """21 Nov review #26: without `-z`, `caf\\303\\251/compose.yaml` came out quoted and got no diff."""
+        """Without `-z`, git quotes `caf\\303\\251/compose.yaml`; the review must still show its diff."""
         self.write("projects/web/caf\u00e9/compose.yaml", COMPOSE)
         first = self.commit("sub")
         deploy.record(self.settings, "web", {"commit": first, "result": "ok"})
@@ -243,8 +244,7 @@ class TheCommand(DeployCase):
         self.assertIn("runs on the host", out)
 
     def test_without_check_and_with_no_lan_address_it_is_refused_before_anything_starts(self):
-        # Step 3 built the run, so this no longer says "not built yet": with no --lan and no stored lan_addr
-        # the deploy is refused after the review, and podman is only asked read-only questions.
+        # Refused after the review, and podman is only asked read-only questions.
         code, out = self.ab("deploy", "web")
         self.assertEqual(code, 2)
         self.assertIn("no LAN address", out)

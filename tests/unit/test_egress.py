@@ -67,8 +67,7 @@ class SquidConfTest(SettingsCase):
     def test_private_list(self):
         text = conf("open")
         acl = next(line for line in text.splitlines() if line.startswith("acl private dst"))
-        # All of them, by value (review 21 Nov, #28: six of the sixteen were not asserted, so dropping one --
-        # multicast, the benchmark range, 192.0.0.0/24 -- survived the tests).
+        # All of them, by value, so dropping any one (multicast, the benchmark range, 192.0.0.0/24) fails.
         self.assertEqual(sorted(acl.split()[3:]), sorted([
             "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
             "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
@@ -98,8 +97,7 @@ class SquidConfTest(SettingsCase):
 
 
 class SessionNetworkTest(SettingsCase):
-    """The session's networks and the proxy between them. (Was NetSessionTest, when there were two session
-    classes -- D-E9, 5 Nov.)"""
+    """The session's networks and the proxy between them."""
 
     def setUp(self):
         super().setUp()

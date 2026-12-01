@@ -1,16 +1,15 @@
 """Invariants of the image Containerfiles (`images/*/Containerfile`), read as text.
 
-The images are built by Tim, not here, so these are the checks that do not need a build -- and they cover
-the two ways an image has actually gone wrong in this project:
+The images are built on the host, not here, so these are the checks that do not need a build. They cover two
+ways an image goes wrong without any visible sign:
 
   * **a download with no checksum.** Everything an image pulls in is verified: apt checks its own packages,
     pip runs `--require-hashes`, and a direct download uses `ADD --checksum=`, which podman verifies BEFORE
     the file is used. A `curl | tar` in a RUN step would bypass all of it, and nothing about the resulting
     image would look different.
   * **an ARG declared before FROM and used after it.** `FROM` ends the pre-build stage: an ARG above it is
-    not in scope below, so a reference reads as empty with no error at all. omp-env's Containerfile pinned
-    the OMP version that way, which is why it asked for 18.1.3 and shipped 18.1.11 -- a pin that silently
-    was not one. An ARG used *in* the FROM line is the one case that must come first.
+    not in scope below, so a reference reads as empty with no error at all, and a version pinned that way
+    silently is not one. An ARG used *in* the FROM line is the one case that must come first.
 """
 import os
 import re
@@ -120,7 +119,7 @@ class EveryDownloadIsVerified(unittest.TestCase):
 
 class ArgsAreInScopeWhereTheyAreUsed(unittest.TestCase):
     def test_an_arg_used_after_from_is_declared_after_from(self):
-        """The omp-env bug: declared above FROM, referenced below it, silently empty. Per stage: every FROM
+        """Declared above FROM, referenced below it, silently empty. Per stage: every FROM
         resets the ARGs in scope, so in a multi-stage file (the base's core + playwright) an ARG declared in
         one stage is just as empty in the next."""
         for name, text in containerfiles():
@@ -140,7 +139,7 @@ class ArgsAreInScopeWhereTheyAreUsed(unittest.TestCase):
                                       f"in it, so it reads as empty: {line[:70]}")
 
     def test_the_stage_checker_catches_an_arg_from_the_previous_stage(self):
-        """The test above, held to the one mistake a second stage invites (found by mutation, 19 Nov)."""
+        """The test above, held to the one mistake a second stage invites."""
         lines = logical_lines("ARG A\nFROM x AS one\nARG B\nRUN echo $B\nFROM one AS two\nRUN echo ${B}\n")
         two = stages(lines)[2]
         self.assertEqual(two[0], "FROM one AS two")
@@ -175,7 +174,7 @@ class TheBaseImage(unittest.TestCase):
 
     def test_it_installs_the_shared_toolchain(self):
         """Checked against the apt install step, not the file: the comment above it names these tools too,
-        and matching the whole text passed with `ripgrep` deleted from the packages (found by mutation)."""
+        so matching the whole text would pass with `ripgrep` deleted from the packages."""
         installs = [l for l in logical_lines(self.text) if re.search(r"\bapt-get\s+install\b", l)]
         self.assertTrue(installs, "no apt-get install step")
         packages = set(" ".join(installs).split())
@@ -234,11 +233,9 @@ class TheBaseImage(unittest.TestCase):
         self.assertEqual(default.group(1), expected)
 
     def test_the_build_proves_which_node_it_got(self):
-        """The one that was missing, and it cost a wrong image. `OS_BASE` can carry a TAG AND A DIGEST, and
-        podman resolves the digest and ignores the tag -- so `node:26-bookworm-slim@sha256:<a node 22
-        digest>` builds node 22 while every name in the Makefile says 26. The build printed
-        `node --version` and nothing compared it, so a session ran node v22.23.4 from an image whose tag
-        said 26 (5 Nov). A printed version is not a check."""
+        """`OS_BASE` can carry a TAG AND A DIGEST, and podman resolves the digest and ignores the tag -- so
+        `node:26-bookworm-slim@sha256:<a node 22 digest>` builds node 22 while every name in the Makefile
+        says 26. A printed version is not a check: the build compares it."""
         mk = makefile()
         major = re.search(r"(?m)^NODE_MAJOR := (\d+)$", mk).group(1)
         self.assertRegex(self.text, r"(?m)^ARG NODE_MAJOR$",
@@ -261,7 +258,8 @@ class TheBaseImage(unittest.TestCase):
 
 
 class ThePlaywrightStage(unittest.TestCase):
-    """Opt-in Python Playwright in agentbox-base (decisions.md, 19 Nov): a second stage `make base-image` targets
+    """Opt-in Python Playwright in agentbox-base (see docs/decisions.md, "19 Nov 2026: Playwright in
+    agentbox-base, opt-in; `python` in every image"): a second stage `make base-image` targets
     only when PLAYWRIGHT=1, so an opted-out build never reaches its download, and the image says which it is."""
 
     def setUp(self):
@@ -341,7 +339,7 @@ class ThePlaywrightStage(unittest.TestCase):
         self.assertRegex(mk, r"(?m)^PLAYWRIGHT_VERSION := \d+\.\d+\.\d+$")
 
     def test_python_is_a_command_in_every_image(self):
-        """Skills say `python ...`; only the OMP layer had it before 19 Nov."""
+        """Skills say `python ...`."""
         loop = [l for l in logical_lines(self.text) if "command -v" in l and "missing from agentbox-base" in l]
         self.assertTrue(loop)
         self.assertIn(" python ", loop[0])
@@ -353,7 +351,7 @@ class ThePlaywrightStage(unittest.TestCase):
 class TheVersionLabelCheck(unittest.TestCase):
     """The step after each agent image build that compares what the binary reports with the
     `agentbox.cli-version` label, run here with the podman calls replaced by the values they return. An
-    empty label is a substring of anything, so the check passed on one (review 2026-11-21, nits)."""
+    empty label is a substring of anything, so the check must refuse one."""
 
     def check(self, ver, label):
         text = makefile()
@@ -387,11 +385,10 @@ class TheAgentLayers(unittest.TestCase):
             return f.read()
 
     def test_each_builds_on_agentbox_base_and_nothing_else(self):
-        """They used to be FROM localhost/{claudecode,omp-env}, built outside this repo -- so the image
-        shipped whatever CLI those happened to have (56 and 59 days old at the last check).
+        """Not on an image built outside this repo, which would ship whatever CLI it happened to have.
 
-        Checked on the DIRECTIVES, not the file: both files explain in prose what they no longer build on,
-        and matching the whole text failed on its own comments (the same trap as the ripgrep check)."""
+        Checked on the DIRECTIVES, not the file: both files explain in prose what they do not build on,
+        and matching the whole text would trip on those comments (the same trap as the ripgrep check)."""
         for agent in self.AGENTS:
             with self.subTest(agent=agent):
                 lines = logical_lines(self.layer(agent))
@@ -404,8 +401,7 @@ class TheAgentLayers(unittest.TestCase):
 
     def test_the_installed_cli_is_asserted_against_the_pin(self):
         """A pin that is only written down is not a pin. Each build runs the binary and greps for its own
-        version, so the image cannot ship a different one -- which is exactly what omp-env did by declaring
-        its ARG above the FROM (asks 18.1.3, ships 18.1.11)."""
+        version, so the image cannot ship a different one."""
         for agent, (arg, binary) in self.AGENTS.items():
             with self.subTest(agent=agent):
                 text = self.layer(agent)
@@ -431,8 +427,8 @@ class TheAgentLayers(unittest.TestCase):
                       "and the Makefile says why it is not piped from bun.sh/install")
 
     def test_omp_and_pi_install_without_running_package_scripts(self):
-        """No dependency's install script runs in the OMP or Pi build (review 2026-11-21 #25). Checked for
-        OMP 18.13.3 on 22 Nov against the resolved tree (179 packages): three have one, and OMP needs none.
+        """No dependency's install script runs in the OMP or Pi build. In OMP 18.13.3's resolved tree (179
+        packages) three have one, and OMP needs none.
         onnxruntime-node's postinstall fetches the CUDA providers from NuGet, unpinned, for a container with
         no GPU (the CPU binary is in its tarball); protobufjs's only prints a version-scheme warning; the
         third is an extraneous onnxruntime-node. Claude's layer is left alone: its postinstall places the
@@ -453,8 +449,8 @@ class TheAgentLayers(unittest.TestCase):
         self.assertIn("credential-like files in /root", text)
 
     def test_neither_layer_carries_a_container_client_of_its_own(self):
-        """agentbox-base has the pinned podman-remote that must shadow Debian's; omp-env's `podman` and
-        `docker.io` packages were used by no agentbox path (checked 4 Nov)."""
+        """agentbox-base has the pinned podman-remote that must shadow Debian's; no agentbox path uses a
+        `podman` or `docker.io` package of a layer's own."""
         for agent in self.AGENTS:
             with self.subTest(agent=agent):
                 installs = [l for l in logical_lines(self.layer(agent))
@@ -509,9 +505,8 @@ class ArgsAndBuildArgsMatch(unittest.TestCase):
 
     An ARG the build does not pass is EMPTY -- no error, just a step that did something other than what the
     file says (the same shape as declaring one above the FROM). And a --build-arg nothing consumes is a
-    no-op podman only mentions in passing: `make omp-image` printed "one or more build args were not
-    consumed: [PODMAN_REMOTE_SHA256 PODMAN_REMOTE_VERSION]" after the client moved to the base (4 Nov).
-    Harmless there, but indistinguishable from a pin that is not being applied where you think it is."""
+    no-op podman only mentions in passing ("one or more build args were not consumed: [...]"),
+    indistinguishable from a pin that is not being applied where you think it is."""
 
     IMAGES = ("base", "claude", "omp")
 

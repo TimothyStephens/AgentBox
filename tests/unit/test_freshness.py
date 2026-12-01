@@ -1,4 +1,5 @@
-"""Decision #1 (30 Sep): make itest warns when token-handling files changed since the last passing claude-live."""
+"""make itest warns when token-handling files changed since the last passing claude-live (see docs/decisions.md,
+"2026-09-30 · A stale `claude-live` pass is flagged (decision #1)")."""
 import datetime
 import io
 import os
@@ -42,8 +43,7 @@ class Freshness(unittest.TestCase):
 
     def test_recording_without_the_live_runs_opt_in_raises(self):
         """The pass file is the only evidence the real token was exercised end to end, and `make itest`
-        trusts it; a line written by anything but the live runner is a false pass. A line once appeared
-        that no live run had produced, so writing it is opt-in."""
+        trusts it; a line written by anything but the live runner is a false pass, so writing it is opt-in."""
         with self.assertRaises(RuntimeError) as cm:
             freshness.record("locked")
         self.assertIn("from_live_run", str(cm.exception))

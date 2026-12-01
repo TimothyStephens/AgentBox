@@ -123,8 +123,10 @@ class Containers(unittest.TestCase):
                 FakeGate().rewrite_libpod_container(dict(bad, image="x"))
 
     def test_sub_path_binds_become_grant_volume_sub_paths(self):
-        """Tim, 1 Oct: a path below a grant root could be swapped for a symlink before start. A grant root is
-        bound as is; a sub-path becomes a SubPath of the gate's bind-backed volume over that root."""
+        """A path below a grant root could be swapped for a symlink before start, so a grant root is bound as
+        is and a sub-path becomes a SubPath of the gate's bind-backed volume over that root (see
+        docs/decisions.md, "2026-10-01 · Bind sources: sub-paths through a grant volume (Tim: not option 1;
+        option 3 if podman holds)")."""
         spec = FakeGate().rewrite_libpod_container({"image": "x", "mounts": [{"type": "bind", "source": "/proj", "destination": "/d"}]})
         self.assertEqual(spec["mounts"][0]["source"], "/proj")
         g = FakeGate()
@@ -180,12 +182,10 @@ class Containers(unittest.TestCase):
             FakeGate(labels={("pods", "p"): {"agentbox.role": "dev"}}).rewrite_libpod_container({"image": "x", "pod": "p"})
 
     def test_networks_and_volumes(self):
-        # `compat` is passed explicitly, as `decide` always does: it used to be optional here and
-        # auto-detected from the spec's key casing, a branch only these two lines reached (D-E6).
+        # `compat` is passed explicitly, as `decide` always does.
         self.assertTrue(FakeGate().rewrite_network({"name": "n"}, compat=False)["internal"])
         self.assertTrue(FakeGate().rewrite_network({"Name": "n"}, compat=True)["Internal"])
-        # podman's libpod volume API reads "Label", the Docker API "Labels" (found 1 Oct: the old stamp under
-        # "Labels" was ignored by the libpod API)
+        # podman's libpod volume API reads "Label", the Docker API "Labels"; libpod ignores a stamp under "Labels"
         self.assertEqual(FakeGate().rewrite_volume({"Name": "v"})["Label"][gate.DEV_OWNER], "abt-s-1")
         self.assertEqual(FakeGate().rewrite_volume({"Name": "v"}, compat=True)["Labels"][gate.DEV_OWNER], "abt-s-1")
         for bad in ({"Name": "v", "Options": {"o": "bind", "device": "/"}}, {"Name": "v", "Driver": "nfs"},
@@ -271,7 +271,7 @@ class Scoping(unittest.TestCase):
         g = FakeGate()
         for path in ("/v5/libpod/containers/json", "/v5/libpod/containers/stats", "/v5/libpod/images/json"):
             self.decide(g, "GET", path)
-        # the pod list is answered by the gate itself, filtered (review 2026-11-16, item 13)
+        # the pod list is answered by the gate itself, filtered
         g.raw_json = lambda path: (200, [])
         with self.assertRaises(gate.LocalReply):
             self.decide(g, "GET", "/v5/libpod/pods/json")
@@ -312,8 +312,9 @@ class NoProxy(unittest.TestCase):
 
 
 class SpellingAndVerification(unittest.TestCase):
-    """Found 1 Oct (from the step 5 review brief, item 7): "PortMappings" got a published host port past the
-    gate and sockguard, because podman matches JSON field names case-insensitively."""
+    """Podman matches JSON field names case-insensitively, so a misspelling such as "PortMappings" must not get
+    a published host port past the gate and sockguard (see docs/decisions.md, "2026-10-01 · The gate checks
+    field spellings and what podman stored (builder's finding)")."""
 
     def decide(self, path, body):
         return FakeGate().decide("POST", path, [], json.dumps(body).encode())
@@ -367,10 +368,7 @@ class SpellingAndVerification(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
-    """The session's memory and pids caps, which a client may lower but not raise.
-
-    `check_limits` had no test of any kind -- all three refusals were uncovered -- which came out while
-    removing its unused `compat` parameter. The parameter went; this is what should have been here first."""
+    """The session's memory and pids caps, which a client may lower but not raise."""
 
     def setUp(self):
         self.g = FakeGate()           # memory_max 4 GiB, pids_max 4096 (CFG)
@@ -404,11 +402,7 @@ class Limits(unittest.TestCase):
 
 
 class RemovalProtection(unittest.TestCase):
-    """What stops a refused object being used: it is no longer in `verified`.
-
-    `remove()` kept a second set, `self.refused`, written on every removal and never read -- so nothing
-    rested on it, and nothing proved what DID. This is that proof, added before the dead set was deleted
-    (the project's rule for removing enforcement code: the live guard must have a test that bites first)."""
+    """What stops a refused object being used: it is no longer in `verified`."""
 
     def setUp(self):
         self.g = FakeGate(labels={("containers", "web"): DEV, ("volumes", "vol"): DEV})
@@ -442,9 +436,9 @@ class RemovalProtection(unittest.TestCase):
 
 
 class HolderNs(unittest.TestCase):
-    """E2: the REAL holder_ns (both fakes override it). Every build reaches it to pin the build to the
-    session holder's network namespace, and all four of its refusals were untested — most importantly the
-    PID-reuse check, where the PID podman reports must sit in the holder container's own cgroup."""
+    """The REAL holder_ns (both fakes override it). Every build reaches it to pin the build to the session
+    holder's network namespace; its four refusals are pinned here, most importantly the PID-reuse check, where
+    the PID podman reports must sit in the holder container's own cgroup."""
 
     def gate(self, doc):
         g = gate.Gate(dict(CFG))             # a real Gate: holder_ns is not overridden

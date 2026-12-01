@@ -1,5 +1,5 @@
-"""TODO.md §4.3 rows E5, E6, E11, E12: gate error paths that had no test. Each test pins the current fail-closed
-behaviour (refused, an error status, nothing created or verified). Upstream lookups are faked."""
+"""Gate error paths: each test pins the fail-closed behaviour (refused, an error status, nothing created or
+verified). Upstream lookups are faked."""
 import json
 import os
 import shutil
@@ -55,7 +55,7 @@ def read_all(sock):
         out += data
 
 
-# ---- E5: the remove failure path ------------------------------------------------------------------------------
+# ---- the remove failure path ------------------------------------------------------------------------------
 class RemoveFails(unittest.TestCase):
     def test_a_delete_podman_refuses_twice_reports_failure_and_the_object_stays_unusable(self):
         g = Failing({"containers/c1": container("c1")}, fail=deletes, status=500)
@@ -110,7 +110,7 @@ class RemoveFails(unittest.TestCase):
         self.assertEqual(g.lines[-1][0], "remove-failed")
 
 
-# ---- E6: grant-volume and named-volume creates ----------------------------------------------------------------
+# ---- grant-volume and named-volume creates ----------------------------------------------------------------
 SUB_BIND = {"image": "x", "mounts": [{"type": "bind", "source": "/proj/data", "destination": "/d"}]}
 
 
@@ -185,7 +185,7 @@ class VolumeCreatesFail(unittest.TestCase):
         self.assertNotIn("data", g.verified)
 
 
-# ---- E11: network ignoreIfExists; unrecognised /create endpoints ------------------------------------------------
+# ---- network ignoreIfExists; unrecognised /create endpoints ------------------------------------------------
 class NetworkIgnoreIfExists(unittest.TestCase):
     def test_network_create_with_ignore_if_exists_is_refused(self):
         for path in ("/v5/libpod/networks/create?ignoreIfExists=true", "/v5/libpod/networks/create?ignoreIfExists=1",
@@ -202,9 +202,8 @@ class NetworkIgnoreIfExists(unittest.TestCase):
         self.assertEqual(kind, "net_create")
         self.assertTrue(json.loads(body)["internal"])
 
-    # Found while writing these tests (17 Nov): podman decodes this bool with gorilla/schema's convertBool, which
-    # takes "on" and every strconv.ParseBool true; the gate refused only "1" and "true". It now refuses anything
-    # that is not a plain false.
+    # podman decodes this bool with gorilla/schema's convertBool, which takes "on" and every strconv.ParseBool
+    # true, so the gate refuses anything that is not a plain false.
     def test_network_create_with_other_true_spellings_of_ignore_if_exists_is_refused(self):
         for value in ("t", "T", "on", "TRUE", "yes"):
             with self.subTest(value=value), self.assertRaises(gate.Deny):
@@ -231,7 +230,7 @@ class UnrecognisedCreate(unittest.TestCase):
             self.assertIn("an unrecognised create endpoint", str(cm.exception))
 
 
-# ---- E12: mount_violations' "cannot confirm what is mounted" -----------------------------------------------------
+# ---- mount_violations' "cannot confirm what is mounted" -----------------------------------------------------
 class CannotConfirmMounts(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="abt-unit-"))
@@ -312,9 +311,9 @@ if __name__ == "__main__":
 
 
 class LateMasksOfTheProjectsOwn(unittest.TestCase):
-    """TODO 4.2 (17 Nov). The project's own `mask` names masked only what existed at the start, so a `data`
-    directory or `state.db` that appeared mid-session could be bound into a dev container. And the "custom swap
-    target" drift the TODO recorded is pinned as not real: every swap target must be a masked name (F-12)."""
+    """The project's own `mask` names cover paths that appear mid-session too: a `data` directory or `state.db`
+    created mid-session must not be bound into a dev container. And every swap target must be a masked name, so
+    a custom swap target cannot drift out of the masks."""
 
     def setUp(self):
         from tests.unit.test_review_step5 import CoversAudit

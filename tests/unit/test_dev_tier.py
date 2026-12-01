@@ -1,9 +1,9 @@
-"""The dev tier's policy and post-create checks, without podman (review 16 Nov, item 19).
+"""The dev tier's policy and post-create checks, without podman.
 
 What the dev tier hands sockguard (sockguard.dev_config), what the session hands the gate (Session.gate_config,
 built against the fake podman), the gate's post-create tables for volumes and networks, the compat `Binds`
-read-only rewrite, and the agentbox.slice check -- none of which had a unit test, so a change to any of them
-reached `make itest` on the host before anything could tell.
+read-only rewrite, and the agentbox.slice check -- pinned here so a change to any of them fails before it
+reaches `make itest` on the host.
 """
 import json
 import os
@@ -171,7 +171,7 @@ class PostCreateTables(unittest.TestCase):
 
 class CompatBindsReadOnly(TempCase):
     """A compat-API `Binds` entry on a read-only grant is forwarded read-only, whatever the client asked
-    (audit H3); a writable grant keeps what the client wrote."""
+    a writable grant keeps what the client wrote."""
 
     def setUp(self):
         super().setUp()
@@ -199,10 +199,7 @@ class CompatBindsReadOnly(TempCase):
         self.assertEqual(self.binds(f"{link}:/m"), [f"{self.ro}:/m:ro"])
 
     def test_an_explicit_ro_on_a_ro_grant_is_not_doubled(self):
-        """`ro` once. Today the rewrite appends `ro` without dropping the client's own, so `:ro` on a read-only
-        grant goes upstream as `ro,ro`, which podman refuses as a duplicate mount option: the bind fails closed,
-        but a correct request is refused. Found by this test, 16 Nov; the fix is in gate.py (not this
-        package's file, see the review handoff). Drop the decorator with the fix."""
+        """`ro` once: podman refuses `ro,ro` as a duplicate mount option, so a correct request would fail."""
         self.assertEqual(self.binds(f"{self.ro}:/m:ro"), [f"{self.ro}:/m:ro"])
 
 

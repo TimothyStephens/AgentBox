@@ -153,7 +153,7 @@ class Settings(RunCase):
         code, out = self.deploy()
         self.assertEqual(code, 0, out)
         self.assertEqual(self.gate_cfgs[-1]["lan_addr"], LAN)
-        # the same limits as a session's dev tier, from one constant (review 21 Nov, #29)
+        # the same limits as a session's dev tier, from one constant
         self.assertEqual({k: self.gate_cfgs[-1][k] for k in ("memory", "pids", "memory_max", "pids_max")},
                          {"memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096})
         self.assertEqual(self.gate_cfgs[-1]["ports"], [8095])
@@ -483,7 +483,7 @@ class ObservedStack(DeployCase):
 
 
 class AdoptVolumes(RunCase):
-    """Tim, 17 Nov: a hand-run stack's volumes are adopted by name, once, after a confirmation; podman cannot
+    """A hand-run stack's volumes are adopted by name, once, after a confirmation; podman cannot
     add labels to an existing volume, so without this the data of a migrated stack could never carry over."""
     VOLS = [{"Name": "web_data", "Labels": {}}, {"Name": "other_data", "Labels": {}}]
 
@@ -507,7 +507,7 @@ class AdoptVolumes(RunCase):
         self.assertEqual(deployrun.foreign_objects(self.settings, Podman(self.settings.podman), p), [])
 
     def test_project_show_lists_the_adopted_volumes(self):
-        """itest 17 Nov: show printed `deploy_adopted (none)` for a stored list (missing from its resolved map)."""
+        """A stored list is shown, not `deploy_adopted (none)`: the key must be in show's resolved map."""
         self.assertEqual(self.adopt("y\n"), 0)
         code, out = self.ab("project", "show", "web")
         self.assertEqual(code, 0, out)
@@ -535,8 +535,8 @@ class AdoptVolumes(RunCase):
 
 
 class ComposeInASubdirectory(RunCase):
-    """Tim, 18 Nov: his stacks keep the compose file in `deploy/`, with the real .env at the root. The compose
-    file's path is a project setting (`deploy_compose`); the .env check and copy stay at the root."""
+    """A compose file in `deploy/`, with the real .env at the root: the compose file's path is a project
+    setting (`deploy_compose`); the .env check and copy stay at the root."""
 
     def move_compose(self):
         os.makedirs(os.path.join(self.root, "deploy"))
@@ -586,7 +586,8 @@ class ComposeInASubdirectory(RunCase):
 
 class ContractCheck(RunCase):
     """`ab deploy` reports the contract (deploycheck.py) on the compose file at the commit, before the review,
-    and refuses on a FAIL before anything starts (Tim, 18 Nov: the rules are known ahead of time)."""
+    and refuses on a FAIL before anything starts, since the rules are known ahead of time (see docs/decisions.md,
+    "18 Nov 2026: the deploy contract is checked before a deploy, and agents can check it themselves")."""
 
     def compose_json(self, doc):
         os.environ["FAKE_PODMAN_COMPOSE_JSON"] = json.dumps(doc)
@@ -621,7 +622,7 @@ class ContractCheck(RunCase):
 
 
 class Down(RunCase):
-    """`ab deploy <p> --down` (Tim, 18 Nov): stop and remove the live stack's containers, pods and networks; its
+    """`ab deploy <p> --down`: stop and remove the live stack's containers, pods and networks; its
     volumes only with `--volumes`, which is off by default and always asks on a terminal."""
     DEPLOYED = {"agentbox.role": "deploy", "agentbox.deploy": "web"}
 
@@ -702,10 +703,9 @@ class Down(RunCase):
 
 
 class TheArgvsAreAudited(RunCase):
-    """Review 21 Nov, #13: `hardening.audit` is the backstop the design relies on, and nothing tested that the
-    deploy's two `podman run`s (the contract check's parse and the runner) go through it. With the calls made
-    no-ops, every deploy test still passed. As test_installer.py does for the install container: patch it to
-    refuse, and the run must not happen."""
+    """`hardening.audit` is the backstop the design relies on, so the deploy's two `podman run`s (the contract
+    check's parse and the runner) must go through it. As test_installer.py does for the install container:
+    patch it to refuse, and the run must not happen."""
 
     def test_the_runner_argv_is_audited(self):
         seen = []
@@ -742,6 +742,5 @@ class TheArgvsAreAudited(RunCase):
             code, out = self.ab("deploy", "web", "--check")
         self.assertTrue(audit.called)
         self.assertEqual(self.check_runs(), [], out)
-        # refused as an error (review 23 Nov: no exit code was asserted, so a refusal that exited 0 passed)
         self.assertEqual(code, 2, out)
         self.assertIn("audit: refused", out)

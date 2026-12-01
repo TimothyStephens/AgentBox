@@ -1,5 +1,5 @@
 """`ab project init`: the scaffold must produce a project that passes grantcheck with no override, by construction.
-The load-bearing assertion (Tim, 6 Oct) is test_fresh_project_is_clean_by_construction: a freshly-init'd
+The load-bearing assertion is test_fresh_project_is_clean_by_construction: a freshly-init'd
 project starts a session with ZERO warnings and ZERO overrides, for both templates."""
 import io
 import os
@@ -78,7 +78,7 @@ class FreshProjectTest(InitCase):
 
     def test_python_data_path_comes_from_config(self):
         """The python template takes its data path from .env/.env.dev (dev -> ./dev/data, prod -> a real
-        path), with no ./data in the repo tree and no overlay (Tim, 6 Oct)."""
+        path), with no ./data in the repo tree and no overlay."""
         self.init("python", "pydata")
         root = os.path.join(self.repos, "pydata")
         self.assertFalse(os.path.isdir(os.path.join(root, "data")), "no ./data in the repo tree")
@@ -110,7 +110,7 @@ class FreshProjectTest(InitCase):
 
 
 class DeployContractTest(InitCase):
-    """The pod template's live stack meets the `ab deploy` contract by construction (deploycheck.py, 18 Nov)."""
+    """The pod template's live stack meets the `ab deploy` contract by construction (deploycheck.py)."""
 
     def test_a_fresh_pod_project_passes_the_deploy_check(self):
         try:
@@ -188,7 +188,7 @@ class GitIdentityTest(unittest.TestCase):
             self.assertEqual(initproj._git_identity(bad), ("agentbox", "agentbox@localhost"))
 
 class OverrideTest(InitCase):
-    """ab project init shares the project-setting flags with ab project add/set (requirement 1); it is no longer
+    """ab project init shares the project-setting flags with ab project add/set (requirement 1), so it is not
     limited to the template's bare default preset with zero overrides."""
 
     def test_init_accepts_override_flags(self):
@@ -215,7 +215,7 @@ class OverrideTest(InitCase):
 
 
 class SettingsCheckedBeforeScaffoldTest(InitCase):
-    """F6: the settings are validated BEFORE anything is written, so a bad flag leaves no half-made tree
+    """The settings are validated BEFORE anything is written, so a bad flag leaves no half-made tree
     (which would then make a corrected retry fail with "already exists; refusing to scaffold over it")."""
 
     def test_a_bad_setting_writes_nothing(self):
@@ -239,7 +239,7 @@ class SettingsCheckedBeforeScaffoldTest(InitCase):
                 self.assertNotIn(name, registry.load(self.settings.registry_path))
 
     def test_reviews_is_refused_with_its_reason(self):
-        """21 Nov review #21 nit: a reviewer's root is a clone of its builder, never a fresh scaffold."""
+        """A reviewer's root is a clone of its builder, never a fresh scaffold."""
         err = io.StringIO()
         with redirect_stderr(err):
             rc = self.init_rc("python", "rev", "--reviews", "fine")
@@ -248,7 +248,7 @@ class SettingsCheckedBeforeScaffoldTest(InitCase):
         self.assertFalse(os.path.exists(os.path.join(self.repos, "rev")))
 
     def test_init_help_does_not_offer_reviews(self):
-        """Review 23 Nov, #14: `ab project init --help` (and USAGE.md) offered --reviews, which init refuses."""
+        """`ab project init --help` (and so USAGE.md) must not offer --reviews, which init refuses."""
         from agentbox import cli
         out = io.StringIO()
         with redirect_stdout(out), self.assertRaises(SystemExit):
@@ -332,7 +332,7 @@ class RefusalTest(InitCase):
 
 
 class RegistrationFailureRemovesTheScaffold(InitCase):
-    """Item 47: if registering fails after the tree is written, the fresh scaffold is removed, so a corrected
+    """If registering fails after the tree is written, the fresh scaffold is removed, so a corrected
     retry is not refused with "already exists; refusing to scaffold over it"."""
 
     def test_a_failed_registration_leaves_no_tree_and_the_retry_works(self):

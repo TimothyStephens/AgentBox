@@ -1,5 +1,6 @@
 """The user's network is not agentbox's: no committed default for the model server, the host's addresses or the
-selftest's LAN targets (18 Nov). They come from ~/.config/agentbox/agentbox.toml."""
+selftest's LAN targets (see docs/decisions.md, "18 Nov 2026: the repo carries no detail of the user's host, network
+or projects"). They come from ~/.config/agentbox/agentbox.toml."""
 import unittest
 
 from agentbox import config

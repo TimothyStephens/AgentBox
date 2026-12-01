@@ -1,4 +1,5 @@
-"""Decision #2 (30 Sep): a project whose git history holds masked file names is refused until accepted.
+"""A project whose git history holds masked file names is refused until accepted (see docs/decisions.md,
+"2026-09-30 · Masked names in git history refuse the project until accepted (decision #2)").
 
 Git history cannot be masked, so a `.env` ever committed is readable by the agent. `ab project add` refuses
 such a project unless --accept-history-secrets is given; the accepted names are stored on the project, and a
@@ -72,7 +73,7 @@ class HistorySecrets(SettingsCase):
             self.make().prepare(do_backup=False)
         msg = str(cm.exception)
         self.assertIn("tls/server.key", msg)
-        # the whole set is named, with the one that is new since the acknowledgement called out (F-11)
+        # the whole set is named, with the one that is new since the acknowledgement called out
         self.assertIn("new since the acknowledgement: tls/server.key", msg)
 
     def test_nested_repo_and_secrets_dir(self):
@@ -119,14 +120,13 @@ class HistorySecrets(SettingsCase):
 
 
 class TheAcknowledgementTracksTheWholeFoundSet(SettingsCase):
-    """F-11: the check was `[n for n in found if n not in accepted]`, so only ADDITIONS re-prompted. A name
-    that left the history (a rewrite, a repo removed from the grants) left a stale acknowledgement standing,
-    and an acknowledgement was never dropped once the history was clean -- so `ab project show` kept listing
-    secrets that were no longer there to rotate. The whole set is compared now, through the same fingerprint
-    the grant-exposure acknowledgement uses, and a clean history drops the record.
+    """The whole found set is compared, through the same fingerprint the grant-exposure acknowledgement uses,
+    not just additions: a name that leaves the history (a rewrite, a repo removed from the grants) re-prompts
+    too, and a clean history drops the record, so `ab project show` never lists secrets no longer there to
+    rotate.
 
-    It also honours a MATCHING acknowledgement, the same way `ab project set` does for grant exposure
-    (audit F-5): an edit that grants nothing new is never blocked by one."""
+    It also honours a MATCHING acknowledgement, the same way `ab project set` does for grant exposure: an
+    edit that grants nothing new is never blocked by one."""
 
     def setUp(self):
         super().setUp()
@@ -206,9 +206,8 @@ class TheAcknowledgementTracksTheWholeFoundSet(SettingsCase):
 
 
 class QuotedNamesAreStillSeen(SettingsCase):
-    """Review 16 Nov, R-1: git quotes a path with a non-ASCII byte, a newline, a tab or a `"`
-    (`"caf\\303\\251.env"`), and the quotes hid it from the mask test, so such a committed secret passed the
-    history check. Names now come NUL-separated and unquoted; one that is not UTF-8 is still read."""
+    """git quotes a path with a non-ASCII byte, a newline, a tab or a `"` (`"caf\\303\\251.env"`), which would
+    hide it from the mask test, so names come NUL-separated and unquoted; one that is not UTF-8 is still read."""
 
     def test_unusual_names_in_history_are_found(self):
         from agentbox.historysecrets import _history_masked

@@ -1,5 +1,5 @@
-"""Claude state-dir seeding is symlink-safe and the injected sandbox block is refreshed, not stacked
-(audit 2026-10-15 #1 and #2). The agent can write its own state dir between sessions, so a session must not
+"""Claude state-dir seeding is symlink-safe and the injected sandbox block is refreshed, not stacked.
+The agent can write its own state dir between sessions, so a session must not
 be able to make the next start follow a symlink left there to a host file the user owns."""
 import json
 import os
@@ -28,7 +28,7 @@ class ClaudeStateSymlinks(SettingsCase):
         self.assertFalse(os.path.islink(path), f"{path} is still a symlink")
 
     def test_a_claude_md_symlink_in_the_state_dir_is_left_alone(self):
-        """CLAUDE.md is generated per session and mounted read-only from the profile now, so nothing writes
+        """CLAUDE.md is generated per session and mounted read-only from the profile, so nothing writes
         the state copy. A link an earlier session left there must still not be followed -- the migration
         that empties these paths into the inbox skips it rather than moving its target."""
         from agentbox import session
@@ -71,9 +71,9 @@ class ClaudeStateSymlinks(SettingsCase):
 
 
 class ClaudeStateShapes(SettingsCase):
-    """State a session left in the wrong shape must not crash the next start with a traceback (review
-    2026-11-21 #23). The agent owns these files, so the policy is the symlink one above: what cannot be the
-    file is dropped and rewritten, and a value of the wrong type is reset, with a line saying so."""
+    """State a session left in the wrong shape must not crash the next start with a traceback. The agent owns
+    these files, so the policy is the symlink one above: what cannot be the file is dropped and rewritten, and
+    a value of the wrong type is reset, with a line saying so."""
 
     def setUp(self):
         super().setUp()
@@ -128,9 +128,8 @@ class ClaudeStateShapes(SettingsCase):
 
 
 class ClaudeSandboxBlock(SettingsCase):
-    """The same two properties as before the profile existed -- the sandbox block appears once and leads,
-    the user's own instructions follow and are not mangled -- now against the generated file, which is built
-    fresh each session from the profile's CLAUDE.md instead of being edited in place."""
+    """In the generated CLAUDE.md, built fresh each session from the profile's, the sandbox block appears
+    once and leads, and the user's own instructions follow unmangled."""
 
     def md(self):
         return claude.ADAPTER.session_instructions(self.settings, NOTES)
@@ -176,9 +175,8 @@ class FreeName(SettingsCase):
 
 
 class ProfileFilesAreNeverDeleted(SettingsCase):
-    """Review 23 Nov (launcher #8, 30 Nov round): the state cleanup that removes a directory or link a session
-    left at a state path was applied to the host profile's CLAUDE.md too, so a CLAUDE.md directory in the live
-    profile was deleted with its tree at session start."""
+    """The state cleanup that removes a directory or link a session left at a state path never touches the
+    host profile: a CLAUDE.md directory in the live profile survives session start, tree and all."""
 
     def test_a_claude_md_directory_in_the_profile_survives(self):
         keep = self.write("config/claude/profile/CLAUDE.md/notes.txt", "the user's own\n")

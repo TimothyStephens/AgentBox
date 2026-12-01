@@ -33,7 +33,7 @@ class BackupTest(TempCase):
             self.assertFalse(os.path.exists(os.path.join(dst, gone)), gone)
 
     def test_untracked_and_gitignored_files_are_backed_up(self):
-        """Restore is the mistake-model safety net (Tim, 6 Oct): the backup is a filesystem copy, not a git
+        """Restore is the mistake-model safety net: the backup is a filesystem copy, not a git
         export, so it keeps files git never would."""
         import shutil
         import subprocess
@@ -107,7 +107,7 @@ class TokenTest(TempCase):
         self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
 
     def test_rotate_replaces_a_stale_new_file_and_never_follows_a_link(self):
-        """Item 49: a leftover `.new` (wide mode, or a link planted beside the token) is removed and the
+        """A leftover `.new` (wide mode, or a link planted beside the token) is removed and the
         temporary created fresh with O_EXCL, so neither its mode nor its target is inherited; the data is
         fsynced before the rename and the directory is tightened to the owner."""
         from unittest import mock
@@ -133,8 +133,7 @@ class TokenTest(TempCase):
 
 
 class BackupExcludeEscaping(TempCase):
-    """A covered file name with rsync glob metacharacters must be excluded literally, not as a pattern
-    (audit 2026-10-15 #5)."""
+    """A covered file name with rsync glob metacharacters must be excluded literally, not as a pattern."""
 
     def setUp(self):
         super().setUp()
@@ -158,8 +157,7 @@ class BackupExcludeEscaping(TempCase):
 class MissingRsync(TempCase):
     """rsync is a hard host requirement: the pre-session snapshot is a session's only undo. Its absence has
     to stop the session with a condition that names the fix, not a FileNotFoundError traceback -- the same
-    shape as a missing podman binary (audit F-2). It is missing in the agentbox sandbox itself, which is how
-    this was noticed."""
+    shape as a missing podman binary."""
 
     def test_a_missing_rsync_is_an_ab_error_naming_the_fix(self):
         from unittest import mock

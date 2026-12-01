@@ -1,7 +1,8 @@
 """Claude Code plugins: declared in the profile, pinned by `ab profile install claude`, loaded in place.
 
-The facts these rest on came out of a probe in a session on 9 Nov (decisions.md), with throwaway config
-dirs under /tmp:
+The facts these rest on came out of a probe in a session, with throwaway config dirs under /tmp (see
+docs/decisions.md, "9 November 2026 -- Claude Code plugins: the profile declares, `ab profile install claude`
+pins, the session declares in settings"):
 
   * `settings.json` alone makes Claude Code register a marketplace (`extraKnownMarketplaces`) and enable
     a plugin (`enabledPlugins`) at startup; a marketplace whose source is a `directory` is read IN PLACE
@@ -89,7 +90,7 @@ class TheDeclaration(unittest.TestCase):
         self.assertEqual((e.kind, e.id, e.marketplace, e.ref), ("plugin", "egm@egm", "egm", SHA))
 
     def test_the_old_claude_profile_spelling_is_refused_with_the_allowed_keys(self):
-        """What `./build.sh install` hit on the host (9 Nov): `name` and a shorthand in `marketplace`."""
+        """The old spelling: `name`, and a shorthand in `marketplace`."""
         old = f'[[plugin]]\nname = "egm@egm"\nmarketplace = "google/elephant-goldfish-model"\nref = "{SHA}"\n'
         with self.assertRaises(AgentboxError) as cm:
             plugins.parse(old, plugins.sections_for("claude"))
@@ -306,8 +307,9 @@ class TheSession(SettingsCase):
         self.assertFalse([w for w in warnings if "ab profile install" in w], warnings)
 
     def test_lockdown_loads_no_plugins_as_omp_does(self):
-        """decisions.md, 15 Oct: lockdown is "nothing runs unasked", and a plugin can carry hooks and MCP
-        servers. The profile's skills still load; the plugins do not."""
+        """Lockdown is "nothing runs unasked", and a plugin can carry hooks and MCP servers, so the profile's
+        skills still load and the plugins do not (see docs/decisions.md, "2026-10-15 · Lockdown OMP keeps
+        `--no-extensions` (plugins off in lockdown)")."""
         self.declare()
         fake_tree(self.settings)
         s, _w = self.start(preset="lockdown")
@@ -324,7 +326,7 @@ class TheSession(SettingsCase):
         self.assertIn("symlink", str(cm.exception))
 
     def test_the_mount_is_not_on_the_config_dir_itself(self):
-        """`_check_setup` lets an adapter mount under the agent's config dir now; a mount ON it would hide
+        """`_check_setup` lets an adapter mount under the agent's config dir; a mount ON it would hide
         the state. The tree's path is strictly inside."""
         self.assertTrue(C_TREE.startswith(claude.ADAPTER.state_mount + "/"))
         self.assertNotEqual(C_TREE, claude.ADAPTER.state_mount)

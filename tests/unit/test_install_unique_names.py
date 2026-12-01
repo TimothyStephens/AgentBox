@@ -1,6 +1,7 @@
-"""Each install run has its own container, proxy and network names (20 Nov: a stale aardvark-dns record for
-`ab-install-omp-int`, left by an interrupted install, kept every later OMP install's proxy name from resolving,
-because each new network of the same name was matched to the old record)."""
+"""Each install run has its own container, proxy and network names: a stale aardvark-dns record left by an
+interrupted install is matched to every new network of the same name and keeps its proxy name from resolving
+(see docs/decisions.md, "20 Nov 2026: the OMP install failure was a stale aardvark-dns record; installs get
+per-run names")."""
 import unittest
 
 from agentbox import installer
@@ -21,7 +22,7 @@ class UniqueInstallNames(SettingsCase):
 
 
     def test_two_resolve_runs_share_no_name(self):
-        """21 Nov review #24: `--resolve` set a fixed `<prefix>resolve-<agent>`, undoing d3ec7fc for it."""
+        """`--resolve` gets per-run names too, not a fixed `<prefix>resolve-<agent>`."""
         from unittest import mock
         names = []
 

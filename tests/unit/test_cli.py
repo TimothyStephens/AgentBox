@@ -1,4 +1,4 @@
-"""CLI ergonomics and the forgotten-session guards (Tim, 6 Oct):
+"""CLI ergonomics and the forgotten-session guards:
   - ab session ls shows start time, age and idle time, and flags a long-idle running session;
   - ab session start warns when a session for that project is already running, and takes positional agent/project;
   - ab project rm takes several names."""
@@ -34,7 +34,7 @@ class IdleTest(SettingsCase):
 
     def test_idle_seconds_uses_ephemeral_dir_for_lockdown(self):
         # A lockdown session writes an ephemeral per-session dir, not the persistent one; idle must read it
-        # (audit 2026-10-15 #4), or ab session ls marks a busy lockdown session idle.
+        # or ab session ls marks a busy lockdown session idle.
         meta = {"project": "p1", "agent": "claude", "session": "abt-claude-p1-1"}
         eph = os.path.join(session.ephemeral_state(self.settings, "abt-claude-p1-1"), "claude")
         os.makedirs(eph)
@@ -50,7 +50,7 @@ class IdleTest(SettingsCase):
 class RunParsing(SettingsCase):
     def setUp(self):
         super().setUp()
-        # `ab session start` refuses an unregistered project outright now (no implicit registration), and takes the
+        # `ab session start` refuses an unregistered project outright (no implicit registration), and takes the
         # project's session lock before anything else -- so a parsing test needs a real project to parse at.
         self.project("p1")
 
@@ -216,7 +216,7 @@ class ProjectRmTest(SettingsCase):
         self.assertIn("p1", registry.load(self.settings.registry_path), "a bad name removes none")
 
     def test_rm_deduplicates_repeated_names(self):
-        # `ab project rm web web` used to del the same key twice -> KeyError traceback (audit 2026-10-15 #6).
+        # A repeated name must not be deleted twice (a KeyError traceback).
         from agentbox import registry
         self.project("web")
         with redirect_stdout(io.StringIO()) as out:
@@ -227,7 +227,7 @@ class ProjectRmTest(SettingsCase):
 
 
 class BrokenConfigFiles(SettingsCase):
-    """A malformed or mistyped config file is a refusal naming the file, exit 2, never a traceback (item 29).
+    """A malformed or mistyped config file is a refusal naming the file, exit 2, never a traceback.
     Every run goes through cli.main so the message is what the terminal would show."""
 
     def broken(self, *argv):
@@ -274,7 +274,7 @@ class BrokenConfigFiles(SettingsCase):
 class ProjectNameIsValidatedBeforeRmtree(SettingsCase):
     """`ab project purge` and `ab project clean` work on registered-or-not names, so they take the name
     straight to a path under projects/. The name must still be a project name: `../x` would otherwise walk
-    out of the data dir into an rmtree (item 14)."""
+    out of the data dir into an rmtree."""
 
     def setUp(self):
         super().setUp()
@@ -306,7 +306,7 @@ class ProjectNameIsValidatedBeforeRmtree(SettingsCase):
 
 class PromoteRefusesLinks(SettingsCase):
     """An inbox item is agent-written. A symlink in it (or the item being one) would be followed by the copy
-    into the profile, which every session of every project then loads (item 4). promote refuses before it
+    into the profile, which every session of every project then loads. promote refuses before it
     copies anything, and harvest marks the item so the refusal is no surprise."""
 
     def setUp(self):
@@ -347,7 +347,7 @@ class PromoteRefusesLinks(SettingsCase):
 
 
 class FailuresLeaveNothingHalfDone(SettingsCase):
-    """Item 47: a prompt with no stdin, a first promotion into a profile that does not exist yet, and a
+    """A prompt with no stdin, a first promotion into a profile that does not exist yet, and a
     registration that fails after the scaffold each end cleanly, with nothing left to trip over."""
 
     def test_reset_state_with_no_stdin_is_not_reset(self):
@@ -397,7 +397,7 @@ class FailuresLeaveNothingHalfDone(SettingsCase):
 
 class UsageReferenceCoversEveryCommand(SettingsCase):
     """docs/USAGE.md is generated from docs/gen_usage.py's GROUPS; a verb missing there is missing from the
-    reference (project clean/sync and profile install were, item 48)."""
+    reference."""
 
     def test_every_subparser_choice_is_in_groups(self):
         import argparse
@@ -425,7 +425,7 @@ if __name__ == "__main__":
 
 class HelpIsOrderedForPeople(SettingsCase):
     """`--help` lists the everyday commands first, in the order a user meets them, and keeps the host-setup
-    and repair ones in an `advanced` section underneath (10 Nov). argparse lists subcommands in insertion
+    and repair ones in an `advanced` section underneath. argparse lists subcommands in insertion
     order, so the order is the parser's; the advanced ones are taken out of the listed block and still parse."""
 
     def block(self, out):

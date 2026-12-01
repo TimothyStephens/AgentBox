@@ -1,7 +1,8 @@
 """`ab profile install`: the plugins the profile declares, installed in a sandbox.
 
-The facts this is built on came out of `make omp-plugin-probe` (decisions.md, 5 Nov), and the two that
-drive almost every assertion here are:
+The facts this is built on came out of `make omp-plugin-probe` (see docs/decisions.md, "5 November 2026 --
+what the plugin probe found: the marketplace cannot be pinned"), and the two that drive almost every
+assertion here are:
 
   * **a marketplace cannot be pinned by the CLI**, but a local path is a valid source -- so agentbox
     clones the catalog, checks out the declared sha, and adds *that path*. If this ever stops happening,
@@ -70,7 +71,7 @@ class TheScript(unittest.TestCase):
         self.assertIn("omp plugin install egm@egm", lines[6])
 
     def test_a_shared_marketplace_is_cloned_and_added_once(self):
-        """21 Nov review #24: each plugin re-cloned (rm -rf, clone) and re-added its marketplace."""
+        """Plugins that share a marketplace do not each re-clone it (rm -rf, clone) and re-add it."""
         two = PLUGIN_ONLY + PLUGIN_ONLY.replace('"egm@egm"', '"other@egm"')
         script = self.script(two)
         self.assertEqual(script.count("git clone"), 1, script)
@@ -95,8 +96,8 @@ class TheScript(unittest.TestCase):
                 self.assertIn(f"{installer.C_TREE}/{installer.SOURCES}", line, line)
 
     def test_a_link_is_preceded_by_a_package_json_check_that_names_the_entry_and_the_ref(self):
-        """13 Nov, MAGS-CodeDev: OMP's own message was "package.json not found at <path>" -- no entry
-        name, no ref, no hint that the upstream had deleted the extension before the pinned ref."""
+        """OMP's own message is "package.json not found at <path>" -- no entry name, no ref, no hint that
+        the upstream deleted the extension before the pinned ref."""
         text = self.script(DECLARED.replace(f'ref = "{REPO_SHA}"', f'ref = "{REPO_SHA}"\nextension_dir = "ext"'))
         ext = f"{installer.C_TREE}/{installer.SOURCES}/pi-session-stats/ext"
         lines = text.splitlines()
@@ -120,7 +121,7 @@ class TheScript(unittest.TestCase):
         self.assertIn("omp plugin install pi-lens@4.4.9", self.script())
 
     def test_state_is_written_from_plugin_list_not_from_the_install_output(self):
-        """`plugin install --json` prints human text (probe, 5 Nov), so what happened is read back from
+        """`plugin install --json` prints human text (the plugin probe found), so what happened is read back from
         state. Without this the lockfile would record what we hoped for."""
         text = self.script()
         self.assertIn(f"omp plugin list --json > {installer.C_TREE}/{installer.STATE}", text)
@@ -133,7 +134,7 @@ class TheScript(unittest.TestCase):
                       f"{installer.C_TREE}/{installer.MARKETPLACES_COPY}", self.script())
 
     def test_bun_runs_no_package_scripts_and_installs_no_peers(self):
-        """Review 30 Nov, #12: before OMP's first `bun install` in the tree, a package.json with an empty
+        """Before OMP's first `bun install` in the tree, a package.json with an empty
         `trustedDependencies` (Bun otherwise runs the scripts of its built-in trusted list) and a bunfig.toml
         with `peer = false` (otherwise peers come at their newest). The lines are run here as the container runs
         them. Whether OMP's own install honours both is unverified until `ab profile install omp` on the host."""
@@ -164,7 +165,7 @@ class TheScript(unittest.TestCase):
 
 
 class TheCatalogCheck(SettingsCase):
-    """Review 30 Nov, #11: the pin covers the catalog clone, not what a catalog entry's `source` points at.
+    """The pin covers the catalog clone, not what a catalog entry's `source` points at.
     A plugin whose source is another repository, a URL or an npm package would be fetched at whatever it holds
     today, so the check (run for real here, as the install container runs it) refuses anything but a relative
     path inside the clone, or an object source carrying a 40-hex `sha`."""
@@ -267,7 +268,7 @@ class TheContainer(SettingsCase):
         self.assertNotIn(",ro", mounts[0], "the install writes the tree")
 
     def test_omp_home_is_a_tmpfs_owned_by_the_container_user(self):
-        """The bug the first real run found. Without this, podman creates `~/.omp` as the mount point for
+        """Without this, podman creates `~/.omp` as the mount point for
         the tree -- root-owned, inside the HOME tmpfs -- and the container runs as the host uid, so OMP's
         first write there is EACCES on `marketplaces.json.tmp`. It is also where everything OMP writes
         outside the tree goes, which is why it must be writable and must NOT persist."""
@@ -403,8 +404,8 @@ class TheRun(SettingsCase):
                                      **kw)
 
     def test_the_install_container_gets_an_install_sized_timeout_not_the_question_sized_one(self):
-        """13 Nov: the first `ab profile install omp` on a cold host died at `podman run --rm timed out`
-        -- the launcher's 120 s default, meant for `podman inspect`, not for clones and npm installs."""
+        """The launcher's 120 s default is meant for `podman inspect`; on a cold host an install's clones and
+        npm installs run past it."""
         self.run_install()
         self.assertEqual(self.run_kwargs.get("timeout"), installer.RUN_TIMEOUT)
         self.assertGreaterEqual(installer.RUN_TIMEOUT, 600)
@@ -420,8 +421,8 @@ class TheRun(SettingsCase):
         self.assertEqual([d["ref"] for d in doc["declared"] if "ref" in d], [SHA, REPO_SHA])
 
     def test_the_lockfile_records_the_image_it_was_built_against(self):
-        """The drift this whole item exists to end: plugins installed against one OMP, loaded by another.
-        The tree can now say which OMP (and which node major) it was built for."""
+        """Plugins installed against one OMP must not be loaded by another unnoticed: the tree says which OMP
+        (and which node major) it was built for."""
         doc = self.run_install()
         self.assertEqual(doc["image"]["cli_version"], "18.13.3")
         self.assertEqual(doc["image"]["node_major"], "26")
@@ -447,9 +448,8 @@ class TheRun(SettingsCase):
         self.assertFalse(os.path.exists(tree + ".previous"), "the old tree is gone")
 
     def test_a_failed_install_keeps_the_previous_tree_and_its_lockfile(self):
-        """13 Nov: one dead [[repo]] entry failed the install, and the tree had already been emptied, so
-        egm and the npm plugins that had installed fine were gone from sessions until plugins.toml was
-        fixed. The build happens beside the tree now; a failure leaves the tree as it was and says so."""
+        """One dead [[repo]] entry fails the install, but the build happens beside the tree, so the plugins
+        that installed fine before stay in sessions: a failure leaves the tree as it was and says so."""
         first = self.run_install()
         tree = installer.tree_dir(self.settings, "omp")
         pod = Podman(self.settings.podman)
@@ -517,8 +517,8 @@ class TheRun(SettingsCase):
                 self.assertFalse(os.path.islink(os.path.join(tree, name)), "the planted link reached the tree")
 
     def test_the_absolute_link_omp_plugin_link_writes_is_kept(self):
-        """Review 16 Nov, R-4: `omp plugin link` writes `node_modules/<pkg>` as an absolute link to the
-        tree's container path, and refusing every absolute link refused every `[[repo]]` install."""
+        """`omp plugin link` writes `node_modules/<pkg>` as an absolute link to the tree's container path;
+        refusing every absolute link would refuse every `[[repo]]` install."""
         def plant(staging):
             os.makedirs(os.path.join(staging, "node_modules"), exist_ok=True)
             os.makedirs(os.path.join(staging, ".agentbox", "sources", "pi-x"), exist_ok=True)
@@ -623,7 +623,7 @@ class TheRun(SettingsCase):
         self.assertEqual(installer.read_lock(self.settings, "omp"), first, "the previous tree is kept")
         self.assertTrue(os.path.isfile(os.path.join(tree, "installed-marker")))
         names = [c[-1] for c in self.podman_calls() if c[:1] == ["rm"]]
-        # each run has its own names (20 Nov), so the last run's proxy is the one that must have been removed
+        # each run has its own names, so the last run's proxy is the one that must have been removed
         prefix = f"{self.settings.name_prefix}install-omp-"
         self.assertTrue([n for n in names if n.startswith(prefix) and n.endswith("-proxy")], "teardown did not run")
 
@@ -722,7 +722,7 @@ def bun_lock(pkgs):
 
 
 class Resolved(SettingsCase):
-    """Review 30 Nov, #10: plugins.toml pins the packages it names, not what they pull in. Every install records
+    """plugins.toml pins the packages it names, not what they pull in. Every install records
     each installed package with its version and integrity, and says what changed since the install before."""
     declare, seed_state, run_install = TheRun.declare, TheRun.seed_state, TheRun.run_install
 
@@ -843,8 +843,8 @@ class ResolvedParsers(SettingsCase):
 
 
 class ReadLock(SettingsCase):
-    """`installer.read_lock(settings, agent)`: the parsed install.json, or None. The session log reads it
-    (item 41), so it must never raise: unreadable means "cannot tell"."""
+    """`installer.read_lock(settings, agent)`: the parsed install.json, or None. The session log reads it,
+    so it must never raise: unreadable means "cannot tell"."""
 
     def put(self, text):
         path = installer.lock_path(self.settings, "omp")
@@ -893,7 +893,7 @@ NEW = "72d06f52a248aaaabbbbccccddddeeeeffff0000"
 
 
 class Resolve(SettingsCase):
-    """TODO 2.1: `ab profile install <agent> --resolve` prints each pin beside what its source has today, so a
+    """`ab profile install <agent> --resolve` prints each pin beside what its source has today, so a
     bump is one command rather than a `git ls-remote` per entry."""
 
     def setUp(self):

@@ -1,6 +1,5 @@
-"""Review 23 Nov, #8: `hardening._audit_values`' per-value checks had no test that reached them: every bad value
-was added beside the fixed one, so the "given more than once" check refused first. These replace the fixed value
-in the argv, alone, so only the per-value check can refuse it."""
+"""`hardening._audit_values`' per-value checks. Each bad value replaces the fixed value in the argv, alone, so
+only the per-value check can refuse it (beside the fixed one, the "given more than once" check refuses first)."""
 import unittest
 
 from agentbox import config, hardening

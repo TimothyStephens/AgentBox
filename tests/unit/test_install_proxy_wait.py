@@ -1,6 +1,6 @@
 """Every install script first waits for its proxy's name to resolve, and fails with what the container saw when it
-never does (19 Nov: `ab profile install omp` failed 4 of 4 with `Could not resolve proxy: ab-install-omp-proxy` on
-its first git clone, while the same proxy answered `--resolve` and the image resolved names in a bare test)."""
+never does: the first git clone can fail with `Could not resolve proxy: <name>` while the same proxy answers
+(see docs/decisions.md, "19 Nov 2026: install scripts wait for their proxy's name, and say what they saw")."""
 import os
 import subprocess
 import tempfile

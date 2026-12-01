@@ -174,8 +174,9 @@ class Ports(Base):
         self.assertEqual(g.container_violations(doc), [])
 
     def test_a_listed_port_may_also_be_published_on_loopback(self):
-        """Tim, 18 Nov: a stack fronted by a local reverse proxy or tunnel publishes on 127.0.0.1 beside the
-        LAN address. Loopback is less exposed than the LAN; only 127.0.0.1, and only a listed port."""
+        """A stack fronted by a local reverse proxy or tunnel publishes on 127.0.0.1 beside the LAN address.
+        Loopback is less exposed than the LAN; only 127.0.0.1, and only a listed port (see docs/decisions.md,
+        "18 Nov 2026: deploys restart `always`, and may publish on loopback")."""
         g = self.g()
         spec = self.create(g, self.body(portmappings=[
             {"host_ip": LAN, "host_port": 8090, "container_port": 80},
@@ -283,7 +284,8 @@ class NamedVolumes(Base):
 class Restart(Base):
     def test_forced_to_always(self):
         """`always`, not `unless-stopped`: rootless podman-restart.service runs `podman start --all --filter
-        restart-policy=always`, so an unless-stopped live stack stays down after a reboot (decisions.md, 18 Nov)."""
+        restart-policy=always`, so an unless-stopped live stack stays down after a reboot (see docs/decisions.md,
+        "18 Nov 2026: deploys restart `always`, and may publish on loopback")."""
         g = self.g()
         for policy in (None, "unless-stopped", "no", "on-failure"):
             body = self.body(restart_policy=policy, restart_tries=3) if policy else self.body()
@@ -501,7 +503,8 @@ if __name__ == "__main__":
 
 
 class Decided17Nov(Base):
-    """Tim's answers to the step-2 "needs a decision" list (decisions.md, 17 Nov)."""
+    """Tim's answers to the step-2 "needs a decision" list (see docs/decisions.md, "2026-11-17 · `ab deploy`: the
+    shape decided")."""
 
     def test_a_live_service_keeps_the_host_default_oom_score_and_sessions_keep_1000(self):
         self.assertEqual(self.create(self.g(), self.body())["oom_score_adj"], 0)

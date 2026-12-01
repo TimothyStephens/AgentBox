@@ -1,5 +1,6 @@
-"""Track 1 (Tim, 6 Oct): the grant holds code; a grant with secrets or live data refuses to start unless the
-exposure is accepted. grantcheck.scan returns (findings, warnings); findings block, warnings only inform."""
+"""The grant holds code: a grant with secrets or live data refuses to start unless the exposure is accepted (see
+docs/decisions.md, "2026-10-06 · Track 1 (the grant is the primary wall) and the second covers audit (Tim)").
+grantcheck.scan returns (findings, warnings); findings block, warnings only inform."""
 import os
 import subprocess
 import unittest
@@ -61,7 +62,7 @@ class GrantScan(TempCase):
         self.assertFalse(any("/app" in t for t in joined), "a code bind is not flagged")
 
     def test_mask_skip_is_not_an_exemption(self):
-        """H3: mask_skip does not hide a secret from the scan, and the message doesn't offer it."""
+        """mask_skip does not hide a secret from the scan, and the message doesn't offer it."""
         self.write("proj/vendor/big.db", "x" * (2 << 20))
         self.write("proj/vendor/.env", "SECRET=1\n")
         findings, _ = self.scan(mask_skip=["vendor"])
@@ -96,13 +97,12 @@ class GrantScan(TempCase):
         self.assertEqual(findings, [], "a warning does not block on its own")
 
     def test_uncovered_file_under_secrets_dir_is_a_finding(self):
-        """E15: only the covered secrets/ case was tested. An uncovered file under secrets/ must block."""
         self.write("proj/secrets/db.txt", "pw\n")
         findings, _ = self.scan()                                    # no cover
         self.assertTrue(any("secrets/db.txt" in t for t in texts(findings)), findings)
 
     def test_warns_on_a_foreign_owned_or_unreadable_file(self):
-        """E14: only a foreign-owned directory was tested; a foreign-owned or unreadable FILE must warn too."""
+        """Not only a foreign-owned directory: a foreign-owned or unreadable FILE warns too."""
         import unittest.mock
         self.write("proj/data/dump", "bytes\n")
         real_lstat = os.lstat
@@ -119,9 +119,8 @@ class GrantScan(TempCase):
         self.assertTrue(any("data/dump" in w and "uid" in w for w in warnings), warnings)
 
     def test_read_only_data_grants_warn_but_never_block(self):
-        """F4: data_ro was not scanned at all, so a read-only grant full of live data or secrets was
-        invisible. It is scanned now, as warnings: read-only data grants are the point of
-        analysis-offline/operate, so they stay allowed -- but you get told what is in them."""
+        """data_ro is scanned, as warnings: read-only data grants are the point of analysis-offline/operate,
+        so they stay allowed -- but you get told what is in them."""
         ro = self.mkdir("rodata")
         self.write("rodata/customers.db", "x" * (2 << 20))
         self.write("rodata/prod.pem", "KEY\n")
@@ -147,7 +146,7 @@ class GrantScan(TempCase):
         self.assertEqual((findings, warnings), ([], []), "the mask covers it in the session too")
 
     def test_git_credentials_in_config_worktree(self):
-        """E16: creds are checked in config AND config.worktree; only config was exercised."""
+        """Git credentials are checked in config AND config.worktree."""
         self.mkdir("proj", ".git")
         self.write("proj/.git/config", "[core]\n")
         self.write("proj/.git/config.worktree",
@@ -156,7 +155,7 @@ class GrantScan(TempCase):
         self.assertTrue(any("git credentials" in t and "config.worktree" in t for t in texts(findings)), findings)
 
     def test_compose_long_form_source_and_var_and_single_file_and_covered(self):
-        """E16: compose long-form `source:`, a `$VAR` source skipped, a bind of a single db file, and a
+        """Compose long-form `source:`, a `$VAR` source skipped, a bind of a single db file, and a
         covered compose bind not flagged."""
         self.write("proj/db/live.db", "x")
         self.write("proj/onefile.db", "x")
@@ -177,8 +176,8 @@ class GrantScan(TempCase):
 
 
 class ReadOnlyGrantAtSessionStart(SettingsCase):
-    """F4 at the third surface: starting a session reports what a read-only data grant holds, and still
-    starts. (add/set are covered in test_project_set.py.)"""
+    """Starting a session reports what a read-only data grant holds, and still starts. (add/set are covered
+    in test_project_set.py.)"""
 
     def test_a_read_only_data_grant_warns_at_session_start(self):
         self.token()
@@ -197,8 +196,8 @@ class ReadOnlyGrantAtSessionStart(SettingsCase):
 
 class CheckCommand(SettingsCase):
     """`ab project check NAME`: read-only. The stored grant-exposure acknowledgement is an opaque
-    fingerprint, so there was no way to see WHAT had been accepted, or whether it still described the
-    grant. This runs the same scan a session runs and says so, changing nothing."""
+    fingerprint, so this is how to see WHAT was accepted and whether it still describes the grant: it runs
+    the same scan a session runs and says so, changing nothing."""
 
     def setUp(self):
         super().setUp()
@@ -317,14 +316,12 @@ class CheckCommand(SettingsCase):
 
 
 class OnePreflight(SettingsCase):
-    """F-6: `add`/`set`/`check` built their own mount plan and their own "covered" predicate (cli._mask_dsts),
-    while a session used another (session._plan_covered). So the verdict `ab project check` printed was not
-    the one `ab session start` reached. One plan, one covered computation, one scan entry point.
+    """`add`/`set`/`check` and `ab session start` share one mount plan, one covered computation and one scan
+    entry point, so the verdict `ab project check` prints is the one a session reaches.
 
-    Unifying them also separates two senses of "covered" that shared a name. A mask reads EMPTY, so a secret
-    behind one is unreachable and not a finding. A read-only cover (`.git/hooks`, `.git/config`, compose
-    files) is still fully READABLE -- it only stops writes -- so it must never hide a secret from the scan,
-    which is what the session's set did."""
+    Two senses of "covered" are kept apart. A mask reads EMPTY, so a secret behind one is unreachable and not
+    a finding. A read-only cover (`.git/hooks`, `.git/config`, compose files) is still fully READABLE -- it
+    only stops writes -- so it must never hide a secret from the scan."""
 
     def setUp(self):
         super().setUp()
@@ -420,7 +417,7 @@ class MaskClearsAFinding(SettingsCase):
 
 
 class WidenedNames(TempCase):
-    """Review item 28 (16 Nov): the scan keys on the widened mask list and on `.sql`/`.dump` as data shapes."""
+    """The scan keys on the widened mask list and on `.sql`/`.dump` as data shapes."""
 
     def setUp(self):
         super().setUp()
@@ -444,7 +441,7 @@ class WidenedNames(TempCase):
 
 
 class GitConfigEscapes(TempCase):
-    """Review item 15 (16 Nov): a hooks path or include the covers cannot reach is a finding, not a silence."""
+    """A hooks path or include the covers cannot reach is a finding, not a silence."""
 
     def setUp(self):
         super().setUp()
@@ -477,8 +474,8 @@ class GitConfigEscapes(TempCase):
         self.assertEqual(grantcheck.scan(self.root, [self.root], warn_grants=[other])[0], [], "read-only there")
 
     def test_a_hooks_path_at_a_grant_root_is_a_finding(self):
-        """Review 16 Nov, R-2: `core.hooksPath = .` names the root, which the covers leave writable (covering
-        it would cover the grant), so it was neither covered nor reported."""
+        """`core.hooksPath = .` names the root, which the covers leave writable (covering it would cover the
+        grant), so it must be reported."""
         self.cfg("core.hooksPath", ".")
         findings, _ = grantcheck.scan(self.root, [self.root])
         self.assertIn("points at a grant's root", "\n".join(texts(findings)))
@@ -488,8 +485,8 @@ class GitConfigEscapes(TempCase):
         self.assertIn("points at a grant's root", "\n".join(texts(findings)))
 
     def test_a_read_only_repo_naming_a_writable_grant_root_is_a_finding(self):
-        """Read-only root proposal, section 3: a repo in a read-only grant was scanned only for warnings, so
-        a hooks path it names at a WRITABLE grant's root (which no cover can pin) did not refuse."""
+        """A repo in a read-only grant that names a hooks path at a WRITABLE grant's root (which no cover can
+        pin) refuses, not just warns (docs/readonly-root-proposal.md, section 3)."""
         ref = self.mkdir("ref")
         subprocess.run(["git", "init", "-q", ref], check=True)
         subprocess.run(["git", "-C", ref, "config", "core.hooksPath", self.root], check=True)
@@ -525,7 +522,8 @@ class GitConfigEscapes(TempCase):
         self.assertTrue(any("points outside the grant" in w for w in warnings), warnings)
 
     def test_a_read_only_repo_with_an_unparseable_config_is_a_finding(self):
-        """Decision 19 Nov 2026: it may name a path in the writable grant, so it refuses, not warns."""
+        """It may name a path in the writable grant, so it refuses, not warns (see docs/decisions.md, "19 Nov
+        2026: an unreadable git config in a read-only grant refuses the session")."""
         ref = self.mkdir("ref")
         subprocess.run(["git", "init", "-q", ref], check=True)
         with open(os.path.join(ref, ".git", "config"), "a") as f:
@@ -535,8 +533,8 @@ class GitConfigEscapes(TempCase):
         self.assertFalse(any("git config cannot be read" in w for w in warnings), warnings)
 
     def test_a_symlinked_config_is_a_finding(self):
-        """Review 21 Nov, #5: a `.git/config` that is a symlink got no read-only cover (the bind would follow
-        it), was not read, and was not a finding: the session could rewrite the owner's config."""
+        """A `.git/config` that is a symlink gets no read-only cover (the bind would follow it), so it is a
+        finding: otherwise the session could rewrite the owner's config."""
         cfg = os.path.join(self.root, ".git", "config")
         os.rename(cfg, os.path.join(self.root, "cfg"))
         os.symlink("../cfg", cfg)
@@ -546,8 +544,8 @@ class GitConfigEscapes(TempCase):
         self.assertIn(cfg, joined)
 
     def test_a_symlinked_config_in_a_read_only_repo_into_the_writable_root_is_a_finding(self):
-        """Review 23 Nov, #10: the read-only half. A read-only repo's config linked to a file in the writable
-        root: the session rewrites the file, the owner's git reads it. It refuses, not warns."""
+        """The read-only half: a read-only repo's config linked to a file in the writable root lets the session
+        rewrite the file the owner's git reads. It refuses, not warns."""
         ref = self.mkdir("ref")
         subprocess.run(["git", "init", "-q", ref], check=True)
         cfg = os.path.join(ref, ".git", "config")
@@ -562,8 +560,8 @@ class GitConfigEscapes(TempCase):
 
     @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 file")
     def test_an_unreadable_git_file_is_a_finding_and_the_rest_is_still_checked(self):
-        """Review 23 Nov, #12: one unreadable `.git` file made find_git_dirs raise, so the whole grant's config
-        escape check became a warning. It is a finding of its own, and the other repos are still checked."""
+        """One unreadable `.git` file must not make find_git_dirs raise and turn the whole grant's config escape
+        check into a warning: it is a finding of its own, and the other repos are still checked."""
         sub = self.mkdir("proj", "sub")
         gitfile = os.path.join(sub, ".git")
         with open(gitfile, "w") as f:
@@ -579,7 +577,7 @@ class GitConfigEscapes(TempCase):
         self.assertFalse(any("was not checked" in w for w in warnings), warnings)
 
     def test_a_non_utf8_git_file_does_not_crash_the_scan(self):
-        """Review 23 Nov, #12: a `.git` file that is not UTF-8 raised UnicodeDecodeError out of the scan."""
+        """A `.git` file that is not UTF-8 must not raise UnicodeDecodeError out of the scan."""
         sub = self.mkdir("proj", "sub")
         with open(os.path.join(sub, ".git"), "wb") as f:
             f.write(b"gitdir: ../g\xff\xfe\n")
@@ -590,8 +588,8 @@ class GitConfigEscapes(TempCase):
                       "\n".join(texts(findings)))
 
     def test_a_bare_repo_and_a_submodule_git_dir_are_checked(self):
-        """Review 21 Nov, #6: only `<dir>/.git` was checked; `mounts.git_overlays` leaves bare repos and
-        `.git/modules/*` to grantcheck, which did not look at them."""
+        """`mounts.git_overlays` leaves bare repos and `.git/modules/*` to grantcheck, so it checks them as
+        well as `<dir>/.git`."""
         subprocess.run(["git", "init", "-q", "--bare", os.path.join(self.root, "b.git")], check=True)
         subprocess.run(["git", "-C", os.path.join(self.root, "b.git"), "config", "core.hooksPath", self.root],
                        check=True)
@@ -606,7 +604,7 @@ class GitConfigEscapes(TempCase):
         self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}", joined)
 
     def test_a_relative_hooks_path_of_a_separate_git_dir_is_resolved_against_its_work_tree(self):
-        """Review 21 Nov, #4, the grantcheck half: the same helper as the plan. `../../hk` from the work tree
+        """The same helper as the plan. `../../hk` from the work tree
         `proj/w` is outside the grant; from the git dir `proj/gd/repo.git` it would be `proj/hk`, inside."""
         other = self.mkdir("other")
         work, gd = os.path.join(other, "w"), os.path.join(self.mkdir("other", "gd"), "repo.git")

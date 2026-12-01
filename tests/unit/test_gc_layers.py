@@ -1,7 +1,8 @@
-"""`ab session gc` sweeps the two kinds of leftover that were outside it: personal image layers and
-profile snapshots (docs/decisions.md, 5 Nov).
+"""`ab session gc` sweeps the two kinds of leftover `gc_images` cannot see: personal image layers and
+profile snapshots (see docs/decisions.md, "5 November 2026 -- `ab session gc` sweeps personal image layers and
+profile snapshots").
 
-Both are produced ROUTINELY now rather than rarely -- a layer every time an image moves (`make omp-image`
+Both are produced routinely -- a layer every time an image moves (`make omp-image`
 then `ab image build omp` is two of them in a row), a snapshot every time a skill is edited -- and
 `gc_images` could not see either: it filters on `agentbox.role=dev` plus the settings labels, and a
 personal layer carries neither.
@@ -12,8 +13,8 @@ The two assertions that matter are not "it deletes things". They are:
     September that still matches today's harness image and Containerfile is the one a session runs.
   * **nothing is swept while a session is alive.** A snapshot is a live session's read-only mount source,
     and session.json does not record which hash a session took (the metadata is written before the profile
-    is loaded), so the question cannot be answered -- and the lesson of three liveness audits is to refuse
-    an unanswerable question rather than guess.
+    is loaded), so the question cannot be answered, and the sweep refuses an unanswerable question rather
+    than guess.
 
 The keep window (`image_keep_days`) is the third: a superseded layer stays for it, because the documented
 rollback is `podman tag` onto the previous layer and a sweep that ran first would take the thing being
@@ -106,7 +107,7 @@ class Layers(SettingsCase):
 
     def test_the_query_asks_podman_for_user_layers_only(self):
         """Filtered by the label `ab image build` writes, so the sweep cannot reach an image it did not
-        build -- the harness images and Tim's own are in the same storage."""
+        build -- the harness images and the user's own are in the same storage."""
         self.recipe()
         self.images()
         self.sweep()
@@ -139,9 +140,7 @@ class Layers(SettingsCase):
 
     def test_a_harness_image_that_inspects_without_an_id_is_unknown_too(self):
         """The test above covers the harness image being GONE (inspect fails). This covers podman
-        answering with a doc that carries no Id -- still nothing to key on, still not a licence to sweep.
-        It exists because a mutation showed no test reached that branch: the failing-inspect test went
-        through the exception handler instead."""
+        answering with a doc that carries no Id -- still nothing to key on, still not a licence to sweep."""
         self.recipe()
         os.environ["FAKE_PODMAN_IMAGE_JSON"] = json.dumps({ref: {"Config": {}} for ref in HARNESS.values()})
         self.images(layer("localhost/agentbox-claude-user:0123456789abcdef", "claude", self.now - 60 * DAY))

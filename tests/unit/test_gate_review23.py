@@ -1,6 +1,5 @@
-"""Gate findings of the review of 23 Nov (701065e..51151d8): #1 proxy build args, #2 bare ARG and buildah's
-inheritance, #3 a reference either model cannot resolve, #7 cases that pin the ARG scoping. Each behavioural
-test failed before its fix."""
+"""Gate behaviours in Containerfile ARG handling: the proxy build args, a bare ARG and buildah's stage
+inheritance, a reference either builder's reading cannot resolve, and cases that pin the ARG scoping."""
 import unittest
 
 from agentbox import gate
@@ -15,7 +14,7 @@ def images(text, args=None):
 
 
 class ProxyBuildArgs(unittest.TestCase):
-    """#1: buildah (imagebuilder's builtinAllowedBuildArgs) and buildkit take the eight proxy args as declared in
+    """buildah (imagebuilder's builtinAllowedBuildArgs) and buildkit take the eight proxy args as declared in
     every stage and for FROM, so a client's value for one is used without an ARG line."""
 
     def test_proxy_arg_feeds_from_without_an_arg(self):
@@ -38,7 +37,7 @@ class ProxyBuildArgs(unittest.TestCase):
 
 
 class BareArg(unittest.TestCase):
-    """#2: a bare `ARG X` in a stage takes the global value when the global has one (imagebuilder's arg():
+    """A bare `ARG X` in a stage takes the global value when the global has one (imagebuilder's arg():
     HeadingArgs; buildkit's dispatchArg: metaArgs), and otherwise keeps what the stage had."""
 
     def test_bare_arg_takes_the_global_over_an_earlier_stage_value(self):
@@ -78,7 +77,8 @@ class BareArg(unittest.TestCase):
 
 
 class EitherModelUnresolvable(unittest.TestCase):
-    """#3: when the buildah reading could not resolve a reference, the gate used the buildkit reading alone."""
+    """A reference that either the buildah or the buildkit reading cannot resolve is refused; the other reading
+    alone does not decide."""
 
     def test_unresolvable_in_buildah_is_refused(self):
         with self.assertRaises(gate.Deny):
@@ -91,7 +91,7 @@ class EitherModelUnresolvable(unittest.TestCase):
 
 
 class ScopingCases(unittest.TestCase):
-    """#7: cases that break when the ARG scoping or the "not known to the gate" refusal is changed."""
+    """Cases that break when the ARG scoping or the "not known to the gate" refusal is changed."""
 
     def test_build_arg_overrides_an_in_stage_default(self):
         out = images("FROM busybox\nARG S=alpine\nCOPY --from=$S /a /b\n", {"S": FOREIGN})

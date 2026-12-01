@@ -1,6 +1,6 @@
 """The test harness's own guarantees (`tests/unit/helpers.py`, `tests/integration/harness.py`).
 
-Two ways a CLI test can fail to produce a verdict, both of which happened in this project:
+Two ways a CLI test can fail to produce a verdict:
 
   * **stdin.** `ab session start` reads stdin when it has no TTY. A test whose refusal stops working then reads from
     whatever stdin the test runner had -- a terminal, in a developer's shell -- and blocks instead of
