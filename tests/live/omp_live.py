@@ -1,7 +1,7 @@
-"""make omp-live: OMP with the real ~/.omp, the real provider keys and the real models, through squid.
+"""make omp-live: OMP with the real installed plugin tree, the real provider keys and the real models, through squid.
 
-Run by Tim, never by the builder: it mounts pieces of the real ~/.omp and reads the real key files in place
-(~/.config/agentbox/keys/, never copied). The keyless model seed ~/.config/agentbox/omp/models.yml is copied
+Run by Tim, never by the builder: it brings in the real installed plugin tree (~/.config/agentbox/omp/plugins,
+mounted read-only) and reads the real key files in place (~/.config/agentbox/keys/, never copied). The keyless model seed ~/.config/agentbox/omp/models.yml is copied
 into the test config if it exists (it holds no keys; the launcher refuses one that does). Everything else
 lives under /tmp/abt-<run>/ and is removed afterwards.
 
@@ -53,9 +53,8 @@ def section(title, text):
 class Run:
     """One `omp -p`: what came back, how long it took, and whether it came back at all.
 
-    A timeout used to raise straight out of `main`, so the first host run died on step 1 and never reached
-    the leak scan or the teardown check -- a slow model cost the whole report instead of one line. It is
-    still a FAIL naming the command (the harness guarantee), just one the rest of the run survives."""
+    A timeout is a FAIL naming the command (the harness guarantee) that the rest of the run survives: a slow
+    model costs one line of the report, not the leak scan and the teardown check."""
 
     def __init__(self, proc, seconds, timed_out=""):
         self.proc, self.seconds, self.timed_out = proc, seconds, timed_out
@@ -75,8 +74,8 @@ class Run:
     def why(self, pattern):
         """Why this run did not produce what was asked for -- empty, wrong, or never finished.
 
-        "FAIL 1. OMP answered AB_OK" said nothing about which of those happened, and the three have
-        completely different causes (a slow model, a changed model, a broken session)."""
+        The three have completely different causes (a slow model, a changed model, a broken session), so a bare
+        "FAIL 1. OMP answered AB_OK" would say nothing useful."""
         if self.timed_out:
             return f"did not finish in time ({self.seconds:.0f}s)"
         if not self.stdout.strip():
@@ -92,9 +91,9 @@ def run_omp(env, prompt_args, timeout):
                    timeout=timeout)
         return Run(p, time.time() - started)
     except AssertionError as e:
-        # The harness kills `ab` on a timeout, so the session was never torn down: its proxy log was never
-        # kept (step 1 then reads as "nothing reached a model" when nothing was recorded), step 2 is refused
-        # as a second session of the project, and the teardown check fails (17 Nov). End it properly.
+        # The harness kills `ab` on a timeout, which skips the teardown: the proxy log is not kept (step 1 then
+        # reads as "nothing reached a model"), step 2 is refused as a second session of the project, and the
+        # teardown check fails. End it properly.
         try:
             env.ab("session", "kill", "omplive", timeout=180)
         except AssertionError:
@@ -119,8 +118,8 @@ def model_calls(access):
 
 def tls_tunnels(access):
     """(number of CONNECT tunnels squid opened, their total bytes). OMP's startup discovery opens small
-    ones to every provider it knows; a chat turn is the large one (13 Nov, OpenRouter: 5 KB probes, a 54 KB
-    turn). Denied CONNECTs (403) are not tunnels."""
+    ones to every provider it knows; a chat turn is the large one (measured with OpenRouter: 5 KB probes, a
+    54 KB turn). Denied CONNECTs (403) are not tunnels."""
     n, size = 0, 0
     for line in access.splitlines():
         f = line.split()
@@ -133,7 +132,7 @@ def tls_tunnels(access):
 def bring_plugin_tree(real_tree, tree, run=subprocess.run, say=print):
     """The real installed tree beside the temporary config dir. `cp -al` (hard links: the tree is
     node_modules-sized, and the session mounts it read-only) when both sit on one filesystem; a plain copy
-    when they do not (13 Nov: `/tmp` and `~/.config` on different filesystems, "Invalid cross-device link")."""
+    when they do not (`/tmp` and `~/.config` on different filesystems: "Invalid cross-device link")."""
     os.makedirs(os.path.dirname(tree), exist_ok=True)
     cp = run(["cp", "-al", real_tree, tree], capture_output=True, text=True)
     if cp.returncode == 0:
@@ -157,7 +156,7 @@ SEEDS = ("models.yml", "config.yml")
 def no_model_reason(model, real_cfg):
     """Why the run would have no model to use, or None. Without AB_LIVE_MODEL and without a config.yml seed,
     OMP falls back to its own default provider, retries for about ten minutes, and step 2 does it again: a
-    20-minute run whose FAIL says nothing about the cause (16 Nov). Refusing up front costs nothing."""
+    20-minute run whose FAIL says nothing about the cause. Refusing up front costs nothing."""
     if model or os.path.isfile(os.path.join(real_cfg, "omp", "config.yml")):
         return None
     return ("no model chosen: set AB_LIVE_MODEL=<provider/model> (e.g. "
@@ -188,10 +187,8 @@ def main():
         f.write(f'keys_dir = "{os.path.join(REAL_CFG, "keys")}"\n')
     seeds = copy_seeds(REAL_CFG, env.cfg)
     # The REAL installed plugin tree, so this check keeps the one property only it has: that a plugin
-    # actually loads. It used to come for free, when `omp_home` defaulted to the host's ~/.omp; the tree
-    # lives in the config dir now and omp-live runs with a temporary one, so it is brought in explicitly.
-    # `cp -al` makes hard links rather than copies -- the tree is node_modules-sized -- and the session
-    # mounts it read-only, so nothing in the session can reach the real files through them.
+    # actually loads. It lives in the config dir and omp-live runs with a temporary one, so it is brought in;
+    # its hard links cannot reach the real files from the session, which mounts the tree read-only.
     real_tree = os.path.join(REAL_CFG, "omp", "plugins")
     tree = os.path.join(env.cfg, "omp", "plugins")
     if os.path.isdir(real_tree):

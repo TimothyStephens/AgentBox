@@ -5,7 +5,7 @@
   FAKE_PODMAN_PS        stdout for `ps --format {{.Names}}`: one name per line. A line may carry labels after
                           the name (`abt-1-proxy agentbox.session=abt-1 agentbox-test=1`); such a line is
                           listed only when it matches every `--filter label=k=v`. A bare name matches any
-                          filter, so older fixtures keep working
+                          filter, so a fixture without labels works
   FAKE_PODMAN_PSJSON    stdout for `ps --format json`; entries are filtered by `--filter label=k=v` against
                           their `Labels` (podman's capitalisation). Invalid JSON is passed through verbatim
   FAKE_PODMAN_NETLS     stdout for `network ls --format {{.Name}}`; labelled lines as for FAKE_PODMAN_PS
@@ -35,15 +35,14 @@
                           so a test can build, tag and then look -- see FAKE_PODMAN_IMAGE_TAGS_FILE
   FAKE_PODMAN_IMAGE_TAGS_FILE  a file holding that same list; when set, `tag` and `image rm` rewrite it
 
-It also REFUSES the `--format` templates real podman refuses (see REJECTED_FORMATS). Answering every
-format with the same canned string is what let `network ls --format '{{index .Labels "x"}}'` -- which
-podman 5.7 rejects outright -- live in the code for a whole build: the call was swallowed, so the feature
-had never worked, and no unit test could tell. Every entry below is a message copied from the host;
-`tests/manual/podman_formats.sh` is what finds more.
+It also REFUSES the `--format` templates real podman refuses (see REJECTED_FORMATS): a fake that answered
+every format with the same canned string could not catch a template podman rejects (5.7 rejects
+`network ls --format '{{index .Labels "x"}}'` outright) whose failure the launcher swallows. Every entry
+below is a message copied from the host; `tests/manual/podman_formats.sh` is what finds more.
 
 For the same reason `inspect`, `network inspect`, `ps` and `network ls` answer only the templates the
 launcher is known to use (KNOWN_FORMATS) and exit 125 on any other: one canned reply for every template
-meant `network inspect` answered the subnet question with the gateway, and nothing could tell.
+would let `network inspect` answer the subnet question with the gateway unnoticed.
 """
 import json
 import os
@@ -52,7 +51,7 @@ import sys
 
 # (argv prefix, pattern the format must not match) -> podman's own error, and its exit status.
 REJECTED_FORMATS = [
-    # podman 5.7, host, 28 Oct 2026: `network ls`'s template context cannot be indexed by a string key.
+    # podman 5.7, measured on the host: `network ls`'s template context cannot be indexed by a string key.
     (("network", "ls"), re.compile(r"index\s+\.Labels"), 125,
      'Error: template: list:1:12: executing "list" at <index .Labels "agentbox.session">: '
      "error calling index: cannot index slice/array with type string"),
@@ -258,10 +257,8 @@ elif argv[:1] == ["inspect"]:
 elif argv[:1] == ["run"] and "-d" in argv:
     sys.stdout.write("0123456789ab\n")
 elif argv[:1] == ["run"]:
-    # Only an --interactive run consumes stdin, as real podman does. It used to read unconditionally,
-    # which made a NON-interactive run (`ab profile install`'s container) block on a pipe nobody was
-    # writing to -- a unit test that hung for its full timeout and then failed with a timeout message
-    # instead of its actual assertion (5 Nov).
+    # Only an --interactive run consumes stdin, as real podman does: a NON-interactive run (`ab profile
+    # install`'s container) must not block on a pipe nobody writes to.
     stdin = sys.stdin.read() if "--interactive" in argv or "-i" in argv else ""
     if "--entrypoint=python3" in argv and any("yaml.safe_load" in a for a in argv):
         # deployrun.contract_report's YAML-to-JSON in the base image: done here with PyYAML when the test's

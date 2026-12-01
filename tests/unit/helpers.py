@@ -45,7 +45,7 @@ class SettingsCase(TempCase):
     # Every in-process `ab` run gets a closed stdin and a deadline, because the two ways a CLI test can
     # fail to produce a verdict are both real: `ab session start` READS stdin when it has no TTY, so a test whose
     # refusal stops working blocks on the terminal instead of failing; and anything that waits turns a red
-    # test into a suite that never finishes. Both now end as a FAIL naming the command and what it printed.
+    # test into a suite that never finishes. Both end as a FAIL naming the command and what it printed.
     AB_TIMEOUT = 30
 
     def ab(self, *argv, stdin="", timeout=None):
@@ -148,9 +148,8 @@ assert sys.version_info >= (3, 11)
 def read_file(path, *args, **kw):
     """A file's contents, with the handle closed. Arguments are forwarded to `open`, so a mode works.
 
-    `open(p).read()` leaves the handle to the garbage collector, which is why `make test` printed dozens of
-    `ResourceWarning: unclosed file` lines. Harmless in itself -- but a test log nobody can skim is how a
-    real finding gets missed, and two have been found by reading these logs.
+    `open(p).read()` leaves the handle to the garbage collector, and each one prints a `ResourceWarning:
+    unclosed file` that buries real findings in the test log.
     """
     with open(path, *args, **kw) as f:
         return f.read()

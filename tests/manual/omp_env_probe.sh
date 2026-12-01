@@ -8,8 +8,8 @@
 # every line passes through `redact`, which keeps values only for names that cannot hold one (AGENTBOX_*,
 # OMP_*, PI_*, the proxy variables and a few shell basics), replaces secret-looking names' values with
 # "<redacted, N chars>" and every other value with "<N chars>". The model is asked for names only, and its
-# answer is redacted too, in case it pastes more. (The run of 11 Nov 2026 printed the session's AB_KEY_*
-# values through an unescaped `env` in an echo; the keys had to be rotated.)
+# answer is redacted too, in case it pastes more. Never print `env` unredacted, even inside an echo: it holds
+# the session's AB_KEY_* values.
 set -u
 
 redact() {
@@ -32,9 +32,8 @@ env | sort | redact
 echo "== omp version"
 omp --version 2>&1 | head -1
 echo "== what omp exports to a child: the model is asked to run env (names only), if one answers (up to 10 min)"
-# A tool-calling turn is several model round-trips; with a 27B local model behind a load-on-demand server
-# and OMP's own startup, 120 s was killing it mid-conversation (the proxy log of 11 Nov 2026 showed two
-# completed POSTs and a third aborted by the SIGTERM). Ten minutes: this is a manual probe.
+# A tool-calling turn is several model round-trips; with a local model behind a load-on-demand server and
+# OMP's own startup, 120 s cuts it off mid-conversation. Ten minutes: this is a manual probe.
 if omp --help 2>&1 | grep -q -- '--print\|-p,'; then
   timeout 600 omp -p 'Run the shell command: env | cut -d= -f1 | sort   and paste its output verbatim. Names only, no values.' 2>&1 \
     | redact | tail -80

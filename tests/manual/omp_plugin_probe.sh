@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Round 2. Learn the rest of OMP's plugin mechanics, so `ab profile install` can be written from facts.
+# Probe round 2: the rest of OMP's plugin mechanics, so `ab profile install` can be written from facts.
 # Run by `make omp-plugin-probe`, which pipes this into a session shell (`ab session start omp ... --shell`).
 #
-# WHAT ROUND 1 SETTLED (5 Nov; full reasoning in docs/decisions.md):
+# WHAT ROUND 1 SETTLED (see docs/decisions.md, "5 November 2026 -- what the plugin probe found: the
+# marketplace cannot be pinned"):
 #   * `omp plugin marketplace add` CANNOT be pinned -- `owner/repo@sha`, `--ref` and `--commit` are all
 #     refused -- but its own error message says a LOCAL PATH is a valid source. So agentbox clones the
 #     catalog at the declared sha and adds that path. Pinning is agentbox's job.

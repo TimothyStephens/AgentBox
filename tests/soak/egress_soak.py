@@ -1,4 +1,4 @@
-"""make egress-soak (Tim, 3 Oct): the egress flake, measured.
+"""make egress-soak: the egress flake, measured.
 
 One session (OMP image, fake OMP home, egress packages, example.com as an extra domain). Inside it, through its
 squid: SOAK_SEQ (300) sequential requests, then SOAK_WORKERS (10) parallel workers making SOAK_EACH (30) each,
@@ -167,7 +167,7 @@ def report(client, squid, cache_errors, stats):
 def main():
     env = harness.Env()
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(env.cfg)
     env.make_project("soak", preset="python", extra=["--egress", "packages", "--extra-domain", "example.com"],
                      secrets_files=False)

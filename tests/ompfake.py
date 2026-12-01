@@ -2,12 +2,7 @@
 
 Built at `<config_dir>/omp/plugins`, because that is where the installer puts it and where a session
 mounts it from. **There is no setting to point this anywhere else**: the host's `~/.omp` is not read at
-all any more (5 Nov), so a test that wants a tree puts one in the config dir the test already controls.
-
-What this used to be: a fake `~/.omp`, with provisioned symlinks into `versions/<hash>/`, a legacy version
-nothing referenced, and a plugin linked to an absolute `/root/.omp/...` path -- all of it modelling Tim's
-real `omp-env install` output, because agentbox had to read a directory it did not control. The whitelist
-that made that safe is gone with it.
+all, so a test that wants a tree puts one in the config dir the test already controls.
 
 Every file holds a canary line naming its path, so a test can prove which files a session can read.
 """
@@ -15,7 +10,7 @@ import json
 import os
 import time
 
-# The fixtures directory is still used for the redacted models.yml seed the tests read.
+# The fixtures directory holds the redacted models.yml seed the tests read.
 FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "omp")
 CANARY = "OMPCANARY"
 FAKE_PLUGIN = "pi-fake-ext"
@@ -49,7 +44,8 @@ def tree_path(config_dir, agent="omp"):
 def build(config_dir, *, agent="omp", cli_version=CLI_VERSION, node_major=NODE_MAJOR, declared=None):
     """Create a fake installed tree under `config_dir`; returns its path.
 
-    The shape is the one the probe found on the host (decisions.md, 5 Nov): `node_modules/` for npm and
+    The shape is the one the probe found on the host (see docs/decisions.md, "5 November 2026 -- what the
+    plugin probe found: the marketplace cannot be pinned"): `node_modules/` for npm and
     linked plugins, `cache/marketplaces/<name>/` for a catalog, `cache/plugins/<id>___<version>/` for an
     installed marketplace plugin, `package.json`/`bun.lock`/`installed_plugins.json` as OMP's own state,
     and `.agentbox/` for what agentbox puts there."""

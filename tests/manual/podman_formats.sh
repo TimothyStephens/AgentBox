@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Every `--format` agentbox issues, against the real podman on this host, in one shot.
 #
-# Why: `podman network ls --format '{{.Name}} {{index .Labels "agentbox.session"}}'` is rejected by podman
-# 5.7 ("cannot index slice/array with type string"). The call was swallowed, so the feature had never
-# worked, and the unit suite could not tell because the fake podman answered any template with the same
-# canned string. A template is a contract with podman's internals per subcommand -- `index .Labels` is fine
-# on `image inspect` and refused on `network ls` -- so the only real check is running them.
+# Why: a template podman rejects fails silently wherever the launcher swallows the error, and the fake podman
+# only refuses the templates it was taught. `podman network ls --format '{{.Name}} {{index .Labels
+# "agentbox.session"}}'` is rejected by podman 5.7 ("cannot index slice/array with type string"). A template is
+# a contract with podman's internals per subcommand -- `index .Labels` is fine on `image inspect` and refused
+# on `network ls` -- so the only real check is running them.
 #
 # READ-ONLY by construction: this script only lists and inspects. It creates, starts, stops and removes
 # nothing, touches no live service, and needs no agentbox session. Safe to run at any time.
@@ -18,8 +18,8 @@
 # no object of that kind to inspect -- a skip is not a pass, and the summary says so.
 #
 # AB_FMT_NET / AB_FMT_CTR / AB_FMT_IMG name the objects the inspect checks run against. Run by hand they
-# are unset and the script takes whatever the host happens to have, which is why it used to skip on an idle
-# machine and could assert so little. `make itest` creates its own abt-<run> network, container and image
+# are unset and the script takes whatever the host happens to have, so on an idle machine it skips and
+# asserts little. `make itest` creates its own abt-<run> network, container and image
 # reference and passes them in, so every check has a target and a skip there is a failure
 # (tests/integration/test_podman_formats.py asserts skip=0).
 #
@@ -67,7 +67,7 @@ check "volume ls (name)"     '{{.Name}}'                                    volu
 # agentbox/session.py: image gc
 check "images (json)"        'json'                                         images
 
-# The template that started this. It must FAIL on 5.7; if a later podman accepts it, that is worth knowing,
+# The template 5.7 rejects. It must FAIL on 5.7; if a later podman accepts it, that is worth knowing,
 # but nothing in agentbox may go back to it (the unit suite forbids it).
 echo
 out=$("$PODMAN" network ls --format '{{.Name}} {{index .Labels "agentbox.session"}}' 2>&1)
@@ -100,9 +100,8 @@ else
   skip "inspect (networks json)" 'no container on this host'
 fi
 
-# agentbox/podman.py: image_json(), which `ab image build` and the CLI-version check both read. The label
-# used to be fetched with `{{index .Labels "..."}}` -- a template that works here but is exactly the kind
-# this script exists to doubt, so both readers go through --format json now.
+# agentbox/podman.py: image_json(), which `ab image build` and the CLI-version check both read. Both use
+# --format json, not `{{index .Labels "..."}}`: that works here but is exactly the kind this script doubts.
 if [ -n "$img" ]; then
   check "image inspect (json)" 'json'                                        image inspect "$img"
   # Kept as a NOTE, not a check: nothing in agentbox issues it any more, but if a future podman stops

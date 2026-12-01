@@ -53,8 +53,7 @@ def record(mode, *, from_live_run=False):
     `from_live_run=True` must be passed explicitly, and only `tests/live/claude_live.py` passes it. This
     file is the sole evidence that the real token was exercised end to end, and `make itest` trusts it to
     decide whether that evidence still describes the code -- so a line written by anything else is a FALSE
-    pass that silences the staleness warning. A line appeared here once that no live run had produced; the
-    writer was never identified, so the write is now opt-in rather than available to any caller."""
+    pass that silences the staleness warning. Hence the write is opt-in rather than available to any caller."""
     if not from_live_run:
         raise RuntimeError(
             "freshness.record: refusing to write the claude-live pass record. Only the live runner "

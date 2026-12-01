@@ -8,7 +8,7 @@ The keyless model seed ~/.config/agentbox/omp/models.yml (shared with OMP, P4) a
   1. `pi -p` must answer AB_OK (AB_LIVE_MODEL=<provider/model>, or a default model in the settings seed);
   2. `pi -p --mode json` is asked to `cat` a file holding a random token with its bash tool: the JSON events must
      show a bash tool call whose result holds the token (the prompt never contains it, so a model cannot answer
-     without running the tool, as one did on 19 Nov with `echo AB_BASH_OK`);
+     without running the tool, as it could by echoing a fixed marker);
   3. the project ships a `.pi/settings.json` naming a package: nothing may be installed (no npm registry or git
      host in the proxy log) and nothing may reach pi.dev (PI_OFFLINE=1, PI_TELEMETRY=0, --no-approve);
   4. no key value may appear in any state file, log, backup or output.
