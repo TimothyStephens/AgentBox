@@ -3,7 +3,7 @@
 Uses a fake installed plugin tree built by tests/ompfake.py (every file a canary), fake provider keys, and a
 stub OpenAI-compatible model on 127.0.0.1 inside the sandbox. The stub checks OMP sends the session's key,
 and can answer with an `eval` tool call that uses OMP's `browser`, driving OMP's own browser through the proxy.
-`make omp-live` (Tim) repeats the boot with the real ~/.omp and the real local model.
+`make omp-live`, which the user runs, repeats the boot with the real installed plugin tree, keys and models.
 """
 import os
 import secrets
@@ -149,15 +149,15 @@ def setUpModule():
     # tearDownModule does not run when setUpModule raises; a module cleanup does
     unittest.addModuleCleanup(harness.cleanup)
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     with open(os.path.join(ompfake.FIXTURE, "models.redacted.yml")) as f:
         seed = "".join(line for line in f if not line.strip().startswith("apiKey"))
     os.makedirs(os.path.join(ENV.cfg, "omp"), exist_ok=True)
     with open(os.path.join(ENV.cfg, "omp", "models.yml"), "w") as f:
         f.write(seed + SEED_EXTRA)
-    # config.yml is agentbox's own since 4 Nov, not the host OMP's. The marker is what the probe below
-    # greps for: the file must be THIS one, and the host's (which ompfake gives a canary) must be gone.
+    # config.yml is agentbox's own, not a host OMP's. The marker is what the probe below greps for: the file
+    # must be THIS one, and the host's (which ompfake gives a canary) must be gone.
     with open(os.path.join(ENV.cfg, "omp", "config.yml"), "w") as f:
         f.write("# ABT_AGENTBOX_CONFIG\n{}\n")
     kdir = os.path.join(ENV.cfg, "keys")
@@ -251,7 +251,8 @@ class Step3(unittest.TestCase):
         self.assertEqual(hits, [], "a key was found at rest")
 
     def test_key_not_at_rest_after_an_http_400(self):
-        """Review 2026-10-01 #5: OMP keeps http-400-requests/*.json in ~/.omp/logs, persistent per project."""
+        """OMP keeps http-400-requests/*.json in ~/.omp/logs, which persist per project: the key must not reach
+        them, or any other file at rest, on that error path."""
         root = os.path.join(ENV.projects, "o1")
         p = shell("o1", f"node {root}/stub.js & sleep 1; "
                         "omp -p --no-title --model stubai/stub-model 'FAIL400 please'; echo OMP_EXIT=$?; "
@@ -274,18 +275,18 @@ class Step3(unittest.TestCase):
         self.assertEqual(hits, [], "a key was written at rest on the error path")
 
     def test_the_plugin_tree_is_visible_read_only_and_nothing_else_is(self):
-        """What a session gets under `~/.omp`, now that the host's one is not read at all (5 Nov).
+        """What a session gets under `~/.omp`: the installed tree, read-only, and nothing from a host ~/.omp.
 
-        **The read-only check is the one this feature left open.** `ab profile install` builds the tree on
+        **The read-only check is the point.** `ab profile install` builds the tree on
         the host; a session mounts it read-only, and if that did not hold, one session could change what
         every later session of every project loads. A chmod stand-in could not answer it (a uid may bypass
         the mode bits) -- only a real read-only bind mount can, which is this.
 
         The second half is that OMP TOLERATES it: `plugin list` and `plugin doctor` are run against the
-        read-only tree and must still work, because `doctor` had reported `package.json` as "Not created
-        yet", which was OMP announcing an intention to write there."""
+        read-only tree and must still work; `doctor` reporting `package.json` as "Not created yet" is OMP
+        announcing an intention to write there."""
         p = shell("o1", "grep -rRso 'OMPCANARY:[^ ]*' ~/.omp/ /root/.omp/ | sed 's/.*OMPCANARY://' | sort -u; "
-                        # .mcp.json exists as an empty read-only placeholder (review 2026-10-01 #2)
+                        # .mcp.json exists as an empty read-only placeholder
                         "test -s ~/.omp/agent/.mcp.json && echo VISIBLE:nonempty-mcp; "
                         # the tree and the registry beside it: read, never write
                         "touch ~/.omp/plugins/x 2>/dev/null && echo WRITABLE:plugins; "
@@ -294,18 +295,18 @@ class Step3(unittest.TestCase):
                         "( echo x >> ~/.omp/marketplaces.json ) 2>/dev/null && echo WRITABLE:marketplaces; "
                         "test -f ~/.omp/plugins/.agentbox/install.json && echo LOCKFILE_VISIBLE; "
                         "grep -q OMPCANARY ~/.omp/plugins/node_modules/pi-fake-ext/index.js && echo PLUGIN_VISIBLE; "
-                        # agentbox's own config: a read-only overlay named in PI_CONFIG_FILES (12 Nov), while
-                        # agent/config.yml is OMP's to save by write-and-rename (EBUSY when it was a mount)
+                        # agentbox's own config: a read-only overlay named in PI_CONFIG_FILES, while
+                        # agent/config.yml is OMP's to save by write-and-rename (a mount would refuse: EBUSY)
                         "touch ~/.omp/agentbox-config.yml 2>/dev/null && echo WRITABLE:config-overlay; "
                         "grep -q ABT_AGENTBOX_CONFIG ~/.omp/agentbox-config.yml && echo CONFIG_FROM_AGENTBOX; "
-                        # agentbox's privacy overlay is named first since 20 Nov (93d6907), the config after it
+                        # the privacy overlay first, so the config overlay after it can override it
                         "test \"$PI_CONFIG_FILES\" = \"$HOME/.omp/agentbox-privacy.yml:$HOME/.omp/agentbox-config.yml\" "
                         "&& echo CONFIG_OVERLAY_ENV; "
                         "echo 'theme: {dark: titanium}' > ~/.omp/agent/config.yml.tmp "
                         "&& mv ~/.omp/agent/config.yml.tmp ~/.omp/agent/config.yml && echo CONFIG_RENAME_OK; "
                         "touch ~/.omp/agent/models.yml 2>/dev/null && echo WRITABLE:models; "
                         "touch ~/.omp/agent/newfile && echo AGENT_DIR_WRITABLE; "
-                        # pylibs went with omp-env: nothing declares python libraries for plugins
+                        # nothing declares python libraries for plugins, so none may be importable
                         "python -c 'import abt_pylib_probe' 2>/dev/null && echo VISIBLE:pylibs; "
                         # and OMP's own view of a read-only tree
                         "omp plugin list --json > /tmp/list.json 2>/tmp/list.err && echo PLUGIN_LIST_OK; "

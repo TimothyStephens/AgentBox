@@ -170,12 +170,10 @@ class Canary(unittest.TestCase):
         self.assertRegex(lines.get("CREATE", ""), r"^CREATE=0 ", "a plain app bind is allowed to create")
         self.assertIn("before it ran", lines.get("SWAPSTART", ""), "swap refused at start, before the entrypoint")
         self.assertRegex(lines.get("SECRETS_LS", "x=y"), r"^SECRETS_LS=\s*$", "secrets/ lists empty (masked)")
-        # the build COPY of .env/secrets reached the build without either real canary: .env is a dev-swap,
-        # so COPY .env yields the FAKE value (safe); secrets/ is an empty tmpfs. The headline check above
-        # already proved no real canary is in `out`, build output included.
-        self.assertRegex(out, r"COPYBYTES=\d+", "the COPY build ran")   # succeeds, but with no real content
-        self.assertNotIn(f"COPYBYTES={len(REAL_ENV)}", out)             # not the real .env length, either
-        # the bind-backed volume driver options were refused at the gate
+        # COPY .env yields the dev-swap's fake value and COPY secrets/ an empty tmpfs; the headline check above
+        # already covers the build output.
+        self.assertRegex(out, r"COPYBYTES=\d+", "the COPY build ran")
+        self.assertNotIn(f"COPYBYTES={len(REAL_ENV)}", out)
         self.assertRegex(out, r"VOLDRV=(4\d\d|5\d\d)", "a bind-backed volume (driver options) is refused")
 
         # --- the python/tier-none project: the agent can only read the filesystem ---

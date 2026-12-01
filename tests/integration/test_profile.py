@@ -4,7 +4,7 @@ The unit tests pin the argv and the snapshot logic. These are the cases only the
 read-only bind really does refuse a write, a second project really does get the same bytes, and a host-side
 edit really does not reach a container that is already running.
 
-OMP's load paths are wired too (29 Oct): autolearn writes only to `agent/managed-skills`, never to
+OMP's load paths are wired too: autolearn writes only to `agent/managed-skills`, never to
 `agent/skills`, so a read-only profile at the authored paths is safe. Its cases run here as well -- and
 `managed-skills` itself is per-session, harvested into the inbox at teardown.
 """
@@ -36,9 +36,8 @@ def setUpModule():
         f.write(SKILL_TEXT)
     with open(os.path.join(profile_src, "CLAUDE.md"), "w") as f:
         f.write("PROFILE-INSTRUCTIONS-OK\n")
-    # A second mounted directory: without one, the "write to commands/" case below failed with "No such
-    # file or directory" (nothing is mounted for a profile item that does not exist) and so passed for the
-    # wrong reason -- a missing path is not a refused write.
+    # A second mounted directory, so the "write to commands/" case below meets a read-only mount and not a
+    # missing path (nothing is mounted for a profile item that does not exist).
     os.makedirs(os.path.join(profile_src, "commands"), mode=0o700, exist_ok=True)
     with open(os.path.join(profile_src, "commands", "abt-ship.md"), "w") as f:
         f.write("ship it\n")
@@ -79,7 +78,7 @@ class Profile(unittest.TestCase):
 
     def test_the_profile_paths_are_read_only(self):
         """Each write is tested on its own exit status, not a pipeline's: `cmd | head` reports HEAD's status,
-        which is 0 whatever the command did (that is what made the first version of this test vacuous)."""
+        which is 0 whatever the command did."""
         p = shell("prof1", f"""
             if touch {CONFIG}/skills/evil.md 2>&1; then echo TOUCH_WROTE; else echo TOUCH_REFUSED; fi
             if rm -f {CONFIG}/skills/{SKILL}/SKILL.md 2>&1; then echo RM_WROTE; else echo RM_REFUSED; fi
@@ -92,14 +91,12 @@ class Profile(unittest.TestCase):
         for what in ("TOUCH", "RM", "MD", "CMD"):
             self.assertIn(f"{what}_REFUSED", p.stdout, f"{what}: a write to a profile path must fail")
             self.assertNotIn(f"{what}_WROTE", p.stdout)
-        # Four refusals, each because the filesystem is read-only -- not because a path was missing, which
-        # is how the `commands/` case passed before the profile had one.
+        # Four refusals, each because the filesystem is read-only, not because a path was missing.
         self.assertEqual(p.stdout.count("Read-only file system"), 4, p.stdout)
         self.assertIn("SKILL_STILL_THERE", p.stdout, "and the skill is untouched")
         size = int(re.search(r"MD_BYTES=(\d+)", p.stdout).group(1))
         self.assertGreater(size, len("x\n"), "CLAUDE.md was not replaced by `x`")
-        # Still the generated file: the sandbox notes are in it. (The phrase occurs more than once, so
-        # count it rather than matching a literal -- the previous version asserted exactly "1".)
+        # Still the generated file: the sandbox notes are in it (the phrase occurs more than once).
         self.assertGreaterEqual(int(re.search(r"MD_NOTES=(\d+)", p.stdout).group(1)), 1, p.stdout)
 
     def test_the_generated_instructions_lead_with_the_notes_then_the_profile(self):
@@ -194,8 +191,7 @@ class Profile(unittest.TestCase):
     def test_the_session_log_records_the_hash_and_the_commit(self):
         shell("prof1", "true")
         logs = sorted(os.listdir(os.path.join(ENV.data, "logs")))
-        # Name the AGENT too: an OMP session of the same project writes a profile log as well, and it sorts
-        # last -- which is the log the first version of this test read (hash=(none), no OMP load paths yet).
+        # Name the AGENT too: an OMP session of the same project writes a profile log as well, and it sorts last.
         profile_logs = [n for n in logs if n.endswith("-profile.log") and "-claude-prof1-" in n]
         self.assertTrue(profile_logs, logs)
         with open(os.path.join(ENV.data, "logs", profile_logs[-1])) as f:

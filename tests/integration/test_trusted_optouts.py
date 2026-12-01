@@ -1,6 +1,7 @@
-"""The trusted opt-outs (`data_env`, `data_bind`; decisions.md 19 Nov 2026) from inside a real session.
+"""The trusted opt-outs (`data_env`, `data_bind`; see docs/decisions.md, "19 Nov 2026: the trusted opt-outs,
+`data_env` and `data_bind` (Tim)") from inside a real session.
 
-Pinned from the host check of 19 Nov (a scratch project, `--data-env on --data-bind on`, preset python):
+With a scratch project (`--data-env on --data-bind on`, preset python):
   * `.env` is the REAL file, not the `.env.dev` swap; `sub/.env` (an env file deeper in the root) is real too;
   * the other secret masks still hold: `.netrc`, `tls/server.key` and `secrets/` read empty;
   * `./data` is readable and writable, and a file written there reaches the host;

@@ -1,4 +1,4 @@
-"""ab session preview against real podman (Tim, 2 Oct): a dev service of a running session, opened on 127.0.0.1 only.
+"""ab session preview against real podman: a dev service of a running session, opened on 127.0.0.1 only.
 
 One dev-tier session (gate, sockguard, podman service; no agent needed) with a busybox web server created
 through the gate. Checked:
@@ -46,7 +46,7 @@ def setUpModule():
     ENV = harness.Env()
     from tests import ompfake
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     ENV.make_project("pv", preset="python", extra=["--podman", "dev"], secrets_files=False)
     keys = ("AB_CONFIG_DIR", "AB_DATA_DIR", "AB_RUN_DIR")

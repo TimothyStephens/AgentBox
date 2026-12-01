@@ -1,4 +1,5 @@
-"""`ab deploy` against real podman (step 4; docs/design.md "Preview and deploy", decisions.md 17 Nov).
+"""`ab deploy` against real podman (step 4; docs/design.md "Preview and deploy"; see docs/decisions.md,
+"2026-11-17 · `ab deploy`: the shape decided").
 
 A two-service stack (a web server built from a Containerfile, a worker from a public image, one named volume)
 is deployed from a test repo through the whole path: the review, the confirmation on a pty, the per-deploy
@@ -354,7 +355,7 @@ class C_HandRunStacks(unittest.TestCase):
 
 
 class D_ComposeInASubdirectory(unittest.TestCase):
-    """Tim's stacks keep the compose file in deploy/ and build from the root (18 Nov): `deploy_compose`."""
+    """A compose file in deploy/ that builds from the project root (the project's `deploy_compose`) deploys."""
 
     def test_a_compose_file_in_deploy_builds_from_the_root_and_serves(self):
         port = _free_port()

@@ -3,9 +3,10 @@ the test never touches the real one):
 
   * a write to ~/.omp/logs/<f> lands in the per-project state dir, NOT the host ~/.omp/logs;
   * the read-only mounts reject writes: `plugins/` and `marketplaces.json` from the installed tree, and
-    agentbox's own config.yml, which since 12 Nov is an overlay at `~/.omp/agentbox-config.yml`
-    (PI_CONFIG_FILES), not a mount over `agent/config.yml`: that file is per-project state OMP may save to,
-    and a write to it lands in the project's state dir, not in the host seed (decisions.md, 12 Nov);
+    agentbox's own config.yml, an overlay at `~/.omp/agentbox-config.yml` (PI_CONFIG_FILES) rather than a
+    mount over `agent/config.yml`: that file is per-project state OMP may save to, and a write to it lands
+    in the project's state dir, not in the host seed (see docs/decisions.md, "2026-11-12 · OMP's
+    `config.yml` is an overlay (`PI_CONFIG_FILES`), not a mount over `agent/config.yml`");
   * no key material is readable: the session's ~/.omp/agent/models.yml references AB_KEY_<NAME> variables, not
     a literal key, and no key string (the live key value, or a sentinel planted in the host's never-mounted
     models.yml) appears in any file under ~/.omp.
@@ -13,9 +14,8 @@ the test never touches the real one):
 What this does NOT prove, because the adapter does not enforce it (it is an assumption about where OMP keeps
 keys): a key string sitting literally in agent/config.yml or under plugins/ WOULD be mounted read-only and
 readable. check_no_credentials only refuses a hard-linked credential file or a git-URL credential; it does
-not scan config.yml or plugins for secrets. Since 4 Nov config.yml is a file the user writes under
-~/.config/agentbox/omp/ rather than one copied from a host OMP install, so the warning is in the session
-notes ("never put secrets there") and the gap is unchanged. See docs for it.
+not scan config.yml or plugins for secrets. config.yml is a file the user writes under
+~/.config/agentbox/omp/, so the only guard is the session notes' warning ("never put secrets there").
 """
 import os
 import secrets
@@ -32,10 +32,9 @@ IMAGE = "localhost/agentbox-omp:latest"
 RUN = harness.RUN
 LOGMARK = f"OMP-LOGMARK-{RUN}"                       # written to ~/.omp/logs inside the session
 KEYVAL = f"sk-OMP-KEYVAL-{secrets.token_hex(10)}"   # the live provider key value (exported as AB_KEY_STUBAI)
-# A fake key in a decoy OMP home nothing points at. Since 5 Nov no code path reads a host OMP install, so
-# this is a canary rather than a proof -- the proof is tests/unit/test_omp (every mount source is under a
-# directory agentbox owns, and the words are gone from the adapter). Kept because a canary costs nothing
-# and the day someone reaches for ~/.omp again, this says so.
+# A fake key in a decoy OMP home nothing points at. No code path reads a host OMP install, so this is a canary
+# rather than a proof (the proof is tests/unit/test_omp: every mount source is under a directory agentbox
+# owns); it fires if code ever reaches for ~/.omp again.
 HOSTMODELS_SENTINEL = f"OMP-HOSTMODELS-KEYLEAK-{RUN}"
 SEED = """providers:
   stubai:
@@ -54,7 +53,7 @@ def setUpModule():
         raise unittest.SkipTest(f"{IMAGE} missing: run make omp-image")
     ENV = harness.Env()
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     # A keyed models.yml in a decoy OMP home: nothing points at it, and nothing must read it.
     decoy = os.path.join(harness.BASE, "omp-decoy", "agent")
@@ -65,8 +64,8 @@ def setUpModule():
     os.makedirs(os.path.join(ENV.cfg, "omp"), exist_ok=True)
     with open(os.path.join(ENV.cfg, "omp", "models.yml"), "w") as f:
         f.write(SEED)
-    # config.yml is agentbox's own since 4 Nov, and an overlay since 12 Nov. Without this seed there is no
-    # overlay mount and the read-only check below would have nothing to probe.
+    # Without agentbox's own config.yml seed there is no overlay mount, and the read-only check below would
+    # have nothing to probe.
     with open(os.path.join(ENV.cfg, "omp", "config.yml"), "w") as f:
         f.write("# agentbox's own config.yml\n{}\n")
     kdir = os.path.join(ENV.cfg, "keys")
@@ -132,13 +131,12 @@ class OmpIsolation(unittest.TestCase):
         self.assertNotEqual(out.get("OVERLAY_RC"), "0",
                             "agentbox's config.yml overlay must be read-only -- the host's settings win over "
                             "anything a session saves")
-        # The privacy overlay comes first since 20 Nov (93d6907); the config overlay ranks above it.
+        # A later overlay wins, so the config overlay, listed after the privacy overlay, can override it.
         self.assertEqual(out.get("OVERLAY_ENV"), f"{omp.PRIVACY_OVERLAY}:{omp.CONFIG_OVERLAY}",
                          "PI_CONFIG_FILES names both overlays, privacy first")
         self.assertNotEqual(out.get("MARKETPLACES_RC"), "0", "marketplaces.json must be read-only")
-        # agent/config.yml is the project's own state since 12 Nov: OMP saves its settings there (by
-        # write-and-rename, which a bind mount refused with EBUSY). The write must land in the project's
-        # state dir and nowhere near the host seed.
+        # agent/config.yml is the project's own state: OMP saves its settings there by write-and-rename,
+        # which a bind mount would refuse with EBUSY.
         self.assertEqual(out.get("CONFIG_RC"), "0", "agent/config.yml is writable per-project state")
         saved = os.path.join(ENV.data, "projects", "ompiso", "omp", "agent", "config.yml")
         self.assertTrue(os.path.isfile(saved), "the session's config.yml save landed in the project state dir")

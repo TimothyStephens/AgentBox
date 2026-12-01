@@ -1,5 +1,5 @@
-"""A real podman-compose workflow through the real gate (Tim, 2 Oct: the itests passed with hand-built requests
-while real compose failed in the trial).
+"""A real podman-compose workflow through the real gate (hand-built requests can pass where real compose
+fails).
 
 One dev-tier session (OMP image: podman-remote and podman-compose, as the agent has them) runs, in order:
   * `podman-compose build`: a Dockerfile whose RUN does `pip install` through the proxy;
@@ -101,7 +101,7 @@ def setUpModule():
     ENV = harness.Env()
     from tests import ompfake
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     root = ENV.make_project("cw", preset="python", extra=["--podman", "dev"], secrets_files=False)
     for rel, text in FILES.items():
@@ -156,8 +156,8 @@ class ComposeWorkflow(unittest.TestCase):
         failed = [s for s in STEPS if f"{s}=0" not in out]
         self.assertEqual(failed, [], "compose workflow steps that failed")
         self.assertIn("PIP_INSTALL_OK", out, "pip install in a build, through the proxy")
+        # compose runs the short name of the image it built (localhost/<project>_web): the file has no image: line
         self.assertIn("WEB_BY_NAME=compose-web-ok", out, "the built image runs, serving the ./app bind")
-        # trial 2: compose runs the short name of the image it built (localhost/<project>_web); no image: line
         self.assertRegex(out, r"DNS_PODMAN=\d+\.\d+\.\d+\.\d+\n", "podman's DNS answers <name>.dns.podman")
         self.assertIn("CURL_DNS_PODMAN=compose-web-ok", out, "curl reaches web.dns.podman directly")
         self.assertIn("PY_DNS_PODMAN=compose-web-ok", out, "Python's urllib reaches web.dns.podman directly")
@@ -171,7 +171,7 @@ class ComposeWorkflow(unittest.TestCase):
         self.assertRegex(out, r"PODS_AFTER=\s*\n", "compose down removed its pod")
 
     def test_z_nothing_left(self):
-        """Including the pod left on purpose: teardown (what ab session kill runs) removes session pods (trial, 2 Oct)."""
+        """Including the pod left on purpose: teardown (what ab session kill runs) removes session pods."""
         self.assertEqual(harness.leftovers(), [])
 
 

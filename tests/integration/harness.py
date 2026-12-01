@@ -32,17 +32,17 @@ _armed = False
 
 def arm_cleanup():
     """Register cleanup() to run at interpreter exit, once. Called when a run starts creating things (Env(),
-    podman()), not at import: `make test` imports every integration module to prove it imports, and an
-    import-time registration made that unit run call podman at exit (review 16 Nov)."""
+    podman()), not at import: `make test` imports every integration module to prove it imports, and that
+    unit run must not call podman at exit."""
     global _armed
     if not _armed:
         _armed = True
         atexit.register(cleanup)
 
 
-# The host's network facts are the user's, not the repo's (no committed default since 18 Nov): the itests copy
-# them from the user's own agentbox.toml into each run's config, so the LAN and model-server cases probe the
-# real network without its addresses ever being written into the repo.
+# The host's network facts are the user's and have no committed default: the itests copy them from the user's
+# own agentbox.toml into each run's config, so the LAN and model-server cases probe the real network without
+# its addresses ever being written into the repo.
 HOST_KEYS = ("model_host", "model_port", "host_addrs", "lan_targets")
 
 
@@ -181,10 +181,11 @@ def podman(*args, timeout=120):
 
 
 def listing(*args):
-    """A podman listing whose EMPTY result the tests read as a verdict ("nothing left over"), so a failed
-    one must not look like an empty one. `podman network ls --format '{{index .Labels "x"}}'` was rejected
-    by podman 5.7 for a whole build while the code swallowed it (28 Oct); this harness swallowed the same
-    way, so a rejected template here would have made every leftover check pass vacuously."""
+    """A podman listing whose EMPTY result the tests read as a verdict ("nothing left over").
+
+    Raises RuntimeError when podman fails, so a failed listing never looks like an empty one: a template podman
+    rejects (5.7 rejects `{{index .Labels "x"}}` in `network ls`) would otherwise make every leftover check
+    pass vacuously."""
     p = podman(*args)
     if p.returncode != 0:
         raise RuntimeError(f"podman {' '.join(args[:3])} failed ({p.returncode}): "
@@ -249,9 +250,8 @@ def _write(path, text):
 def read_file(path, *args, **kw):
     """A file's contents, with the handle closed. Arguments are forwarded to `open`, so a mode works.
 
-    `open(p).read()` leaves the handle to the garbage collector, which is why `make test` printed dozens of
-    `ResourceWarning: unclosed file` lines. Harmless in itself -- but a test log nobody can skim is how a
-    real finding gets missed, and two have been found by reading these logs.
+    `open(p).read()` leaves the handle to the garbage collector, and each one prints a `ResourceWarning:
+    unclosed file` that buries real findings in the test log.
     """
     with open(path, *args, **kw) as f:
         return f.read()

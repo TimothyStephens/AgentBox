@@ -38,7 +38,7 @@ OBSERVE = ("podman --remote ps -a --format '{{.Names}}'; echo PS_RC=$?; "
            "curl -s --unix-socket /run/agentbox/podman.sock -o /dev/null -w 'STATS=%{http_code}\\n' "
            "'http://d/v5.0.0/containers/WEB/stats?stream=false'; "
            "podman --remote pod ps >/dev/null 2>&1; echo PODPS_RC=$?; "
-           # copying files out of (or into) the live stack: refused (review step 5B, G5)
+           # copying files out of (or into) the live stack: refused
            "curl -s --unix-socket /run/agentbox/podman.sock -o /dev/null -w 'ARCHIVE_GET=%{http_code}\\n' "
            "'http://d/v5.0.0/containers/WEB/archive?path=/etc/hostname'; "
            "curl -s --unix-socket /run/agentbox/podman.sock -X PUT -o /dev/null -w 'ARCHIVE_PUT=%{http_code}\\n' "
@@ -69,7 +69,7 @@ def setUpModule():
         shutil.copytree(harness.FIXTURE, d)
         with open(os.path.join(d, ".env"), "w") as f:
             f.write(f"GREETING=secret-of-{project}\n")
-        # review 1 #1: a value given as `environment:` reaches podman as `-e KEY=VALUE` on the create command
+        # a value given as `environment:` reaches podman as `-e KEY=VALUE` on the create command
         with open(os.path.join(d, "compose.yml")) as f:
             text = f.read()
         text = text.replace("    env_file: .env\n", f"    env_file: .env\n    environment:\n      - LIVE_SECRET=envsecret-of-{project}\n")
@@ -79,7 +79,7 @@ def setUpModule():
         if p.returncode != 0:
             raise AssertionError(f"compose up {project}: {p.stdout}\n{p.stderr}")
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     ENV.make_project("sgobs", extra=["--podman", "observe", "--compose-project", LIVE])
     ENV.make_project("sglogs", extra=["--podman", "observe", "--compose-project", LIVE, "--observe-logs"])
@@ -252,7 +252,7 @@ class Step4(unittest.TestCase):
         host_compose = re.search(r"podman-compose version (\S+)", host).group(1)
         script = ("command -v podman; podman --remote version --format 'CLIENT={{.Client.Version}} "
                   "SERVER={{.Server.Version}}'; podman-compose version 2>/dev/null | grep -i 'podman-compose version'; "
-                  # the trial (2 Oct): agents need an HTTP client and a venv
+                  # agents need an HTTP client and a venv
                   "curl --version >/dev/null && echo CURL_OK; python3 -m venv /tmp/abvenv >/dev/null && echo VENV_OK")
         for agent in ("claude", "omp"):
             p, _sess = run_in_session("sgobs", script, agent=agent)
@@ -266,7 +266,7 @@ class Step4(unittest.TestCase):
             self.assertIn("VENV_OK", p.stdout, f"{agent}: python3 -m venv")
 
     def test_h_live_stack_secrets_do_not_leak(self):
-        """Review 2026-10-01 #1 and #4: the live stack's secrets (env_file and environment:) must not appear in
+        """The live stack's secrets (env_file and environment:) must not appear in
         any observe response, including top with ps arguments and libpod inspect's CreateCommand; another
         project's pod must not be listed."""
         web = names(LIVE)[0]

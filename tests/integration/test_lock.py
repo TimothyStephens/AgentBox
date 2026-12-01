@@ -60,8 +60,7 @@ def run_shell(project, script, timeout=300):
     """`ab session start --shell -- -c <script>`, in one place so the form cannot drift.
 
     `--shell` is the point: without it the passthrough goes to `claude` itself, which then tries to
-    authenticate with the harness's fake token and dies with a 401 -- which is what three of these tests
-    did on their first real run."""
+    authenticate with the harness's fake token and dies with a 401."""
     return ENV.ab("session", "start", "claude", project, "--shell", "--no-tty", "--",
                   "-c", script, timeout=timeout)
 

@@ -1,4 +1,5 @@
-"""Critical (5 Oct, masked-paths spec 6.2) and its independent audit (docs/reviews/2026-10-05-covers.md): the
+"""The masked-paths spec 6.2 and its independent audit (docs/reviews/2026-10-05-covers.md, whose case ids the
+H and N labels below are): the
 agent's in-container masks and read-only covers are absent in a container it starts through the gate, so the
 gate refuses any bind that reaches a covered path. Run from inside a session, through the gate, as the agent
 would: the spec's 5.2 bypass test plus the audit's cases.
@@ -35,7 +36,7 @@ def setUpModule():
     ENV = harness.Env()
     from tests import ompfake
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     RO = os.path.join(ENV.projects, "covro")
     harness._write(os.path.join(RO, "data.txt"), "read-only grant\n")

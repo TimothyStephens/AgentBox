@@ -1,4 +1,4 @@
-"""Review finding #1: does Claude Code persist its token once it has authenticated?
+"""Claude Code does not persist its token once it has authenticated.
 
 The fake token never authenticates against the real API, so the normal suite only proves the token stays
 out of what the launcher writes. Here a stub Anthropic API (node, inside the agent container, on

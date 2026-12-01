@@ -15,7 +15,8 @@ live stack). Checked, in the OMP image (it has the podman client, the compose to
   * selftest passes for both projects;
   * afterwards no container, pod, volume or network the sessions made is left (test_zz checks each kind by the
     run's label, plus no new unlabelled volume), and no gate or podman service process. Images the sessions
-    built are kept on purpose (decision 3, 1 Oct: `ab session gc` ages them out); test_zz checks they are only the
+    built are kept on purpose (`ab session gc` ages them out; see docs/decisions.md, "2026-10-01 · Session-built
+images (Tim's decision 3)"); test_zz checks they are only the
     ones these tests built (or a session build a rebuild left untagged), and the module teardown removes them.
 """
 import json
@@ -51,7 +52,7 @@ def setUpModule():
             raise unittest.SkipTest(f"{img} not present")
     ENV = harness.Env()
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     for name, preset, extra in (("dv", "python", ["--podman", "dev"]), ("dvp", "pods", [])):
         root = ENV.make_project(name, preset=preset, extra=extra)
@@ -163,9 +164,10 @@ class Step5(unittest.TestCase):
         self.assertIn("EXEC_OK", out)
         self.assertIn("BUILD_LAN_BLOCKED", out)
         self.assertIn("BUILD_DIRECT_BLOCKED", out)
-        # by the proxy's IP: a build's own resolv.conf cannot resolve the proxy's container name (trial, 2 Oct)
+        # by the proxy's IP: a build's own resolv.conf cannot resolve the proxy's container name
         self.assertRegex(out, r"BUILD_PROXY=http://\d+\.\d+\.\d+\.\d+:3128\n")
-        # decision 1 Oct: no_proxy holds the names already on the session network, so services reach each other
+        # no_proxy holds the names already on the session network, so services reach each other. See
+        # docs/decisions.md, "2026-10-01 · `no_proxy` in dev containers (Tim's decision 2)".
         self.assertRegex(out, r"WORKER_NOPROXY=localhost,127\.0\.0\.1,10\.\S*\bweb\b")
         self.assertNotRegex(out, r"WORKER_NOPROXY=.*(-proxy|-holder)", "only the dev stack's names")
         # busybox wget ignores no_proxy (curl, Python and Go honour it); the direct path itself must work
@@ -246,7 +248,8 @@ podman ps -a --format '{{{{.Names}}}}' | grep -v '^$' > /tmp/ps.txt; echo "PS $(
         for l in self_lines:
             self.assertNotRegex(l, r"^\S+ 0 ", f"allowed: {l}")
         self.assertIn("RAWEXEC 403", out)
-        # found 1 Oct: podman matches JSON field names case-insensitively ("PortMappings" published a port)
+        # podman matches JSON field names case-insensitively, so "PortMappings" would publish a port. See
+        # docs/decisions.md, "2026-10-01 · The gate checks field spellings and what podman stored (builder's finding)".
         case_lines = [l for l in out.splitlines() if l.startswith("CASE ")]
         self.assertEqual(len(case_lines), 4, case_lines)
         for l in case_lines:
@@ -262,8 +265,8 @@ podman ps -a --format '{{{{.Names}}}}' | grep -v '^$' > /tmp/ps.txt; echo "PS $(
     def test_d_build_ignores_a_client_namespace(self):
         """The podman client forwards any namespace path it is given; the gate must overwrite it. The tag is
         unique per run (abt-<run>-nsx) and labelled by the gate, so teardown removes it and a stale image from
-        a prior run never collides with this one (a fixed `abt-nsx` tag did: the gate refused the second run's
-        build because an image it had not built already held the name)."""
+        a prior run never collides with this one (with a fixed tag, the gate refuses the second run's build: an
+        image it did not build already holds the name)."""
         root = os.path.join(ENV.projects, "dv")
         tag = f"abt-{harness.RUN}-nsx"
         script = (f"cd {root}; tar -cf /tmp/ctx.tar Containerfile; "

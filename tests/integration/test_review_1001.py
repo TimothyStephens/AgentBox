@@ -1,4 +1,4 @@
-"""Review 2026-10-01 #2: approvals stay on in lockdown, for Claude and OMP, whatever the repo says.
+"""Approvals stay on in lockdown, for Claude and OMP, whatever the repo says.
 
 A stub model (inside the sandbox, on 127.0.0.1) answers the first request with a shell tool call that creates
 a marker file in the project. With approvals off (python preset) the marker must appear, which proves the
@@ -98,7 +98,7 @@ def setUpModule():
     global ENV
     ENV = harness.Env()
     # The installed plugin tree, where `ab profile install omp` puts it: there is no
-    # setting to point anywhere else, and nothing reads the host's ~/.omp (5 Nov).
+    # setting to point anywhere else, and nothing reads the host's ~/.omp.
     tree = ompfake.build(ENV.cfg)
     os.makedirs(os.path.join(ENV.cfg, "omp"), exist_ok=True)
     with open(os.path.join(ENV.cfg, "omp", "models.yml"), "w") as f:
@@ -194,8 +194,9 @@ class Approvals(unittest.TestCase):
         self.assertFalse(ran, "lockdown: the bash call ran without approval")
 
     def test_omp_repo_code_does_not_run_in_lockdown(self):
-        """Decision 1 Oct: lockdown OMP runs with --no-extensions and project MCP config off, so code shipped
-        in the repo does not run unasked. The approvals-off control shows which places really run code."""
+        """Lockdown OMP runs with --no-extensions and project MCP config off, so code shipped in the repo does
+        not run unasked (see docs/decisions.md, "2026-10-01 · OMP repo code in lockdown (Tim's decision 1)").
+        The approvals-off control shows which places really run code."""
         args = {"aoff": "--approval-mode=yolo", "alock": "--approval-mode=always-ask --no-extensions "
                 "--config=$HOME/.omp/agentbox-lockdown.yml"}
         seen = {}

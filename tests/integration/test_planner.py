@@ -1,4 +1,4 @@
-"""A read-only project root (`code = ro`, the `planner` preset; docs/readonly-root-proposal.md, decided 18 Nov 2026),
+"""A read-only project root (`code = ro`, the `planner` preset; docs/readonly-root-proposal.md),
 on real podman: what only the host can show -- the mount layering (masks and the swap over a read-only bind),
 the agent's shell starting with a read-only working directory, and writes going to the data_rw grant outside the
 root and nowhere else."""

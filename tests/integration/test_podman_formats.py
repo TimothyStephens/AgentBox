@@ -3,12 +3,12 @@
 `tests/manual/podman_formats.sh` is the only thing that can check this class for real: a `--format`
 template is a per-subcommand contract with podman's internals (`index .Labels` is fine on `image inspect`
 and refused on `network ls`), and the fake podman can only refuse the templates someone already knew to
-teach it. That script used to run when somebody remembered -- which is how
-`network ls --format '{{.Name}} {{index .Labels "agentbox.session"}}'` lived in the code for a whole build:
-podman 5.7 rejected it, the call was swallowed, and network-based session detection had never worked.
+teach it. A rejected template whose error is swallowed fails silently (podman 5.7 rejects
+`network ls --format '{{.Name}} {{index .Labels "agentbox.session"}}'`), so the script runs on every itest. See
+docs/decisions.md, "5 November 2026 -- the `--format` contract check runs under `make itest`".
 
-Run by hand the script inspects whatever the host happens to have, so on an idle machine it skipped the
-inspect checks and asserted almost nothing. Here it is given **this run's own objects** -- an abt-<run>
+Run by hand the script inspects whatever the host happens to have, so on an idle machine it skips the
+inspect checks and asserts almost nothing. Here it is given **this run's own objects** -- an abt-<run>
 network, a container attached to it, and an image reference -- so every check has a target, and a SKIP is
 a failure rather than a shrug.
 

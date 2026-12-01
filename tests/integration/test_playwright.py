@@ -1,4 +1,5 @@
-"""Opt-in Playwright, proved in a real session (decisions.md, 19 Nov).
+"""Opt-in Playwright, proved in a real session (see docs/decisions.md, "19 Nov 2026: Playwright in agentbox-base,
+opt-in; `python` in every image").
 
 Skips unless an agent image carries Playwright (`agentbox.playwright` label not `none`): it is opt-in, so its
 absence is a choice, not a failure. To run it on the host:
@@ -8,7 +9,7 @@ absence is a choice, not a failure. To run it on the host:
 
 In a session with the session's full hardening (read-only root, every capability dropped, no-new-privileges,
 the session's small /dev/shm, $HOME an empty tmpfs) and the proxy variables set:
-  * `python` is a command (python-is-python3, in the base since 19 Nov);
+  * `python` is a command (python-is-python3, in the base);
   * PLAYWRIGHT_BROWSERS_PATH points at the image's read-only browser directory;
   * Python Playwright launches its headless Chromium with its defaults, loads a page from a server the session
     itself started on 127.0.0.1 (so loopback is not sent to the proxy), and reads the page's title;

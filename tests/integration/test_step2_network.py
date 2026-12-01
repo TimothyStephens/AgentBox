@@ -56,8 +56,8 @@ class Step2(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, text)
 
     def test_reused_session_names_keep_separate_logs(self):
-        """claude-live, 30 Sep: two sessions in a row reuse one name; the second session's proxy log was
-        appended to the first one's file and looked empty to the live test."""
+        """Two sessions in a row that reuse one name get separate proxy logs: the second must not append to the
+        first one's file, where the live test would read it as empty."""
         logs = os.path.join(ENV.data, "logs")
         before = set(os.listdir(logs)) if os.path.isdir(logs) else set()
         for _ in range(2):

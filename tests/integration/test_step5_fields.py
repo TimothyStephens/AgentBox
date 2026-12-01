@@ -1,4 +1,4 @@
-"""Step 5 audit, mounts and privilege (replaces the A2/A3 reviews that did not finish): one case per field a
+"""Step 5 audit, mounts and privilege: one case per field a
 container create, pod create, build, volume create or network create can carry in those areas, sent through
 the real gate (gate -> dev sockguard -> podman service) of one dev-tier session.
 
@@ -392,7 +392,8 @@ def setUpModule():
         raise unittest.SkipTest(f"{IMG} not present")
     ENV = harness.Env()
     # a cover-free read-write grant: the project root itself contains covers (.git, .env, secrets/) and so
-    # cannot be bound whole (crit 5 Oct); this grant can, and a sub-path of it becomes a grant-volume SubPath
+    # cannot be bound whole (see docs/decisions.md, "2026-10-05 · Covers are enforced at the gate, not only in
+    # the agent's mount namespace (critical)"); this grant can, and a sub-path of it becomes a grant-volume SubPath
     clean = os.path.join(ENV.projects, "fxdata")
     os.makedirs(os.path.join(clean, "sub"), exist_ok=True)
     root = ENV.make_project("fx", preset="python", extra=["--podman", "dev", "--data-rw", clean])
@@ -584,7 +585,7 @@ class Fields(unittest.TestCase):
                 "volume": g.volume_violations, "network": g.net_violations}[kind](doc)
 
     def assert_refused(self, st, body, what):
-        # 403, or 404 for an object that is not this session's (review of 785ee15, L1: it must look missing)
+        # 403, or 404 for an object that is not this session's: another session's object must look missing
         self.assertIn(st, (403, 404), f"{what}: {st} {body[:300]}")
         self.assertIn("agentbox gate", body, f"{what}: refused by the gate itself")
 

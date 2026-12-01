@@ -65,7 +65,7 @@ class Step1(unittest.TestCase):
         self.assertNotIn(FAKE_TOKEN, p.stdout + p.stderr)
 
     def test_dev_shm_is_a_small_writable_noexec_tmpfs(self):
-        """30 Nov 2026: /dev/shm was read-only, so Python's multiprocessing failed in every session."""
+        """/dev/shm is writable, so Python's multiprocessing (Lock, Queue) works in a session."""
         p = ENV.ab("session", "start", "claude", "p2", "--shell", "--no-tty", "--",
                    "-c", "python3 -I -c 'import multiprocessing as m; m.Lock(); q=m.Queue(); q.put(1); "
                          "print(\"MP_OK\", q.get())'; grep ' /dev/shm ' /proc/mounts", timeout=300)
@@ -153,9 +153,8 @@ class Step1(unittest.TestCase):
         self.assertIn("ceiling", loosen.stderr)
 
     def test_project_show(self):
-        """The key, its value and where it came from are the contract; the column widths are not.
-        `ab project show` renders from the settings table (projectkeys.KEYS) now, so the columns are wider
-        than they were, and a literal-spacing assertion only pinned the formatting."""
+        """The key, its value and where it came from are the contract; the column widths (set by the settings
+        table, projectkeys.KEYS) are not, so the spacing is not pinned."""
         out = ENV.ab("project", "show", "p1", check=True).stdout
         self.assertRegex(out, r"egress\s+packages\s+from preset python")
 
