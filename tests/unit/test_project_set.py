@@ -1,5 +1,5 @@
-"""`ab project set`: change a registered project in place, instead of `ab project rm` + `ab project add`
-(F5/F9). It uses the same shared flag definitions as `ab project init`/`ab project add`, re-runs the same validation
+"""`ab project set`: change a registered project in place, instead of `ab project rm` + `ab project add`.
+It uses the same shared flag definitions as `ab project init`/`ab project add`, re-runs the same validation
 (preset/lockdown ceiling, build_memory, grantcheck, history secrets), and refuses while a session for the
 project is live. `--unset KEY` returns a setting to its preset value; `--clear-<list>` empties a list one.
 """
@@ -12,7 +12,7 @@ from agentbox.errors import AgentboxError
 from .helpers import SettingsCase, read_file
 
 # What `podman ps --format json` reports for a running container of p1. The liveness guard reads the
-# project from the container label, so no session.json is needed to make a session "live" (audit F2).
+# project from the container label, so no session.json is needed to make a session "live".
 ALIVE = json.dumps([{"Names": ["ab-claude-p1-1-agent"], "State": "running",
                      "Labels": {"agentbox.project": "p1", "agentbox.session": "ab-claude-p1-1",
                                 "agentbox.role": "agent", "agentbox-test": "1"}}])
@@ -74,7 +74,7 @@ class SetTest(SetBase):
         self.assertEqual(self.eff("egress"), ("open", "project"), "project-sourced, not a live preset ref")
 
     def test_switching_preset_clears_the_stale_open_override(self):
-        """F2 end to end: the open egress `research` wrote must not outlive it."""
+        """End to end: the open egress `research` wrote must not outlive it."""
         self.assertEqual(self.rc("project", "set", "p1", "--preset", "research"), 0)
         self.assertEqual(self.rc("project", "set", "p1", "--preset", "analysis-offline"), 0)
         self.assertNotIn("egress", self.entry())
@@ -101,10 +101,10 @@ class SetTest(SetBase):
         self.assertNotIn("observe_logs", e)
         self.assertEqual(self.eff("egress")[0], "locked")
 
-    # --- F7: a preset change reports what it replaced, and whether that loosened it ---
+    # --- a preset change reports what it replaced, and whether that loosened it ---
 
     def test_a_preset_change_that_loosens_says_so(self):
-        """F7: "cleared: egress" did not say that the project had just gone from locked to open."""
+        """"cleared: egress" alone would not say that the project had just gone from locked to open."""
         self.project("p1", preset="script", egress="locked")
         code, out = self.rc_out("project", "set", "p1", "--preset", "research")
         self.assertEqual(code, 0)
@@ -132,12 +132,12 @@ class SetTest(SetBase):
         self.assertIn("observe_logs: true → false", out)
         self.assertIn("tightened", out)
 
-    # --- F1: open egress is written only when an open preset is NEWLY chosen ---
+    # --- open egress is written only when an open preset is NEWLY chosen ---
 
     def test_an_unrelated_set_never_writes_egress(self):
-        """F1: materialising the open default ran on every edit, so `ab project set p1 --build-memory 4g`
-        on a hand-written research entry silently opened the project's egress. Only newly choosing an open
-        preset may write it."""
+        """Materialising the open default on every edit would let `ab project set p1 --build-memory 4g` on a
+        hand-written research entry silently open the project's egress. Only newly choosing an open preset
+        may write it."""
         self.project("p1", preset="research")                 # hand-written: no egress key of its own
         self.assertEqual(self.rc("project", "set", "p1", "--build-memory", "4g"), 0)
         self.assertNotIn("egress", self.entry(), "an unrelated set must not write egress")
@@ -158,7 +158,7 @@ class SetTest(SetBase):
             self.assertEqual(self.rc("project", cmd, "p1"), 0, cmd)
             self.assertNotIn("egress", self.entry(), cmd)
 
-    # --- F9: --unset and --clear-<list> ---
+    # --- --unset and --clear-<list> ---
 
     def test_unset_returns_a_key_to_its_preset_value(self):
         self.assertEqual(self.rc("project", "set", "p1", "--egress", "locked"), 0)
@@ -167,8 +167,8 @@ class SetTest(SetBase):
         self.assertEqual(self.eff("egress"), ("packages", "preset python"))
 
     def test_unset_on_an_absent_key_says_nothing_changed(self):
-        """F10: it used to report "unset (back to the preset): egress" whether or not the project had an
-        egress override, so the output claimed a change that never happened."""
+        """It must not report "unset (back to the preset): egress" when the project had no egress override:
+        that claims a change that never happened."""
         code, out = self.rc_out("project", "set", "p1", "--unset", "egress")
         self.assertEqual(code, 0)
         self.assertIn("nothing to unset", out)
@@ -216,11 +216,11 @@ class SetTest(SetBase):
         for key in ("data_ro", "data_rw", "extra_domains", "dev_images"):
             self.assertNotIn(key, e, key)
 
-    # --- F11: the WHOLE entry is validated before saving, and a failed set writes nothing ---
+    # --- the WHOLE entry is validated before saving, and a failed set writes nothing ---
 
     def test_an_unknown_stored_key_is_refused_where_it_is_written(self):
-        """F11: `set` validated only what the command touched, so an unknown key (a typo in a hand edit)
-        survived the save and only exploded at the next `ab session start`."""
+        """Not only what the command touched is validated: an unknown key (a typo in a hand edit) must not
+        survive the save and only explode at the next `ab session start`."""
         reg = registry.load(self.settings.registry_path)
         reg["p1"]["egres"] = "open"                       # typo
         registry.save(self.settings.registry_path, reg)
@@ -273,7 +273,7 @@ class SetTest(SetBase):
 
     def test_reruns_grantcheck_and_refuses_on_a_new_finding(self):
         """An edit that GRANTS something new is refused while the grant holds an unacknowledged finding.
-        (An edit that grants nothing new is not: see AcknowledgementsOnSet, audit F-5.)"""
+        (An edit that grants nothing new is not: see AcknowledgementsOnSet.)"""
         with open(os.path.join(self.root, "data.db"), "wb") as f:
             f.write(b"x" * (2 << 20))
         self.assertEqual(self.rc("project", "set", "p1", "--podman", "dev"), 2)
@@ -284,8 +284,8 @@ class SetTest(SetBase):
         self.assertIn("grant_exposure_accepted", self.entry())
 
     def test_a_read_only_data_grant_warns_but_does_not_block(self):
-        """F4: read-only data grants stay allowed -- they are what analysis-offline and operate are for --
-        but what they hold is now reported instead of invisible."""
+        """Read-only data grants stay allowed -- they are what analysis-offline and operate are for -- but
+        what they hold is reported instead of invisible."""
         ro = self.mkdir("rodata")
         with open(os.path.join(ro, "customers.db"), "wb") as f:
             f.write(b"x" * (2 << 20))
@@ -325,7 +325,7 @@ class SetTest(SetBase):
 class PodmanTierKeepsLive(SetBase):
     """`--podman TIER` sets the tier component only. The preset's `live` component (build and operate both
     say `live = "observe"`) is a separate capability (design.md: a capability set, not a ladder) and stays
-    unless the project says otherwise; it used to be dropped silently (item 46)."""
+    unless the project says otherwise, not dropped silently."""
 
     def test_set_tier_on_a_preset_with_live_keeps_live(self):
         self.project("p2", preset="build")
@@ -352,7 +352,7 @@ class PodmanTierKeepsLive(SetBase):
         self.assertEqual(self.entry("p5")["podman"], {"tier": "none"}, "script has no live component")
 
     def test_none_clears_live_too(self):
-        """`none` reads as "no podman access"; keeping live = observe made it untrue (review 16 Nov)."""
+        """`none` reads as "no podman access"; keeping live = observe would make it untrue."""
         from agentbox.project import podman_access
         for name, preset in (("p6", "build"), ("p7", "operate")):
             self.project(name, preset=preset)
@@ -374,9 +374,9 @@ class PodmanTierKeepsLive(SetBase):
 
 
 class LooseningIsAnnounced(SetBase):
-    """F-8: `security` was a column nothing read. One of the things it decides now is this: an edit that
-    grants a security-relevant setting more than the project had says so, where you can see it. An edit to a
-    setting that is not security-relevant (build_memory) says nothing."""
+    """One of the things the `security` column decides: an edit that grants a security-relevant setting more
+    than the project had says so, where you can see it. An edit to a setting that is not security-relevant
+    (build_memory) says nothing."""
 
     def test_a_loosening_edit_says_what_it_granted(self):
         code, out = self.rc_out("project", "set", "p1", "--egress", "open")
@@ -399,9 +399,9 @@ class LooseningIsAnnounced(SetBase):
 
 
 class AcknowledgementsOnSet(SetBase):
-    """F-5: `set` re-ran the grant scan but ignored what had already been accepted, so EVERY edit to a
-    project with an accepted exposure demanded --i-understand-grant-exposure again -- including
-    `--egress locked`, which only makes the project safer. Now:
+    """`set` re-runs the grant scan but honours what has already been accepted, so not EVERY edit to a
+    project with an accepted exposure demands --i-understand-grant-exposure again -- least of all
+    `--egress locked`, which only makes the project safer:
 
       * the findings still match the acceptance    -> the edit proceeds, no flag;
       * they changed and the edit loosens nothing  -> it still proceeds, with the change reported;
@@ -409,7 +409,7 @@ class AcknowledgementsOnSet(SetBase):
       * --i-understand-grant-exposure              -> re-accepts, printing what is NEWLY accepted.
 
     A tightening is never blocked: making a project safer must never be gated on an acknowledgement. The
-    session's own check is unchanged, so an unacknowledged exposure still refuses to RUN.
+    session's own check still applies, so an unacknowledged exposure still refuses to RUN.
     """
 
     def setUp(self):
@@ -488,7 +488,7 @@ class AcknowledgementsOnSet(SetBase):
     # --- a tightening is never blocked ---
 
     def test_tightening_egress_works_with_an_unacknowledged_exposure(self):
-        """The whole point of F-5: `--egress locked` makes the project safer, so nothing may gate it."""
+        """`--egress locked` makes the project safer, so nothing may gate it."""
         code, text = self.err("project", "set", "p1", "--egress", "locked")
         self.assertEqual(code, 0, text)
         self.assertEqual(self.entry()["egress"], "locked")
@@ -550,10 +550,9 @@ def _ns(**kw):
 
 
 class SwapFromTheCommandLine(SetBase):
-    """F-12: `swap` is security-relevant (it decides which file the agent sees in place of a masked one) and
-    was hand-edit-only -- while `projects.toml`'s own header says not to hand-edit it, and `--unset swap`
-    existed to remove a key no command could set. It has a flag now, and a custom swap MERGES with the
-    default `.env` -> `.env.dev` instead of silently replacing it."""
+    """`swap` is security-relevant (it decides which file the agent sees in place of a masked one), and
+    `projects.toml`'s own header says not to hand-edit it, so it has a flag (`--unset swap` removes it). A
+    custom swap MERGES with the default `.env` -> `.env.dev` instead of silently replacing it."""
 
     def test_the_flag_stores_a_mapping(self):
         self.write("projects/p1/.env.dev", "X=1\n")
@@ -574,7 +573,7 @@ class SwapFromTheCommandLine(SetBase):
         self.assertNotIn("swap", self.entry())
 
     def test_the_flag_cannot_expose_a_secret(self):
-        """The F6 rules apply wherever a swap comes from: the stand-in may not be a masked name, and the
+        """The swap rules apply wherever a swap comes from: the stand-in may not be a masked name, and the
         destination must be one."""
         for bad in ("notes.txt=.env", ".env=other.pem", "app.py=app.dev.py"):
             with self.subTest(bad=bad):
@@ -599,8 +598,8 @@ class SwapFromTheCommandLine(SetBase):
         self.assertNotIn("swap", self.entry())
 
     def test_a_custom_swap_merges_with_the_default(self):
-        """It used to REPLACE it, so adding a `.env.local` mapping silently stopped `.env.dev` standing in
-        for `.env` -- the one mapping `ab project init` builds every project around."""
+        """It must not REPLACE it: adding a `.env.local` mapping must not silently stop `.env.dev` standing
+        in for `.env` -- the one mapping `ab project init` builds every project around."""
         self.rc("project", "set", "p1", "--swap", ".env.local=.env.dev")
         self.assertEqual(session.load_project(self.settings, "p1").swap,
                          {".env": ".env.dev", ".env.local": ".env.dev"})
@@ -626,7 +625,8 @@ class SwapFromTheCommandLine(SetBase):
 
 
 class MaskFromTheCommandLine(SetBase):
-    """`--mask` stores the project's own masks (decisions.md, 10 Nov): names and root-relative paths only."""
+    """`--mask` stores the project's own masks: names and root-relative paths only. See docs/decisions.md,
+    "2026-11-10 · The `mask` setting: a project's own masks, on top of the secret names"."""
 
     def test_the_flag_stores_names_and_paths(self):
         code, out = self.rc_out("project", "set", "p1", "--mask", "data", "--mask", "./deploy/state/")

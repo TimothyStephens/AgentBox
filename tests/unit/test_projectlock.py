@@ -1,14 +1,13 @@
 """One live session per project (`agentbox/projectlock.py`, `session.take_project_lock`).
 
-Two sessions of one project shared its agent state with no locking -- Claude's `.claude.json` and settings,
-OMP's `agent/`, the inbox, all last-writer-wins. `ab session start` used to warn about it. The lock makes it
-impossible instead, and the warning is gone.
+Two sessions of one project would share its agent state with no locking -- Claude's `.claude.json` and
+settings, OMP's `agent/`, the inbox, all last-writer-wins -- so a second session is refused, not warned about.
 
 The hard part is not taking the lock, it is deciding that a holder is gone. SIGKILL leaves the file behind,
-so a stale lock has to be reapable -- but "nothing is running" has been answered wrongly three times in
-this project's audits (F3, F2, F-1), always by treating a signal it could not read as "nothing there". So:
-the pid is checked with its start time, a live launcher is never overruled, and an unreadable podman stops
-the whole operation rather than freeing a lock on a guess.
+so a stale lock has to be reapable -- but a signal that cannot be read must not count as "nothing there".
+So: the pid is checked with its start time, a live launcher is never overruled, and an unreadable podman
+stops the whole operation rather than freeing a lock on a guess. See docs/decisions.md, "2026-10-29 (later
+still) — One live session per project".
 """
 import json
 import os
@@ -30,8 +29,7 @@ def ps_json(session_id, project="p1", state="running", role="agent"):
     """One container of a session, as `podman ps --format json` reports it.
 
     The AGENT container is named after the session itself; only the sidecars take a suffix
-    (`<session>-proxy`). Checked against real podman, 29 Oct: an itest that looked for a `-agent` name
-    found nothing."""
+    (`<session>-proxy`), as real podman names them: there is no `-agent` name."""
     name = session_id if role == "agent" else f"{session_id}-{role}"
     return json.dumps([{"Names": [name], "State": state,
                         "Labels": {"agentbox.project": project, "agentbox.session": session_id,
@@ -115,7 +113,7 @@ class HolderIsGone(SettingsCase):
         self.assertIn("launcher", why)
 
     def test_a_live_launcher_with_no_containers_is_still_not_gone(self):
-        """A session in prepare() looks exactly like this. Reaping it is the F-1 bug."""
+        """A session in prepare() looks exactly like this, so it must not be reaped."""
         self.ps("[]")
         me = {"pid": os.getpid(), "pid_start": session._start_time(os.getpid()),
               "session": "ab-claude-p1-1"}
@@ -360,7 +358,7 @@ class Attach(SettingsCase):
 
     def test_it_takes_a_project_name_or_a_session_id(self):
         """A user names the project; the id `ab session ls` prints works too, as it does for kill and
-        preview (10 Nov: every session verb resolves the same way)."""
+        preview: every session verb resolves the same way."""
         self.running()
         self.assertEqual(self.ab("session", "attach", "p1")[0], 0)
         code, out = self.ab("session", "attach", "ab-claude-p1-1")
@@ -461,7 +459,7 @@ if __name__ == "__main__":
 
 
 class ForceReleaseIsConditional(SettingsCase):
-    """Item 16: clearing a stale lock is a check-then-act. The act re-checks the holder it was judged on."""
+    """Clearing a stale lock is a check-then-act. The act re-checks the holder it was judged on."""
 
     def setUp(self):
         super().setUp()
@@ -487,7 +485,7 @@ class ForceReleaseIsConditional(SettingsCase):
 
 
 class TakingIsSerialised(SettingsCase):
-    """Item 16: take_project_lock's judge-clear-take runs under a flock, so a second launcher waits."""
+    """take_project_lock's judge-clear-take runs under a flock, so a second launcher waits."""
 
     def setUp(self):
         super().setUp()

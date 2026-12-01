@@ -1,6 +1,8 @@
-"""Reviewer projects (agentbox/review.py; decisions.md 11 Nov 2026): a separate clone of the builder, synced on
-the host by `ab project sync`. Real git, no podman. Both trees are agent-written, so the sync's defences are
-tested as much as its happy path: no hooks, no symlinks followed either way, no overwriting tracked changes."""
+"""Reviewer projects (agentbox/review.py): a separate clone of the builder, synced on the host by `ab project
+sync`. Real git, no podman. Both trees are agent-written, so the sync's defences are
+tested as much as its happy path: no hooks, no symlinks followed either way, no overwriting tracked changes.
+See docs/decisions.md, "2026-11-11 · Reviewer projects are separate clones, synced on the host (`--reviews`,
+`ab project sync`)"."""
 import os
 import subprocess
 
@@ -74,8 +76,8 @@ class Add(ReviewerCase):
         self.assertNotIn("build-review", registry.load(self.settings.registry_path))
 
     def test_a_failure_after_registration_keeps_the_registered_clone(self):
-        """21 Nov review #21: the cleanup's `except` also wrapped the steps after the save, so a failure
-        there (Ctrl-C, say) deleted a registered reviewer's root."""
+        """The cleanup of a failed add covers only the steps before the registry save: a failure after it
+        (Ctrl-C, say) must not delete a registered reviewer's root."""
         from unittest import mock
         from agentbox import layout
         from agentbox.errors import AgentboxError

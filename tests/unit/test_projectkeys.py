@@ -1,10 +1,9 @@
 """The project settings table (`agentbox/projectkeys.py`): one row per registry key, every property of that
 key decided in one place.
 
-Five audit findings (F4, F6, F8, F10, F11) were all the same shape: a key missing from one of five
-hand-maintained lists (cli.SECURITY_OVERRIDES, cli.UNSETTABLE, registry.PROJECT_KEYS, the display gating in
-_print_effective, the ceiling's looseness orders). These tests pin that the lists are now *derived*, and that
-a new key cannot be added without answering every column.
+The per-key lists (cli.SECURITY_OVERRIDES, cli.UNSETTABLE, registry.PROJECT_KEYS, the display gating in
+_print_effective, the ceiling's looseness orders) are *derived* from the table, so a key cannot be missing
+from one of them, and a new key cannot be added without answering every column.
 """
 import unittest
 
@@ -77,8 +76,8 @@ class DerivedViews(unittest.TestCase):
         self.assertEqual(set(cli.SETTING_FLAGS), {k.name for k in projectkeys.KEYS if k.flags})
 
     def test_compose_project_and_dev_images_are_security_relevant_and_cleared(self):
-        """F4: both were missing from SECURITY_OVERRIDES, so a preset change left a waived live-stack
-        ownership check and an extra image allowlist in place."""
+        """Both are security overrides, so a preset change does not leave a waived live-stack ownership check
+        or an extra image allowlist in place."""
         for name in ("compose_project", "dev_images"):
             key = projectkeys.BY_NAME[name]
             self.assertTrue(key.security, name)
@@ -102,7 +101,7 @@ class Looseness(unittest.TestCase):
         self.assertFalse(projectkeys.is_looser("observe_logs", False, True))
 
     def test_podman_is_a_capability_set_not_a_ladder(self):
-        """F-3: `none < observe < dev < exec` made a ceiling of `{tier = "dev"}` ALLOW an override of
+        """A ladder `none < observe < dev < exec` would let a ceiling of `{tier = "dev"}` ALLOW an override of
         `{tier = "observe"}` -- but observe reads the LIVE host stack while dev runs the project's own
         sandboxed one. Different capabilities, not degrees, so looser is "not a subset"."""
         caps = projectkeys.podman_capabilities
@@ -171,7 +170,7 @@ if __name__ == "__main__":
 
 
 class SwapNeverExposesASecret(unittest.TestCase):
-    """F6: `swap` maps a masked destination to the dev stand-in mounted in its place. Two rules keep it from
+    """`swap` maps a masked destination to the dev stand-in mounted in its place. Two rules keep it from
     becoming a way to READ a secret: the stand-in may not itself be a masked name, and the destination must
     be one."""
 
@@ -184,7 +183,7 @@ class SwapNeverExposesASecret(unittest.TestCase):
         self.check({".env": ".env.dev"})
 
     def test_a_masked_name_as_the_stand_in_is_refused(self):
-        """`swap = {"notes.txt" = ".env"}` mounted the REAL .env at an unmasked path, in plain sight, while
+        """`swap = {"notes.txt" = ".env"}` would mount the REAL .env at an unmasked path, in plain sight, while
         the mask dutifully covered the original."""
         for bad in ({"notes.txt": ".env"}, {".env": "other.pem"}, {".env": "id.key"},
                     {".env": ".env.prod"}, {".env.local": ".env"}):
@@ -198,7 +197,7 @@ class SwapNeverExposesASecret(unittest.TestCase):
                 self.check(bad)
 
     def test_the_refusal_names_every_masked_name(self):
-        """The message once listed four names by hand and went stale when the mask list widened."""
+        """The message is built from the mask list, so it cannot go stale when the list widens."""
         from agentbox import mounts
         with self.assertRaises(AgentboxError) as cm:
             self.check({"notes.txt": ".env.dev"})
@@ -218,8 +217,8 @@ class SwapNeverExposesASecret(unittest.TestCase):
 
 
 class DevImagesCannotNameAgentboxsOwn(unittest.TestCase):
-    """F-9: `dev_images` patterns are matched against an image's RepoTags in the gate, so a broad pattern --
-    `--dev-image '*'`, `--dev-image 'localhost/*'` -- let the dev tier run agentbox's OWN images, which are
+    """`dev_images` patterns are matched against an image's RepoTags in the gate, so a broad pattern --
+    `--dev-image '*'`, `--dev-image 'localhost/*'` -- would let the dev tier run agentbox's OWN images, which are
     exactly what the gate's build-tag rule reserves. A pattern that can match a reserved name is refused
     where it is written, not left to the gate."""
 
@@ -235,7 +234,8 @@ class DevImagesCannotNameAgentboxsOwn(unittest.TestCase):
             self.assertIn("reserved", str(cm.exception))
 
     def test_a_bare_wildcard_was_already_refused_by_the_shape_rule(self):
-        """`*` and `*:*` never passed: a pattern must start with a letter or digit. `localhost/*` did."""
+        """`*` and `*:*` fail the shape rule (a pattern must start with a letter or digit); `localhost/*`
+        does not, which is why the reserved-name check exists."""
         for bad in ("*", "*:*", "*agentbox*"):
             with self.assertRaises(AgentboxError, msg=bad):
                 self.check([bad])
@@ -252,10 +252,10 @@ class DevImagesCannotNameAgentboxsOwn(unittest.TestCase):
 
 
 class TheSecurityColumnDrivesSomething(unittest.TestCase):
-    """F-8: `security` was a column nothing read -- documentation pretending to be code. It now decides
-    three things, each tested here or alongside: which settings `projectkeys.loosenings` compares (so which
-    edits `ab project set` will not let past an unacknowledged grant exposure, audit F-5), which overrides
-    `ab project show` marks as loosening their preset, and the invariant below."""
+    """The `security` column decides three things, each tested here or alongside: which settings
+    `projectkeys.loosenings` compares (so which edits `ab project set` will not let past an unacknowledged
+    grant exposure), which overrides `ab project show` marks as loosening their preset, and the invariant
+    below."""
 
     def test_every_cleared_key_is_security_relevant(self):
         """A preset change drops an override so it cannot outlive the posture it was set against. That is a
@@ -282,7 +282,7 @@ class TheSecurityColumnDrivesSomething(unittest.TestCase):
 
     def test_a_security_key_that_is_not_a_preset_setting_is_compared_too(self):
         """observe_logs, compose_project, dev_images and mask_skip are not resolvable from a preset, so they
-        are absent from the effective dict; comparing only that dict skipped them."""
+        are absent from the effective dict; comparing only that dict would skip them."""
         base = {"root": "/r", "preset": "build"}
         for key, value in (("observe_logs", True), ("compose_project", "other"),
                            ("dev_images", ["localhost/x:*"]), ("mask_skip", ["vendor"])):
@@ -296,11 +296,8 @@ class TheSecurityColumnDrivesSomething(unittest.TestCase):
 
 
 class SwapTargetsAreAlwaysMaskedNames(unittest.TestCase):
-    """F-12, the deadness proof for `mounts._masked`'s `name in swap_targets` branch.
-
-    That branch masked a swap TARGET whatever it was called. Since F6 every target must itself be a masked
-    name, so the pattern test that follows it already returns True -- the branch cannot change an answer.
-    Removing it needed this first (CLAUDE.md: dead code goes only with a test proving deadness)."""
+    """Every swap target the validator accepts is itself a masked name, so `mounts._masked(name)` needs no
+    separate swap-target case: the name pattern alone masks every target."""
 
     def test_every_valid_swap_target_is_a_masked_name(self):
         from agentbox import mounts
@@ -324,8 +321,8 @@ class SwapTargetsAreAlwaysMaskedNames(unittest.TestCase):
 
 
 class CeilingMessageNamesTheRightLimit(unittest.TestCase):
-    """F-12: the refusal said "the preset's own value is False" for `observe_logs`, which no preset sets --
-    the limit there is the settings table's tightest value. It now says which it is."""
+    """The refusal names the right limit: for `observe_logs`, which no preset sets, it is the settings
+    table's tightest value, not "the preset's own value"."""
 
     def refusal(self, project):
         with self.assertRaises(AgentboxError) as cm:
@@ -345,15 +342,14 @@ class CeilingMessageNamesTheRightLimit(unittest.TestCase):
 
 class NoDeadParameters(unittest.TestCase):
     def test_grant_kw_takes_only_the_settings(self):
-        """F-12: `_grant_kw(s, _reg=None, exclude=None)` kept two parameters from before
-        paths.check_overlaps took over cross-project overlap; both were ignored, and passing them read as
-        if they still scoped the check."""
+        """`_grant_kw` takes no `_reg` or `exclude`: cross-project overlap is paths.check_overlaps's job, and
+        an ignored parameter reads as if it still scoped the check."""
         import inspect
         self.assertEqual(list(inspect.signature(cli._grant_kw).parameters), ["s"])
 
     def test_history_secrets_no_longer_takes_a_swap_map(self):
-        """It stopped using it when swap targets left the "is this masked?" test; a parameter that is read
-        nowhere still reads as if it narrowed the search."""
+        """Swap targets are not part of the "is this masked?" test, and a parameter that is read nowhere
+        still reads as if it narrowed the search."""
         import inspect
         from agentbox import session
         self.assertEqual(list(inspect.signature(session.history_secrets).parameters),

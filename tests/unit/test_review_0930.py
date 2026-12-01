@@ -12,7 +12,7 @@ from .helpers import SettingsCase, TempCase
 
 
 class F3HostAddressesFailClosed(SettingsCase):
-    """#3: if the VM's addresses cannot be enumerated, the proxy must not start without a host-address rule."""
+    """If the VM's addresses cannot be enumerated, the proxy must not start without a host-address rule."""
 
     def setUp(self):
         super().setUp()
@@ -43,7 +43,7 @@ class F3HostAddressesFailClosed(SettingsCase):
 
 
 class F4IPv4OnlyNetworks(SettingsCase):
-    """#4: the session networks are IPv4-only by decision, so no IPv6 destination is routable from the proxy.
+    """The session networks are IPv4-only by decision, so no IPv6 destination is routable from the proxy.
     (A 2000::/3 deny acl is not used: squid's dst acl matches if ANY address of a name matches, so it
     would refuse every dual-stack host.) The integration test proves a proxied IPv6 literal fails."""
 
@@ -62,8 +62,8 @@ class F4IPv4OnlyNetworks(SettingsCase):
 
 
 class F6NestedRepos(TempCase):
-    """Found while testing #6: a nested repo anywhere in the grant (vendored checkout, second clone) had
-    writable hooks, because only the root's .git was protected."""
+    """A nested repo anywhere in the grant (vendored checkout, second clone) gets read-only hooks too, not
+    only the root's .git."""
 
     def test_nested_repo_hooks_readonly(self):
         root = self.mkdir("proj")
@@ -79,7 +79,7 @@ class F6NestedRepos(TempCase):
 
 
 class F6GitFileOverlays(TempCase):
-    """#6: a .git *file* whose real git dir is inside a grant must still get read-only hooks and config."""
+    """A .git *file* whose real git dir is inside a grant must still get read-only hooks and config."""
 
     def test_gitdir_inside_grant(self):
         root = self.mkdir("proj")
@@ -108,7 +108,7 @@ class F6GitFileOverlays(TempCase):
 
 
 class F7GcKeepsRunningSessions(SettingsCase):
-    """#7: gc must not tear down a session whose containers are running, even if its metadata is gone."""
+    """gc must not tear down a session whose containers are running, even if its metadata is gone."""
 
     def setUp(self):
         super().setUp()
@@ -135,7 +135,7 @@ class F7GcKeepsRunningSessions(SettingsCase):
 
 
 class F8SwapAndMountDestinations(SettingsCase):
-    """#8: swap names must be plain file names, and the audit must check mount destinations too."""
+    """Swap names must be plain file names, and the audit must check mount destinations too."""
 
     def test_swap_traversal_refused(self):
         self.project("p1", swap={"../../../tmp/abt-escape": ".env.dev"})
@@ -159,7 +159,7 @@ class F8SwapAndMountDestinations(SettingsCase):
 
 
 class F9ProxyLogHasNoPaths(TempCase):
-    """#9: the kept access log records destinations (host:port), not URL paths that can carry data."""
+    """The kept access log records destinations (host:port), not URL paths that can carry data."""
 
     def test_logformat(self):
         text = egress.squid_conf("open", model_domains=["api.anthropic.com"], model_host="192.0.2.2",
@@ -171,8 +171,8 @@ class F9ProxyLogHasNoPaths(TempCase):
 
 
 class OrphansAndSignals(SettingsCase):
-    """Found while checking an interrupted itest-oom run (30 Sep): a --no-tty session killed by SIGTERM left
-    its proxy running, and gc must still remove a proxy whose agent is gone."""
+    """A --no-tty session killed by SIGTERM must not leave its proxy running, and gc must still remove a proxy
+    whose agent is gone."""
 
     def setUp(self):
         super().setUp()
@@ -192,7 +192,7 @@ class OrphansAndSignals(SettingsCase):
                "Labels": {"agentbox.session": s.name, "agentbox.role": "proxy", "agentbox.project": "p1"}}]
         os.environ["FAKE_PODMAN_PSJSON"] = json.dumps(ps)
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_PSJSON", None)
-        # review step 5C, L7: a run dir without session.json under a minute old is a session being started
+        # a run dir without session.json under a minute old is a session being started
         self.assertEqual(session.gc(self.settings, s.podman), [])
         old = time.time() - 120
         os.utime(self.settings.session_run_dir(s.name), (old, old))
@@ -212,9 +212,9 @@ class OrphansAndSignals(SettingsCase):
         self.assertEqual(signal.getsignal(signal.SIGTERM), before, "handlers restored")
 
     def test_sigterm_or_sighup_during_prepare_tears_down(self):
-        """Review 21 Nov, #27d: a closed terminal during prepare (the history read, the backup) took the default
-        action and killed the launcher before any teardown; prepare now turns it into KeyboardInterrupt, as
-        `_guarded` does for the run, so the reserved run dir is removed."""
+        """A closed terminal during prepare (the history read, the backup) must not take the default action
+        and kill the launcher before any teardown: prepare turns it into KeyboardInterrupt, as `_guarded`
+        does for the run, so the reserved run dir is removed."""
         import signal
         from unittest import mock
         for sig in (signal.SIGTERM, signal.SIGHUP):
@@ -239,5 +239,5 @@ class OrphansAndSignals(SettingsCase):
                 self.assertTrue(s.name)
                 self.assertFalse(os.path.exists(self.settings.session_run_dir(s.name)), "torn down")
                 self.assertEqual(signal.getsignal(sig), before, "handlers restored")
-                # review 23 Nov: Toulmin's end message said "error" for a session stopped by a signal
+                # the teardown reason is "signal", so Toulmin's end message does not say "error"
                 self.assertEqual(reasons, ["signal"])

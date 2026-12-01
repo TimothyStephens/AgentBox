@@ -1,5 +1,5 @@
-"""Step 5 audit (docs/reviews/2026-10-01-step-5{A1,A4,B,C}.md): one test per gate finding, written to fail
-before the fix. Upstream lookups are faked."""
+"""The gate's findings from the step 5 audit (docs/reviews/2026-10-01-step-5{A1,A4,B,C}.md) and later reviews,
+one test per finding. Upstream lookups are faked."""
 import io
 import json
 import os
@@ -324,8 +324,8 @@ class CEnvAndLabels(unittest.TestCase):
 
 
 class Starts(unittest.TestCase):
-    """Found 1 Oct (A2 replacement): podman resolves a bind source when the container starts, so a project
-    directory swapped for a symlink after create mounted the symlink's target. No race needed."""
+    """podman resolves a bind source when the container starts, so a project directory swapped for a symlink
+    after create must not mount the symlink's target. No race needed."""
 
     def setUp(self):
         import tempfile
@@ -347,8 +347,10 @@ class Starts(unittest.TestCase):
         return g
 
     def test_sub_path_binds_rewritten_and_a_stored_one_refused_at_start(self):
-        """Tim's decision (1 Oct): a sub-path is never bound directly; it becomes a grant volume SubPath, which
-        podman resolves inside the volume. A sub-path bind found in what podman stored is refused at start."""
+        """A sub-path is never bound directly; it becomes a grant volume SubPath, which podman resolves inside
+        the volume. A sub-path bind found in what podman stored is refused at start. See docs/decisions.md,
+        "2026-10-01 · Bind sources: sub-paths through a grant volume (Tim: not option 1; option 3 if podman
+        holds)"."""
         g = Fake()
         g.cfg["bind_roots"] = [self.proj]
         for src in (os.path.join(self.proj, "data"), os.path.join(self.proj, "data", "..", "data")):
@@ -379,7 +381,7 @@ class Starts(unittest.TestCase):
         decide(g, "POST", "/v5/libpod/containers/web/start")
 
     def test_start_initialises_and_checks_before_the_entrypoint(self):
-        """Audit 5 Oct, H2: init first, read the mounts, only then start; fail closed."""
+        """Init first, read the mounts, only then start; fail closed."""
         g = self.gate()
         g.objects["containers/c1"]["State"] = {"Pid": 0, "Status": "created"}
         calls = []
@@ -431,8 +433,8 @@ class Starts(unittest.TestCase):
         self.assertTrue(g.mount_violations(doc, strict=True), "strict: no process is a violation")
 
     def test_grant_volume_mount_checked_at_start(self):
-        """E3/T2: drive the LIVE start path (prepare_start → mount_violations, strict), not the dead
-        after_start. A grant volume must land inside its own root."""
+        """Through the live start path (prepare_start → mount_violations, strict): a grant volume must land
+        inside its own root."""
         g = self.gate()
         g.objects["volumes/abt-s-1-grant0"] = {"Name": "abt-s-1-grant0", "Driver": "local",
                                                "Labels": {gate.DEV_OWNER: "abt-s-1", "agentbox.role": "grant"},
@@ -452,8 +454,7 @@ class Starts(unittest.TestCase):
         self.assertTrue(any("c1" in d for d in g.deleted), "the container was removed")
 
     def test_what_was_mounted_is_checked_at_start(self):
-        """E3/T2: the swap-at-start check runs on the inited container before the entrypoint, via
-        prepare_start. (Was tested only against the dead after_start, and in integration.)"""
+        """The swap-at-start check runs on the inited container before the entrypoint, via prepare_start."""
         g = self.gate()                                           # bind source=self.proj (a grant root) at /d
         g.objects["containers/c1"]["State"] = {"Pid": 4242, "Status": "initialized"}
         g.host_mountinfo = lambda: f"38 1 0:40 / {self.tmp} rw - tmpfs tmpfs rw\n"
@@ -471,7 +472,7 @@ class Starts(unittest.TestCase):
         self.assertTrue(any("c1" in d for d in g.deleted))
 
     def test_after_start_checked_refuses_a_reinitialised_pid(self):
-        """E4/T2: the live PID recheck after the start reply. A container re-initialised to a different PID
+        """The PID recheck after the start reply: a container re-initialised to a different PID
         between the gate's check and the start reply is removed and refused."""
         g = self.gate()
         g.begin_request()
@@ -564,8 +565,8 @@ def run_handler(test, g, upstream=None):
 
 
 class Item9OneRequestPerConnection(unittest.TestCase):
-    """Review 2026-11-16, item 9: after a plain (not upgraded) request, bytes the client sends later were relayed
-    to podman unchecked by the full-duplex pipe. Now they are dropped; the client's EOF still reaches podman."""
+    """After a plain (not upgraded) request, bytes the client sends later are dropped, not relayed to podman
+    unchecked by the full-duplex pipe; the client's EOF still reaches podman."""
 
     def test_bytes_after_the_request_never_reach_upstream(self):
         got = threading.Event()
@@ -667,7 +668,7 @@ class BuildOptions(unittest.TestCase):
 
 
 class Images(unittest.TestCase):
-    """Tim, 1 Oct (A4 low, image reads): the dev tier runs and builds only from public registry images, this
+    """The dev tier runs and builds only from public registry images, this
     session's own builds, or images the project lists in dev_images."""
 
     MINE = "1" * 64
@@ -688,7 +689,7 @@ class Images(unittest.TestCase):
                                                           "agentbox.session": "abt-o-1"}},
                   "images/localhost/mine:1": {"Id": self.MINE, "RepoTags": ["localhost/mine:1"], "Labels": {}},
                   "images/localhost/mine:old": {"Id": self.OLD, "RepoTags": ["localhost/mine:old"], "Labels": {}},
-                  # carries this project's labels but was built outside the gate (Tim, 2 Oct): refused
+                  # carries this project's labels but was built outside the gate: refused
                   "images/localhost/forged:1": {"Id": self.FORGED, "RepoTags": ["localhost/forged:1"],
                                                 "Labels": {"agentbox.project": "proj", "agentbox.role": "dev",
                                                            "agentbox.session": "abt-s-1"}},
@@ -766,7 +767,7 @@ class BuiltRecord(unittest.TestCase):
             self.assertEqual(w.close(), want, raw[-40:])
 
     def test_only_the_id_the_reply_ends_with_counts(self):
-        """Review of 785ee15, H1: a RUN step can print any image's ID; only the last stream line counts."""
+        """A RUN step can print any image's ID; only the last stream line counts."""
         fake, real = "f" * 64, "e" * 64
         head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
 
@@ -844,7 +845,7 @@ class BuiltRecord(unittest.TestCase):
 
 
 class Covers(unittest.TestCase):
-    """Critical (5 Oct, masked-paths spec 6.2): the agent's in-container masks and read-only covers do not
+    """The agent's in-container masks and read-only covers do not
     exist in a container it spawns through the gate, so the gate refuses a bind that reaches a covered path."""
 
     def gate(self):
@@ -885,7 +886,6 @@ class Covers(unittest.TestCase):
                    {"Image": "x", "HostConfig": {"Mounts": [{"Type": "bind", "Source": "/proj", "Target": "/m"}]}})
 
     def test_mount_violations_rejects_a_grant_volume_swapped_onto_a_cover(self):
-        # T3 (renamed from test_after_start_…): this exercises mount_violations directly, not after_start.
         g = self.gate()
         g.objects["volumes/abt-s-1-grant0"] = {"Name": "abt-s-1-grant0", "Driver": "local",
             "Labels": {gate.DEV_OWNER: "abt-s-1", "agentbox.role": "grant"},
@@ -938,7 +938,7 @@ class CoversAudit(unittest.TestCase):
             self.assertIn("moved or replaced", str(e.exception))
 
     def test_u_and_chown_mount_options_refused_on_grant_binds(self):
-        """Audit 6 Oct, cheap half of H1: U/chown re-own the bound host files; refused on grant binds and
+        """U/chown re-own the bound host files; refused on grant binds and
         grant-volume SubPaths (an accidental re-own of the project is a mistake-model harm)."""
         g = self.gate()
         for opt in ("U", "chown"):
@@ -962,7 +962,7 @@ class CoversAudit(unittest.TestCase):
                    {"Image": "x", "HostConfig": {"Binds": [self.proj + "/app:/m:U"]}})
 
     def test_a_bind_of_a_foreign_uid_dir_is_refused(self):
-        """Audit 6 Oct, H1 (the half the gate enforces): a gate-spawned container binding a sub-path owned by
+        """A gate-spawned container binding a sub-path owned by
         another uid — a container's data directory under keep-id — is refused."""
         import unittest.mock
         g = self.gate()
@@ -983,7 +983,7 @@ class CoversAudit(unittest.TestCase):
         self.assertTrue(self.bind(g, os.path.join(self.proj, "app")).get("volumes"))
 
     def test_covers_intact_detects_a_deleted_cover(self):
-        """E8: covers_intact caught a renamed/replaced cover; a deleted one was untested."""
+        """covers_intact reports a deleted cover, not only a renamed or replaced one."""
         g = self.gate()
         cover = os.path.join(self.proj, "dev", ".env")
         self.assertIsNone(g.covers_intact())
@@ -991,8 +991,8 @@ class CoversAudit(unittest.TestCase):
         self.assertEqual(g.covers_intact(), cover)
 
     def test_unmasked_secret_under_finds_late_secrets(self):
-        """E7: a secret-named file that appeared after the masks were made (N6), a file under a secrets/ dir,
-        and the scan-limit cutoff — none were unit-tested."""
+        """A secret-named file that appeared after the masks were made, a file under a secrets/ dir, and the
+        scan-limit cutoff are all found."""
         g = self.gate()
         base = os.path.join(self.proj, "app")               # not covered
         key = os.path.join(base, "late.key")
@@ -1026,7 +1026,7 @@ class CoversAudit(unittest.TestCase):
         self.assertEqual(g.mount_violations(doc), [])
 
     def test_h3_a_clients_own_ro_is_not_doubled(self):
-        """podman refuses `ro,ro` as a duplicate option, so a correct `:ro` request on a read-only grant failed."""
+        """podman refuses `ro,ro` as a duplicate option, so a correct `:ro` request on a read-only grant would fail."""
         g = self.gate()
         for src, key, opt in ((self.ro, "mounts", "options"), (os.path.join(self.ro, "sub"), "volumes", "Options")):
             spec = json.loads(decide(g, "POST", "/v5/libpod/containers/create", {"image": "x", "mounts": [
@@ -1145,8 +1145,8 @@ class CoversAudit(unittest.TestCase):
 
 
 class StartRace(unittest.TestCase):
-    """Audit 6 Oct, N1 (confirmed: podman 5.7 stops an initialized container, and the next start re-initialises
-    it): a stop between the gate's check and the forwarded start must not re-resolve the sub-paths."""
+    """podman 5.7 stops an initialized container and the next start re-initialises it, so a stop between the
+    gate's check and the forwarded start must not re-resolve the sub-paths."""
 
     def gate(self):
         doc = container("c1", State={"Pid": 4242, "Status": "initialized"})
@@ -1200,7 +1200,7 @@ class StartRace(unittest.TestCase):
 
 
 class RunMounts(unittest.TestCase):
-    """Audit 6 Oct, N3."""
+    """`RUN --mount` sources and propagation options in a Containerfile are checked by the gate."""
 
     def test_source_checked_by_the_gate(self):
         for line in ("RUN --mount=type=cache,target=/c,source=../../.. true",
@@ -1219,7 +1219,7 @@ class RunMounts(unittest.TestCase):
 
 
 class TrialFindings(unittest.TestCase):
-    """The trial (2 Oct): what real podman-compose needed."""
+    """What real podman-compose needs."""
 
     def test_stop_signal_annotations_from_podman_are_not_client_set(self):
         self.assertEqual([gate.signal_number(v) for v in ("SIGTERM", "TERM", "15", 15, "SIGINT", "", None, "BOGUS")],
@@ -1258,7 +1258,7 @@ class TrialFindings(unittest.TestCase):
             decide(Fake(), "POST", "/v5/libpod/containers/create", {"image": "x", "Image": "y"})
 
     def test_case_duplicate_field_names_inside_data_maps_still_refused(self):
-        """Review of 785ee15, M2: the exemption is the data map's own keys, at its exact path."""
+        """The exemption is the data map's own keys, at its exact path."""
         for path, body in (
                 ("/v5/libpod/containers/create", {"image": "x", "Networks": {"n": {"aliases": [], "Aliases": []}}}),
                 ("/v5/libpod/containers/create", {"image": "x", "volumes": [{"Name": "a", "name": "b", "Dest": "/x"}]}),
@@ -1274,7 +1274,7 @@ class TrialFindings(unittest.TestCase):
                {"image": "x", "labels": {"A": "1", "a": "2"}, "annotations": {"note": "1", "NOTE": "2"}})
 
     def test_envmerge_edges(self):
-        """Review of 785ee15, L4."""
+        """Case-colliding env keys: a value moved to envmerge must not hold a `$`; the first spelling stays."""
         with self.assertRaises(gate.Deny):          # a moved value with a $ would be expanded
             decide(Fake(), "POST", "/v5/libpod/containers/create", {"image": "x", "env": {"A": "1", "a": "$HOME"}})
         _t, body, _k = decide(Fake(), "POST", "/v5/libpod/containers/create",
@@ -1284,7 +1284,7 @@ class TrialFindings(unittest.TestCase):
         self.assertEqual([k for k in spec["env"] if k.lower() == "ab"], ["Ab"])
 
     def test_lows_of_the_785ee15_review(self):
-        # L1: another project's (or the live stack's) container gets the same 404 as a missing one
+        # another project's (or the live stack's) container gets the same 404 as a missing one
         g = Fake({"containers/live": container("live1", labels={"io.podman.compose.project": "shop"}),
                   "containers/mine": container("m1")})
         answers = []
@@ -1296,7 +1296,7 @@ class TrialFindings(unittest.TestCase):
         with self.assertRaises(gate.Deny) as e:       # the session's own, not yet checked: 403
             decide(g, "POST", "/v5/libpod/containers/mine/stop")
         self.assertEqual(e.exception.status, 403)
-        # L2: present-but-not-allowed and absent pulls get the same answer
+        # present-but-not-allowed and absent pulls get the same answer
         g = Fake({"images/localhost/live-app:latest": {"Id": "b" * 64, "RepoTags": ["localhost/live-app:latest"]}})
         msgs = []
         for ref in ("localhost/live-app:latest", "localhost/nothere:1"):
@@ -1308,7 +1308,7 @@ class TrialFindings(unittest.TestCase):
         g.cfg["images"] = ["localhost/listed:*"]                   # the dev_images branch
         with self.assertRaises(gate.LocalImage):
             decide(g, "POST", "/v5/libpod/images/pull?reference=localhost/listed:1&policy=missing")
-        # L3: image annotations only org.opencontainers.*, by value; a removed image allows nothing
+        # image annotations only org.opencontainers.*, by value; a removed image allows nothing
         g = Fake({"images/img1": {"Id": "img1", "Annotations": {"org.opencontainers.image.version": "1.36"}}})
         doc = container("c1", Image="img1")
         doc["Config"]["Annotations"] = {"org.opencontainers.image.version": "9.99"}     # value differs
@@ -1319,7 +1319,7 @@ class TrialFindings(unittest.TestCase):
         doc = container("c1", Image="img1")
         doc["Config"].update(StopSignal="SIGTERM", Annotations={"org.opencontainers.image.stopSignal": "2"})
         self.assertTrue(g.container_violations(doc), "stopSignal must match the container's own config")
-        # L5: a podman 5xx is a 502, not "no such object"
+        # a podman 5xx is a 502, not "no such object"
         g = Fake()
         g.raw_json = lambda path: (500, None)
         with self.assertRaises(gate.UpstreamError) as e:
@@ -1363,7 +1363,7 @@ class TrialFindings(unittest.TestCase):
                              ("GET", "/v5/libpod/pods/p/exists"), ("GET", "/v5/libpod/pods/p/json")):
             self.assertEqual(decide(g, method, path)[2], "pod_raw", path)
         self.assertEqual(decide(g, "POST", "/v5/libpod/pods/p/start")[2], "pod_start")
-        # review of 785ee15, M1: forwarded by the checked ID, never the client's name
+        # forwarded by the checked ID, never the client's name
         for method, path, want in (("DELETE", "/v5/libpod/pods/p?force=true", "/v5/libpod/pods/pid?force=true"),
                                    ("POST", "/v5/libpod/pods/p/stop?t=1", "/v5/libpod/pods/pid/stop?t=1"),
                                    ("POST", "/v5/libpod/pods/p/kill", "/v5/libpod/pods/pid/kill"),
@@ -1376,7 +1376,7 @@ class TrialFindings(unittest.TestCase):
             decide(g, "DELETE", "/v5/libpod/pods/nothere")
 
     def test_raw_socket_only_for_session_pod_operations(self):
-        """Review of 785ee15: nothing asserted which socket each request reaches."""
+        """Each request reaches the socket it is meant for: the raw one only for the session's pod operations."""
         import socket as so
         import tempfile
         d = tempfile.mkdtemp(prefix="abt-unit-")
@@ -1425,7 +1425,8 @@ class TrialFindings(unittest.TestCase):
             self.assertNotIn(p, raw)
 
     def test_short_name_of_an_own_build(self):
-        """Trial 2: compose built localhost/abt-trial_web:latest, then ran "abt-trial_web:latest"."""
+        """compose builds localhost/abt-trial_web:latest, then runs "abt-trial_web:latest": the short name is
+        the session's own build."""
         import tempfile
         from agentbox import builtrec
         d = tempfile.mkdtemp(prefix="abt-unit-")
@@ -1458,7 +1459,7 @@ class TrialFindings(unittest.TestCase):
 
 
 class Unsupported(unittest.TestCase):
-    """Found by test_step5_fields (1 Oct): the dev sockguard refuses the forced cgroup parent on Docker-API
+    """The dev sockguard refuses the forced cgroup parent on Docker-API
     creates, cannot resolve pods for a member container, and refuses every sysctl. The gate refuses each
     up front, with a reason."""
 
@@ -1474,7 +1475,7 @@ class Unsupported(unittest.TestCase):
 
 
 class CreateFields(unittest.TestCase):
-    """Fields found by capturing podman-remote's own requests (1 Oct): each reaches the host or adds privilege."""
+    """Fields found by capturing podman-remote's own requests: each reaches the host or adds privilege."""
 
     def test_refused(self):
         for body in ({"oci_runtime": "/proj/run.sh"}, {"conmon_pid_file": "/home/x/profile"},
@@ -1503,7 +1504,7 @@ class CreateFields(unittest.TestCase):
                 decide(Fake(), "POST", "/v5/libpod/containers/create", {"image": "x", **body})
 
     def test_compat_empty_masked_paths_refused(self):
-        """Found by test_step5_fields (1 Oct): MaskedPaths [] (unmask everything) is falsy and passed the gate."""
+        """MaskedPaths [] (unmask everything) is falsy, and must not pass the gate for it."""
         for hc in ({"MaskedPaths": []}, {"ReadonlyPaths": []}):
             with self.subTest(hc=hc), self.assertRaises(gate.Deny):
                 decide(Fake(), "POST", "/v5/containers/create", {"Image": "x", "HostConfig": hc})
@@ -1522,9 +1523,9 @@ class CreateFields(unittest.TestCase):
 
 
 class ProductionConfig(unittest.TestCase):
-    """T4: both fakes set infra_pods and compat_creates True so the infra-pod and Docker-API code paths stay
-    exercised, but production leaves them off. These two refusals were covered by a single test; here they
-    are checked with production's own config."""
+    """Both fakes set infra_pods and compat_creates True so the infra-pod and Docker-API code paths stay
+    exercised, but production leaves them off, so these two refusals are checked with production's own
+    config."""
 
     def gate(self):
         g = Fake()
@@ -1543,7 +1544,7 @@ class ProductionConfig(unittest.TestCase):
 
 
 class ContainerfileParsing(unittest.TestCase):
-    """Review 2026-11-16, items 1 and 2: the gate must see the same images buildkit does. An instruction split
+    """The gate must see the same images buildkit does. An instruction split
     looser or stricter than buildkit's lets a FROM hide from check_image."""
 
     def test_item1_instruction_split_on_buildkits_whitespace_class(self):
@@ -1551,14 +1552,14 @@ class ContainerfileParsing(unittest.TestCase):
             with self.subTest(sep=repr(sep)):
                 out = gate.dockerfile_images(f"FROM alpine\nFROM{sep}localhost/live-app\n")
                 self.assertEqual(out, [("FROM", "alpine"), ("FROM", "localhost/live-app")])
-        # the ARG is global (before the first FROM): a stage's own ARG does not reach a later FROM (review 21 Nov, #2)
+        # the ARG is global (before the first FROM): a stage's own ARG does not reach a later FROM
         out = gate.dockerfile_images("ARG\tBASE=localhost/y\nFROM\tbusybox\tAS\tb\nCOPY\t--from=localhost/x\t/a /b\n"
                                      "FROM\t$BASE\n")
         self.assertEqual(out, [("FROM", "busybox"), ("COPY", "localhost/x"), ("FROM", "localhost/y")])
 
     def test_item2_a_quoted_or_partial_heredoc_marker_opens_no_heredoc(self):
-        """`<<` inside a word that is not exactly [fd]<<[-]name is shell text to buildkit; before, it opened a
-        heredoc the gate never saw closed, and the FROM after it was never checked."""
+        """`<<` inside a word that is not exactly [fd]<<[-]name is shell text to buildkit, so it must not open a
+        heredoc the gate never sees closed, leaving the FROM after it unchecked."""
         for run in ('RUN echo "<<EOF"', "RUN echo '<<EOF' > x", 'RUN echo ""<<EOF', 'RUN echo \\"<<EOF',
                     "RUN a<<EOF", 'RUN ["sh", "-c", "<<EOF"]', "RUN echo <<<EOF", "RUN echo << EOF",
                     "ARG X=<<EOF", "ENV X=<<EOF"):
@@ -1599,7 +1600,8 @@ class ContainerfileParsing(unittest.TestCase):
 
 
 class Item8FieldNamesAndImageMounts(unittest.TestCase):
-    """Review 2026-11-16, item 8."""
+    """Field names that are not ASCII are refused outside the client's data maps, and an image mount's source
+    is checked after create."""
 
     def test_non_ascii_field_names_refused_outside_data_maps(self):
         # Go's JSON decoder folds the long s and the Kelvin sign onto ASCII; str.lower does not
@@ -1626,7 +1628,8 @@ class Item8FieldNamesAndImageMounts(unittest.TestCase):
 
 
 class Item10RequestHead(unittest.TestCase):
-    """Review 2026-11-16, item 10: a header value with a bare LF was re-emitted upstream as two headers."""
+    """A malformed request head (bare LF or CR, NUL, a bad name, obs-fold) is refused: a header value with a
+    bare LF must not be re-emitted upstream as two headers."""
 
     def test_good_heads_parse(self):
         m, t, v, h = gate.parse_head("GET /v5/_ping HTTP/1.1\r\nHost: d\r\nX-A:  b c \r\nContent-Length: 0")
@@ -1650,9 +1653,8 @@ class Item10RequestHead(unittest.TestCase):
 
 
 class Item11HolderRecheckAfterSpool(unittest.TestCase):
-    """Review 2026-11-16, item 11: the holder's PID was re-read inside rewrite_build, before the build context was
-    spooled; the spool (up to 8 GiB) was time in which the PID could be reused. The second read now happens
-    after the context is spooled and read, just before the build head goes upstream."""
+    """The holder's PID is re-read after the build context is spooled and read, just before the build head
+    goes upstream: the spool (up to 8 GiB) is time in which the PID could be reused."""
 
     def test_second_holder_read_follows_the_context_check(self):
         order = []
@@ -1678,8 +1680,7 @@ class Item11HolderRecheckAfterSpool(unittest.TestCase):
 
 class Item12RemoveImage(unittest.TestCase):
     def test_remove_image_on_container_removal_refused(self):
-        """Review 2026-11-16, item 12: image removal is refused on every endpoint; `removeImage` (podman run
-        --rmi) did it through a create."""
+        """Image removal is refused on every endpoint, including `removeImage` (podman run --rmi) on a create."""
         for body in ({"image": "x", "removeImage": True}, {"image": "x", "removeimage": True}):
             with self.subTest(body=body), self.assertRaises(gate.Deny) as e:
                 decide(Fake(), "POST", "/v5/libpod/containers/create", body)
@@ -1688,8 +1689,8 @@ class Item12RemoveImage(unittest.TestCase):
 
 
 class Item13ImageReadsAndPodList(unittest.TestCase):
-    """Review 2026-11-16, item 13: image inspect/history/exists/tree and the pod list passed to sockguard
-    unchecked, showing a live stack's image config (its ENV) and every pod on the host."""
+    """Image inspect/history/exists/tree and the pod list are checked, not passed to sockguard: they would show
+    a live stack's image config (its ENV) and every pod on the host."""
 
     def gate(self):
         g = Fake({"images/localhost/live-app:latest": {"RepoTags": ["localhost/live-app:latest"], "Labels": {}},
@@ -1739,7 +1740,7 @@ class Item13ImageReadsAndPodList(unittest.TestCase):
 
 
 class Item44CrashesFailClosed(unittest.TestCase):
-    """Review 2026-11-16, item 44."""
+    """A crash in a check fails closed: the created object is removed, and the handler answers 403."""
 
     def test_a_crashing_post_create_check_removes_the_object_and_refuses(self):
         g = Fake({"containers/c5": container("c5")})
@@ -1770,8 +1771,8 @@ class Item44CrashesFailClosed(unittest.TestCase):
 
 
 class Item43ClientLimits(unittest.TestCase):
-    """Review 2026-11-16, item 43: no client timeout, no connection cap, exec_ids never pruned, and a chunk's
-    size checked only after the whole chunk was buffered."""
+    """Client limits: a client timeout, a connection cap, pruned exec_ids, and a chunk's size checked before
+    the whole chunk is buffered."""
 
     def test_a_silent_client_is_dropped(self):
         with unittest.mock.patch.object(gate, "CLIENT_TIMEOUT", 0.2):
@@ -1836,10 +1837,9 @@ if __name__ == "__main__":
 
 
 class BuildContextCutOffUpstream(unittest.TestCase):
-    """16 Nov profile: a ~200 MB build context failed in the dev tier with exit 125 and nothing to say why. The
-    gate spooled it, then got EPIPE forwarding it (sockguard answers an oversized tar with 413 and closes), and
-    replied "request refused (BrokenPipeError...)". The agent now gets the upstream's own status and words,
-    how much of the context got through, and what to do about it."""
+    """A build context the upstream cuts off (sockguard answers an oversized tar with 413 and closes, so the
+    gate's forward gets EPIPE) is reported with the upstream's own status and words, how much of the context
+    got through, and what to do about it -- not "request refused (BrokenPipeError...)"."""
 
     class BuildFake(Fake):
         def rewrite_build(self, target):
@@ -1909,10 +1909,9 @@ class BuildContextCutOffUpstream(unittest.TestCase):
         self.assertNotIn("BrokenPipeError", text)
 
     def test_the_upstream_connection_is_opened_after_the_spool_not_before(self):
-        """16 Nov build-limit run: contexts of 16-384 MiB of one random file built; a 122 MiB tree of 20 000
-        files was cut off after 0 MiB with no reply, 8-11 s after the gate allowed it. The gate connected
-        upstream before spooling and checking the context, and sockguard closes a connection that sends no
-        request head in time. Here the upstream closes one that is idle for 0.5 s, and the body is slow."""
+        """sockguard closes a connection that sends no request head in time, so the gate must not connect
+        upstream before spooling and checking a slow context (a tree of 20 000 files). Here the upstream closes
+        one that is idle for 0.5 s, and the body is slow."""
         def serve(conn, result):
             conn.settimeout(0.5)
             try:
@@ -1947,9 +1946,9 @@ class BuildContextCutOffUpstream(unittest.TestCase):
 
 
 class BuildContextMemberNames(unittest.TestCase):
-    """Review 16 Nov, R-3: the Containerfile the gate checks must be the one that unpacks. A second member
-    that cleans to the same path (`././Containerfile`, `x/../Containerfile`, `/Containerfile`) comes later in
-    the tar, so it is the one on disk; it was keyed apart and never checked."""
+    """The Containerfile the gate checks must be the one that unpacks. A second member that cleans to the same
+    path (`././Containerfile`, `x/../Containerfile`, `/Containerfile`) comes later in the tar, so it is the
+    one on disk; it must not be keyed apart and left unchecked."""
 
     setUp = CoversAudit.setUp          # the fixture only: subclassing would run CoversAudit's tests again
     gate = CoversAudit.gate

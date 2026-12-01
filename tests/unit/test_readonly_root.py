@@ -1,6 +1,7 @@
-"""A read-only project root: the `code` setting and the `planner` preset (docs/readonly-root-proposal.md, step 1;
-Tim's decisions D1-D8 as recommended, 18 Nov 2026). The plan is written to a `data_rw` grant outside the root;
-the dev tier is refused with a read-only root; clone mode falls back to checkout."""
+"""A read-only project root: the `code` setting and the `planner` preset (docs/readonly-root-proposal.md, step
+1). The plan is written to a `data_rw` grant outside the root; the dev tier is refused with a read-only root;
+clone mode falls back to checkout. See docs/decisions.md, "18 Nov 2026: a read-only project root (`code = ro`,
+the `planner` preset)"."""
 import os
 
 from agentbox import grantcheck, mounts, presets, projectkeys, session
@@ -162,7 +163,7 @@ class TheShow(SettingsCase):
 class HooksIntoTheWritableGrant(SettingsCase):
     """The case the proposal's step 2 exists for: a read-only root's own .git/config pointing core.hooksPath into
     the writable plans grant. The owner's host git would run what the agent wrote there, so the plan must
-    cover the target read-only (merged with wt-gitgap, 18 Nov)."""
+    cover the target read-only."""
 
     def test_the_hooks_path_target_in_the_plans_grant_is_covered_read_only(self):
         import subprocess

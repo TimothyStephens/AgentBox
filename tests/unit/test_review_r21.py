@@ -13,7 +13,7 @@ from .helpers import SettingsCase
 
 
 class NamesAreWholeStrings(unittest.TestCase):
-    """#18: `^...$` with re.match accepted a trailing newline; `\\d` accepted non-ASCII digits."""
+    """`^...$` with re.match accepts a trailing newline, and `\\d` non-ASCII digits: names refuse both."""
 
     def test_a_trailing_newline_is_refused(self):
         self.assertFalse(registry.NAME.fullmatch("foo\n"))
@@ -38,8 +38,9 @@ class NamesAreWholeStrings(unittest.TestCase):
 
 
 class RegistryEditsAreLocked(SettingsCase):
-    """#20: every registry edit was load-modify-save with no lock and one shared `.tmp`; `ab project set` in one
-    terminal and `ab deploy` storing its address in another could lose an update or hit ENOENT on the rename."""
+    """Every registry edit is load-modify-save under a lock, with a temporary of its own: `ab project set` in one
+    terminal and `ab deploy` storing its address in another must not lose an update or hit ENOENT on the
+    rename."""
 
     def hold(self):
         import fcntl
@@ -96,7 +97,7 @@ class RegistryEditsAreLocked(SettingsCase):
         self.assertEqual(seen, ["locked", "locked"], cli_project)
 
     def holder_edits_while_waiting(self, run):
-        """Review 23 Nov, #11: another editor holds the lock, having loaded the registry; while `run` (in this
+        """Another editor holds the lock, having loaded the registry; while `run` (in this
         thread) waits, it saves its own change to p2 and releases. Both edits must survive: a command that
         loads before taking the lock, or takes none, writes back a registry without the holder's change, or
         has its own change overwritten by the holder's stale copy."""
@@ -164,8 +165,7 @@ class RegistryEditsAreLocked(SettingsCase):
         self.assertEqual(reg["web"]["lan_addr"], "192.0.2.10")
 
     def test_a_failed_save_leaves_no_temporary(self):
-        """Review 23 Nov (possible, confirmed): each save has a temporary of its own, so one a failed write left
-        behind was never cleaned up."""
+        """Each save has a temporary of its own, so a failed save removes its own: no later save would."""
         self.project("p1")
         reg = registry.load(self.settings.registry_path)
         with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
@@ -191,8 +191,8 @@ class RegistryEditsAreLocked(SettingsCase):
 
 
 class HandEditedTypes(SettingsCase):
-    """#22: a hand-edited value of the wrong type was a traceback (`extra_domains = [1]` gave AttributeError)
-    or stored as-is (`data_ro = "x"`). Now an AgentboxError that names the key."""
+    """A hand-edited value of the wrong type is an AgentboxError that names the key, not a traceback
+    (`extra_domains = [1]` raising AttributeError) or stored as-is (`data_ro = "x"`)."""
 
     def test_registry_values_of_the_wrong_type_are_refused_by_name(self):
         cases = {"extra_domains": [1], "swap": "x", "data_ro": "/x", "data_rw": [1], "root": 5,
@@ -233,8 +233,8 @@ class HandEditedTypes(SettingsCase):
 
 
 class KeysSetWithABrokenKeyFile(SettingsCase):
-    """Review 23 Nov (possible, confirmed): `ab keys set` ran every key file through the checks before it asked,
-    so a broken one -- even the one it was about to replace -- refused the command that would fix it."""
+    """A broken key file -- even the one `ab keys set` is about to replace -- must not refuse the command that
+    would fix it."""
 
     def test_a_broken_key_file_can_be_replaced(self):
         import io
@@ -257,7 +257,7 @@ class KeysSetWithABrokenKeyFile(SettingsCase):
 
 
 class KeyNamesThatShareAnEnvVar(SettingsCase):
-    """#22: `my-llm` and `my_llm` are both AB_KEY_MY_LLM; one key silently replaced the other in a session."""
+    """`my-llm` and `my_llm` are both AB_KEY_MY_LLM, so one key would silently replace the other in a session."""
 
     def test_set_refuses_a_name_whose_variable_is_taken(self):
         keys.set_key(self.settings, "my-llm", read=lambda _p: "k1", out=open(os.devnull, "w"))
@@ -280,7 +280,7 @@ class KeyNamesThatShareAnEnvVar(SettingsCase):
 
 class HelpSaysWhatIsSupported(SettingsCase):
     def test_keys_rotate_offers_only_agents_with_a_subscription_token(self):
-        """Nit: `ab keys rotate omp` passed argparse and failed later; tokens.py told users to run it."""
+        """`ab keys rotate omp` is refused by argparse, not later, and tokens.py names `ab keys rotate claude`."""
         from agentbox import tokens
         code, out = self.ab("keys", "rotate", "omp")
         self.assertEqual(code, 2, out)
