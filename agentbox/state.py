@@ -1,5 +1,5 @@
 """A project's agent state on the host: the one-time move into the inbox, `--fresh`'s reset, and the
-per-session ephemeral and build-cache directories. Moved out of session.py (item 54); session re-exports it."""
+per-session ephemeral and build-cache directories. session re-exports it."""
 import os
 import shutil
 import time
@@ -21,7 +21,8 @@ def migrate_state_to_inbox(settings, project, adapter, warn):
     Those paths (`skills/`, `agents/`, and Claude's state `CLAUDE.md`) are read-only mounts now, so
     whatever is under them would be shadowed and invisible rather than loaded. Nothing is deleted: it is
     moved to the inbox, where `ab profile harvest` can promote it into the shared profile or dismiss it.
-    Returns the names moved."""
+    Empty leftovers are removed, and a copy identical to the profile's is deleted; each outcome is reported
+    through `warn`. Returns the names moved."""
     src_dir = settings.state_dir(project, adapter.name)
     inbox = settings.inbox_dir(project, adapter.name)
     moved, removed, unreadable, stuck = [], [], [], []
@@ -31,11 +32,7 @@ def migrate_state_to_inbox(settings, project, adapter, warn):
         src = os.path.join(src_dir, name)
         if not os.path.exists(src) or os.path.islink(src):
             continue
-        # A bind whose destination does not exist gets its mount point created by the container runtime,
-        # so the state dir collects an empty file or directory that the launcher did not write and may not
-        # be able to read (the owner and mode are the runtime's to choose; `_own_mount_point` now creates
-        # these itself, so this handles the ones earlier sessions left). Neither holds anything, so neither
-        # is content to rescue: both are simply removed, as an empty directory always was.
+        # An empty file or directory is a mount point the container runtime made: nothing to rescue.
         try:
             empty = (not os.listdir(src)) if os.path.isdir(src) else (os.lstat(src).st_size == 0)
         except OSError:

@@ -28,6 +28,8 @@ def check_token_file(path):
 
 
 def rotate(path, agent, read=getpass.getpass, out=sys.stderr):
+    """Prompt for a new token with `read` and write it to `path` (0600, atomically), with instructions on
+    `out`. Raises AgentboxError for an empty token or one with whitespace."""
     print(f"Rotate the {agent} token:\n"
           f"  1. In another terminal on this host, run:  claude setup-token\n"
           f"  2. Paste the token it prints below (input is hidden).\n"
@@ -39,11 +41,9 @@ def rotate(path, agent, read=getpass.getpass, out=sys.stderr):
         print("warning: this does not look like a Claude token (expected sk-ant-...); saving anyway", file=out)
     d = os.path.dirname(path)
     os.makedirs(d, mode=0o700, exist_ok=True)
-    # The directory lists what keys exist: the owner's only, however it was made (item 49).
+    # The directory lists what keys exist: the owner's only, however it was made.
     mode = os.stat(d).st_mode & 0o777
     if mode & 0o077:
         os.chmod(d, mode & 0o700)
-    # A leftover `.new` -- from a crash, or planted beside the token -- is removed and the temporary made
-    # fresh, and it is on disk before the rename, so a power cut cannot leave an empty token.
     write_private(path, token + "\n", tmp_suffix=".new")
     print(f"saved {path}; new sessions use it, running sessions keep the old one until restarted", file=out)

@@ -1,36 +1,18 @@
 # agentbox OMP image: agentbox-base plus Bun, the OMP CLI at a pin, and Chromium.
 #
-# Build with `make omp-image` (tags localhost/agentbox-omp:latest and :<date>). It no longer comes FROM
-# localhost/omp-env; what omp-env provided is reproduced here, and what it provided that agentbox does not
-# use is left out. Each departure from omp-env's own Containerfile, deliberately:
-#
-#   * **the OMP pin applies.** omp-env declares `ARG OMP_VERSION` ABOVE its FROM, so the ARG is out of
-#     scope by the time `npm install -g @oh-my-pi/pi-coding-agent@${OMP_VERSION}` runs: it asks for 18.1.3
-#     and installs whatever npm's latest was (18.1.11, in the image agentbox used until now). Declared
-#     below the FROM here, and the build asserts the installed binary reports it.
-#   * **Bun is pinned and checksum-verified.** omp-env runs `curl https://bun.sh/install | bash`, which
-#     installs whatever that script serves and verifies nothing. OMP needs Bun to load extensions at all
-#     (`@oh-my-pi/pi-coding-agent@18.13.3` declares `engines.bun >= 1.4.4`), so it is a runtime dependency
-#     and gets the same treatment as every other download here.
-#   * **node comes from agentbox-base** (the official node image; the major is `NODE_MAJOR` in the
-#     Makefile). omp-env used node 22; agentbox moved to 26, the current LTS, on 4 Nov -- which is a change
-#     of OMP's node major, so `make itest` and `make omp-live` are the gate behind it.
-#   * **left out, and why:** `podman` and `docker.io` (the base carries the pinned podman-remote 5.x
-#     client, which must shadow Debian's 4.3 -- no agentbox path invokes either of omp-env's); `nano`,
-#     `vim` and neovim, the pi-bridge lua config and `EDITOR`/`VISUAL`/`PI_NVIM_APPNAME` (an editor is a
-#     personal choice, and belongs in a personal layer -- `ab image build omp`); `gnupg` (nothing in a
-#     session verifies a signature); omp-env's `.bashrc` and its global git identity (agentbox passes a git
-#     identity through the environment, see `session.git_identity`). git, curl, jq, ripgrep, fd, the
-#     C/C++ toolchain, python3 and pip are all in agentbox-base already.
+# Build with `make omp-image` (tags localhost/agentbox-omp:latest and :<date>). The OMP pin is asserted
+# after install, Bun is pinned and checksum-verified (OMP needs it to load extensions), and node comes from
+# agentbox-base. What omp-env's image had and this one leaves out (editors, gnupg, Debian's podman, a global
+# git identity), and why: see docs/decisions.md, "4 November 2026 -- the agent images build their own CLI,
+# on agentbox-base".
 #
 # Why each thing that IS here:
 #   * chromium plus the Playwright/Chromium runtime libraries: OMP's browser tool uses
 #     PUPPETEER_EXECUTABLE_PATH, so ~/.omp/puppeteer is never mounted and the browser must be the image's;
-#   * debugpy: the debugger probe needs it, and `python`, which agentbox-base has carried since 19 Nov
-#     (python-is-python3 was here; skills call `python` in every agent, so it moved down) (design: OMP adapter);
+#   * debugpy: the debugger probe needs it (design.md, "Adapters"); `python` itself comes from agentbox-base;
 #   * /root is 0700 in the base and Bun lives in /root/.bun. The sandbox runs as the host user
 #     (--userns=keep-id), so /root is opened to 0755 -- after a step that fails the build if /root holds
-#     anything credential-like (review 2026-10-01 #8);
+#     anything credential-like;
 #   * /root/.omp -> $AB_HOME/.omp: the plugin links `omp-env install` writes on the host are absolute
 #     /root/.omp/... paths, and inside a session ~/.omp is under the host user's home.
 ARG BASE=localhost/agentbox-base:latest
@@ -65,11 +47,9 @@ RUN set -eux; \
     /root/.bun/bin/bun --version | grep -Fx "${BUN_VERSION}"
 ENV PATH="/root/.bun/bin:${PATH}"
 
-# OMP, at the pin this file names -- asserted, not assumed (see the note on omp-env's ARG above).
-# --ignore-scripts as in the Pi image: no dependency's install script runs here. Of the 179 packages 18.13.3
-# resolves to (22 Nov), the scripts are onnxruntime-node's postinstall, which fetches CUDA providers from
-# NuGet for a container with no GPU (the CPU binary ships in its tarball), and protobufjs's, which only
-# prints a warning. OMP needs neither.
+# OMP, at the pin this file names -- asserted, not assumed (ARG after the FROM: see images/base/Containerfile).
+# --ignore-scripts as in the Pi image: no dependency's install script runs here, and OMP needs none of them.
+# See docs/decisions.md, "22 Nov 2026: the whole-repo review of 21 Nov, fixed".
 ARG OMP_VERSION=18.13.3
 RUN set -eux; \
     npm install -g --no-audit --no-fund --fetch-retries 5 --ignore-scripts \
@@ -92,11 +72,8 @@ RUN found=$(find /root -maxdepth 4 \( -name .npmrc -o -name .git-credentials -o 
     if [ -n "$found" ]; then echo "credential-like files in /root: $found" >&2; exit 1; fi
 RUN chmod 0755 /root && ln -sfn "${AB_HOME}/.omp" /root/.omp
 
-# No PLAYWRIGHT_BROWSERS_PATH: it pointed at ~/.omp/.cache/ms-playwright, a host cache agentbox stopped
-# mounting on 4 Nov (the image carries chromium and OMP's browser tool uses PUPPETEER_EXECUTABLE_PATH, so
-# the cache was a second copy nobody read). ~/.omp is a tmpfs in a session, so leaving the variable set
-# would have pointed Playwright at an empty directory. A base built with Playwright (image_playwright, 19 Nov)
-# sets it to its own read-only /opt/ms-playwright, which this layer inherits and must not override.
+# No PLAYWRIGHT_BROWSERS_PATH here: a base built with Playwright sets it to its own /opt/ms-playwright, which
+# this layer inherits and must not override.
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_CACHE_DIR=/tmp/pip-cache

@@ -23,6 +23,7 @@ TITLE = "agentbox-playwright-check"
 
 
 def main(version, revision, browser_version):
+    """Check the three conditions in the module docstring; exits non-zero with the reason on the first failure."""
     # The distribution's metadata: the package has no `__version__` (checked on 1.65.2).
     installed = dist_version("playwright")
     if installed != version:

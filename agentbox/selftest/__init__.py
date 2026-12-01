@@ -14,6 +14,7 @@ from .runner import Result
 
 
 def _token_value(path):
+    """The stripped contents of a credential file, or "" when there is none."""
     if not path or not os.path.isfile(path):
         return ""
     with open(path) as f:
@@ -21,10 +22,12 @@ def _token_value(path):
 
 
 def _secret_values(sess):
+    """The session's credential values (token and keys), for the leak checks."""
     return [v for v in (_token_value(p) for p in sess.secret_files()) if v]
 
 
 def _state_mounts(sess):
+    """The container paths that hold the agent's per-project state."""
     if sess.adapter.state_mount:
         return [sess.adapter.state_mount]
     return [dst for src, dst, ro in sess.setup.mounts if not ro and inside(src, sess.state_dir)]
@@ -56,6 +59,8 @@ def _grep_tree(root, needle):
 
 
 def build_cases(sess, settings):
+    """A runner.Builder holding every probe case for this prepared session: filesystem, network, Playwright,
+    podman and, for the dev tier, the dev-stack cases."""
     p = sess.project
     reg = load_registry(settings.registry_path)
     others = [(n, q["root"]) for n, q in reg.items() if n != p.name and q.get("root")]
@@ -100,7 +105,7 @@ def make_canary(sess, settings):
 
 def canary_result(canary):
     """None when the canary exists, else the FAIL line: with podman access on, the cross-project refusals are
-    guarantees of the design, and a run that could not check them has not passed (was a SKIP that exited 0)."""
+    guarantees of the design, and a run that could not check them has not passed."""
     if canary:
         return None
     return Result("canary container in another project", "FAIL",
@@ -109,6 +114,7 @@ def canary_result(canary):
 
 
 def live_containers(sess):
+    """The names of the containers in the session's observed compose project."""
     p = sess.podman.run(["ps", "-a", "--format", "{{.Names}}"]
                         + label_filters({sockguard.COMPOSE_LABEL: sess.podman_live}), check=False)
     return sorted((p.stdout or "").split())
@@ -116,7 +122,7 @@ def live_containers(sess):
 
 def cli_version_result(agent, cli_ver):
     """PASS with the image's recorded agent CLI version, or SKIP when the image carries no version label
-    (every Result needs a detail — an earlier two-arg PASS crashed once the label was present, 16 Oct)."""
+    (every Result needs a detail)."""
     if cli_ver:
         return Result(f"{agent} CLI version", "PASS", cli_ver)
     return Result(f"{agent} CLI version", "SKIP",
@@ -124,7 +130,8 @@ def cli_version_result(agent, cli_ver):
 
 
 def run(settings, agent, project_name, *, podman=None, warn=None):
-    """Returns (results, raw_output)."""
+    """Run the selftest: prepare a real session of `agent` on `project_name`, run the probe in it, score the
+    cases and add the host-side checks. Returns (results, raw_output), both scrubbed of credential values."""
     project = sessionmod.load_project(settings, project_name)
     sess = sessionmod.make_session(settings, agent, project, podman=podman, warn=warn)
     sess.prepare()
@@ -154,7 +161,7 @@ def run(settings, agent, project_name, *, podman=None, warn=None):
 
 def _diagnose(sess, cases, results, warn):
     """A failed proxied check gets the proxy's log lines for its host, the DNS answer and the time taken, in its
-    detail and in <logs>/<session>-<start>-selftest-diag.log (Tim, 2 Oct: diagnose the egress flake)."""
+    detail and in <logs>/<session>-<start>-selftest-diag.log."""
     if not any(r.verdict == "FAIL" and runner.proxied_target(c) for c, r in zip(cases, results)):
         return
     try:
@@ -201,14 +208,15 @@ def podman_config_check(sess):
 
 def _session_snapshot(sess):
     """This session's pre-session snapshot, as backup.snapshot returned it to the session, when it is still
-    there; else None. Not re-derived from the names in the backups directory: that took the local-time stamp
-    against a local-time floor, which fails across a DST change (review 23 Nov), and a substring match before
-    it let an old `-proj10` pass for `proj1` (22 Nov 2026, review #26)."""
+    there; else None. Not re-derived from the names in the backups directory, which cannot be matched to this
+    session reliably (local-time stamps, project names that prefix one another)."""
     path = getattr(sess, "snapshot_path", None)
     return path if path and os.path.isdir(path) and not os.path.islink(path) else None
 
 
 def host_checks(sess, settings, output):
+    """The checks made on the host after the session: the backup exists, the session was torn down, and no
+    credential value is on disk or in the probe `output`."""
     res = []
     p = sess.project
     snaps = settings.project_backups_dir(p.name)

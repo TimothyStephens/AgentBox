@@ -73,6 +73,7 @@ GRACE = 5        # seconds to wait for the pipes to close once a timed-out comma
 
 
 def _kill_group(proc):
+    """SIGKILL `proc`'s process group, or `proc` alone when the group cannot be signalled."""
     try:
         os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
@@ -85,13 +86,11 @@ def _kill_group(proc):
 def _bounded(argv, *, timeout, grace=None):
     """subprocess.run(capture_output=True, text=True, timeout=...) with no unbounded wait anywhere.
 
-    subprocess.run kills only its direct child on a timeout, then waits WITHOUT a limit for the output
-    pipes to close; a grandchild still holding them (a helper `tm` or a git hook left in the background)
-    keeps that wait going forever. Suspected in the 18 Nov stall of a teardown in `tm session end`. So the
-    child runs in its own session and process group, a timeout kills the whole group, and the wait after the
-    kill is bounded by `grace` too: something that left the group (its own setsid) is given up on, its pipes
-    closed. stdin is /dev/null: a child outside the terminal's foreground group that read the terminal would
-    be stopped by SIGTTIN, another wait with no end."""
+    subprocess.run waits without a limit for a grandchild still holding the pipes, so the child runs in its
+    own process group, a timeout kills the whole group, and the wait after the kill is bounded by `grace`.
+    stdin is /dev/null (a background read of the terminal would stop on SIGTTIN). Raises TimeoutExpired.
+    See docs/decisions.md, "19 Nov 2026: Toulmin's `tm` and git calls run in their own process group, every
+    wait bounded"."""
     grace = GRACE if grace is None else grace
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, start_new_session=True)
@@ -118,6 +117,7 @@ def _bounded(argv, *, timeout, grace=None):
 
 
 def _run(argv, *, timeout=60, grace=None):
+    """`_bounded`, with a missing binary or a timeout raised as AgentboxError."""
     try:
         return _bounded(argv, timeout=timeout, grace=grace)
     except OSError as e:
@@ -178,6 +178,7 @@ def write_token(run_dir, token):
 
 
 def socket_container_path(record):
+    """The Toulmin socket's path inside the container."""
     rel = os.path.relpath(os.path.realpath(record["socket"]), os.path.realpath(record["mount_socket_dir"]))
     return os.path.join(SOCKET_DIR_DST, rel)
 
@@ -199,6 +200,7 @@ def mcp_server(record):
 # ---- must_not_mount --------------------------------------------------------------------------------------
 
 def _is_glob(entry):
+    """Does a must-not-mount entry hold a glob character?"""
     return any(ch in entry for ch in "*?[")
 
 
@@ -222,10 +224,8 @@ def violations(must_not_mount, sources, allowed=()):
                 hit = any(fnmatch.fnmatchcase(a, entry) for a in ancestors)
                 first = min(entry.index(c) for c in "*?[" if c in entry)
                 prefix = entry[:first].rstrip("/") or "/"
-                # A wildcard before the last component (`/srv/*/keys`): a source between the literal prefix
-                # and the match (`/srv/a`) exposes it, and which ones do cannot be told from the pattern, so
-                # anything under the prefix's directory is refused (fail closed; 22 Nov 2026, review #10).
-                # A trailing glob (`/tmp/toulmin-1000/*`, the contract's form) is unaffected.
+                # A wildcard before the last component (`/srv/*/keys`): any source under the prefix's directory
+                # might expose a match, so all are refused (fail closed). A trailing glob is unaffected.
                 mid = "/" in entry[first:]
                 under = (entry[:max(entry.rfind("/", 0, first), 0)] or "/") if mid else None
                 if hit or (prefix != "/" and inside(prefix, real)) or (under and inside(real, under)):
@@ -265,10 +265,12 @@ def canonical_json(obj):
 
 
 def mounts_hash(entries):
+    """`sha256:<hex>` of the canonical JSON of a mount list."""
     return "sha256:" + hashlib.sha256(canonical_json(entries).encode("utf-8")).hexdigest()
 
 
 def confirm_message(record, *, preset, network, mounts_hash_value, project_root, agent, clone=None):
+    """The `tm session confirm` message (contract 2.2): the posture, the mounts hash and container paths."""
     doc = {"handshake": HANDSHAKE, "session": record["session"], "preset": preset, "isolation": "container",
            "network": network, "lists_applied": True, "mounts_hash": mounts_hash_value,
            "container_paths": {"socket_dir": SOCKET_DIR_DST, "bridge": BRIDGE_DST, "project_root": project_root},
@@ -279,12 +281,13 @@ def confirm_message(record, *, preset, network, mounts_hash_value, project_root,
 
 
 def _write_json(run_dir, name, doc):
+    """Write `doc` as a private JSON file in the run dir; returns its path."""
     return write_private(os.path.join(run_dir, name), json.dumps(doc, indent=1, sort_keys=True))
 
 
 def confirm(record, doc, run_dir):
     """`tm session confirm <session> --json FILE`. A non-zero exit aborts the session before the container
-    exists (the caller has not run `podman run` yet)."""
+    exists (the caller has not run `podman run` yet): raises AgentboxError. Returns the message file's path."""
     path = _write_json(run_dir, CONFIRM_FILE, doc)
     p = _run([record["tm"], "session", "confirm", record["session"], "--json", path])
     if p.returncode != 0:
@@ -313,6 +316,7 @@ def serve(record, run_dir):
 
 
 def _cmdline(pid):
+    """The argv of process `pid`, or None when it cannot be read."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             return [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
@@ -366,6 +370,7 @@ def head_of(repo, ref=None):
 
 
 def end_message(record, meta, exit_reason):
+    """The `tm session end` message: session, base and head (and the clone, in clone mode), exit reason, time."""
     clone = meta.get("clone") or {}
     if clone:
         head = head_of(clone["clone"], f"refs/heads/{clone['branch']}") or clone["base"]

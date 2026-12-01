@@ -1,8 +1,7 @@
 # agentbox Claude image: agentbox-base plus the Claude Code CLI, at a pin.
 #
-# Build with `make claude-image` (tags localhost/agentbox-claude:latest and :<date>). It no longer comes
-# FROM localhost/claudecode -- the CLI is installed here, so the version in the image is the version this
-# file names, and `ab selftest` can hold it to that.
+# Build with `make claude-image` (tags localhost/agentbox-claude:latest and :<date>). The CLI is installed
+# here, so the version in the image is the version this file names, and `ab selftest` can hold it to that.
 #
 # How the pin is enforced, which is the point of installing it ourselves:
 #   * `npm install` of an EXACT version verifies the tarball against the registry's integrity metadata

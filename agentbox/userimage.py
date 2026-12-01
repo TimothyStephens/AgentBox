@@ -15,9 +15,8 @@ Three things make it safe to run an image the user built:
   * **it must still be a working session image.** The harness image and the built image are each run once,
     offline, and asked for the agent's version and for `git`, `rg`, `python3` and the podman client. The
     answers are COMPARED: a layer must not lose a tool the harness image has, and must not change the
-    agent. Comparing rather than checking against a fixed list is the point -- the first real
-    `ab image build claude` was rejected for "missing rg" when `rg` is not in that harness image either,
-    so the layer was being held to a standard its own base fails.
+    agent. See docs/decisions.md, "4 November 2026 -- a layer is checked against its own base, not against a
+    list".
 
 A rejected build is never tagged: it is built under a candidate tag, checked, and only then given the real
 one. So the last good image stays exactly where it was, and the failure is a message rather than a session
@@ -43,16 +42,17 @@ PINNED_CONFIG = ("User", "Entrypoint", "Cmd")
 
 
 def _config(doc):
+    """The `Config` part of an image inspect document ({} when absent)."""
     return (doc or {}).get("Config") or {}
 
 
 def image_labels(doc):
-    """An image's labels. podman reports them both at the top level and under Config; a label set by
-    `podman build --label` shows up in both, but reading one place only has no reason to be the gamble."""
+    """An image's labels from its inspect document, top-level and `Config` ones merged (podman reports both)."""
     return {**((doc or {}).get("Labels") or {}), **(_config(doc).get("Labels") or {})}
 
 
 def _path_of(doc):
+    """The image's PATH environment value ("" when unset)."""
     for entry in _config(doc).get("Env") or []:
         name, sep, value = entry.partition("=")
         if sep and name == "PATH":
@@ -97,8 +97,7 @@ USER_LAYER_LABEL = "agentbox.user-layer"
 def any_built(podman, agent):
     """Is there a personal layer for this agent at all, under any key?
 
-    This is what tells "out of date" from "never built". `ab image build` labels what it builds, so the
-    question is answered by the label rather than by guessing from tag names."""
+    This is what tells "out of date" from "never built", answered by the label `ab image build` sets."""
     return bool(podman.images_json({USER_LAYER_LABEL: agent}))
 
 
@@ -120,11 +119,8 @@ def probe(podman, ref, agent_bin):
 def verify(podman, harness, candidate, agent_bin, pinned_version, *, run_check=True):
     """[] when the candidate is a usable layer on `harness`, else the reasons it is not.
 
-    Every check is RELATIVE to the harness image. The first real `ab image build claude` was rejected for
-    "missing from the image: rg" -- when `rg` is not in that harness image either, so the layer was being
-    held to a standard its own base fails (ripgrep arrives with agentbox-base). A layer can only be asked
-    not to have BROKEN anything: what it must not do is lose a tool, move the agent, or change how the
-    launcher starts it."""
+    Every check is RELATIVE to the harness image: a layer must not lose a tool, move the agent, or change how
+    the launcher starts it (PINNED_CONFIG and PATH). `run_check=False` compares the config only."""
     base, built = podman.image_json(harness), podman.image_json(candidate)
     bad = []
     for key in PINNED_CONFIG:
@@ -155,13 +151,8 @@ def verify(podman, harness, candidate, agent_bin, pinned_version, *, run_check=T
         bad.append(f"{agent_bin} reports {version!r}, but {harness} reports {base_version!r}: a layer may "
                    f"not change the agent")
     elif pinned_version and pinned_version not in version:
-        # Both agree, and neither carries the pin the label names: the harness image is off its own pin,
-        # which is a `make <agent>-image` problem. Reported here because this is where it becomes visible.
-        #
-        # Containment, not equality: the label holds the pinned VERSION (`2.1.318`) while the binary
-        # reports its own banner (`2.1.318 (Claude Code)`, `omp/18.13.3`). The image build already greps
-        # the binary's output for the pin, so this is the backstop for a harness image that has gone stale
-        # since, not the primary gate.
+        # The harness image is off its own pin. Containment, not equality: the label holds the version
+        # (`2.1.318`), the binary prints a banner (`2.1.318 (Claude Code)`).
         bad.append(f"{agent_bin} reports {version!r} in both this layer and {harness}, but {harness} is "
                    f"labelled {pinned_version!r} -- the harness image is off its own pin; rebuild it")
     return bad
@@ -217,4 +208,5 @@ def build(settings, podman, agent, *, force=False, run_check=True, out=print):
 
 
 def _discard(podman, ref):
+    """Remove image `ref`, ignoring failure."""
     podman.run(["image", "rm", "-f", ref], check=False)

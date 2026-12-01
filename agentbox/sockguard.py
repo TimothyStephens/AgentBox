@@ -7,13 +7,14 @@ agent --> gate --> a dev sockguard (owner isolation) --> podman service.
 
 The podman service is started per session by the launcher (no user unit is enabled on the host, and
 enabling one would be a systemd change), listens on a socket in <run>/services/<session> — deliberately
-OUTSIDE the session's run dir, so no launcher mount rule can reach the raw socket (review #6) — and is
+OUTSIDE the session's run dir, so no launcher mount rule can reach the raw socket — and is
 stopped at teardown. Only the sockguard container mounts it. The agent gets sockguard's socket.
 
-Tier `observe` (step 4): list, inspect (Docker API) and per-container stats, only on containers of the
+Tier `observe`: list, inspect (Docker API) and per-container stats, only on containers of the
 project's live compose project (`io.podman.compose.project=<compose_project>`); environments are redacted.
-Logs only when the project sets `observe_logs = true`. No libpod inspect, top or pods (review 2026-10-01). No writes, no exec, no image pulls. Sockguard's `mode: audit` forwards what the rules would deny,
-so it is never used in a session; `discovery_config` is for a test that harvests what a client calls.
+Logs only when the project sets `observe_logs = true`. No libpod inspect, top or pods. No writes, no exec, no
+image pulls. Sockguard's `mode: audit` forwards what the rules would deny, so it is never used in a session;
+`discovery_config` is for a test that harvests what a client calls.
 """
 import json
 import os
@@ -25,18 +26,18 @@ import time
 
 from .errors import AgentboxError
 
-# Popen handles for the service/gate we started in THIS process, keyed by (real service dir, kind). They are
-# killed by PID (so `ab session gc` can stop a crashed session's leftovers with no handle), but when we do hold the
-# handle, stop_service reaps it too — otherwise the Popen object is GC'd at exit with returncode unset and
-# CPython warns "subprocess <pid> is still running" even though it is long dead (found 7 Oct, itest leak).
+# Popen handles for the service/gate started in THIS process, keyed by (real service dir, kind). They are
+# killed by PID; stop_service also reaps the handle, or CPython warns "subprocess <pid> is still running" at exit.
 _PROCS = {}
 
 
 def _track(service_dir, kind, proc):
+    """Remember `proc` so stop_service can reap it."""
     _PROCS[(os.path.realpath(service_dir), kind)] = proc
 
 
 def _reap_tracked(service_dir, kind):
+    """Wait for (or mark done) the tracked Popen of this service dir and kind, if this process holds one."""
     proc = _PROCS.pop((os.path.realpath(service_dir), kind), None)
     if proc is None or proc.returncode is not None:
         return
@@ -56,6 +57,7 @@ COMPOSE_LABEL = "io.podman.compose.project"
 
 
 def _allow(method, *paths):
+    """Sockguard allow rules for `method` on each of `paths`."""
     return [{"match": {"method": method, "path": p}, "action": "allow"} for p in paths]
 
 
@@ -65,13 +67,8 @@ def _allow(method, *paths):
 # json, logs and top, libpod/pods/json. `podman stats` calls GET /libpod/containers/stats, which reports every
 # container on the host with no label filter; sockguard refuses it in every mode, so stats are per container
 # through the Docker API (/containers/<name>/stats), which is scoped.
-#
-# Review 2026-10-01 #1 and #4 (reproduced in test_step4_sockguard.test_h): libpod inspect returns
-# `CreateCommand` with every `-e KEY=VALUE` the container was created with (sockguard redacts only
-# Config.Env), so the live stack's secrets leaked; pod list and inspect are not label-scoped (another
-# project's pod was readable); `top` runs ps inside a live container and takes caller-chosen ps flags.
-# So: lists on both surfaces (no create command in them), inspect and stats through the Docker API only,
-# no top, no pods.
+# Not allowed: libpod inspect (its `CreateCommand` carries every `-e KEY=VALUE`, unredacted), pods (not
+# label-scoped) and `top` (caller-chosen ps flags in a live container); test_step4_sockguard.test_h pins this.
 OBSERVE_RULES = (
     _allow("GET", "/_ping", "/libpod/_ping", "/version", "/libpod/version")
     + _allow("HEAD", "/_ping", "/libpod/_ping")
@@ -86,11 +83,13 @@ DENY_REST = [{"match": {"method": "*", "path": "/**"}, "action": "deny",
 
 
 def observe_rules(logs=False):
+    """The observe tier's rule list, with the log rules when `logs`, then deny-all."""
     return list(OBSERVE_RULES) + (list(LOG_RULES) if logs else []) + DENY_REST
 
 
 def config(compose_project, *, mode="enforce", rules=None, logs=False):
-    """The sockguard config for one session (JSON, which sockguard's YAML loader reads)."""
+    """The sockguard config for one session's observe tier (JSON, which sockguard's YAML loader reads),
+    showing only `compose_project`'s containers. Raises AgentboxError for a bad mode or project name."""
     if mode not in ("enforce", "audit"):
         raise AgentboxError(f"sockguard mode {mode!r}")
     if not compose_project or "=" in compose_project or "," in compose_project:
@@ -100,8 +99,7 @@ def config(compose_project, *, mode="enforce", rules=None, logs=False):
         "upstream": {"socket": UPSTREAM, "flavor": "podman"},
         "log": {"level": "info", "format": "json", "access_log": True,
                 "audit": {"enabled": True, "format": "json", "output": "stdout"}},
-        # observe no longer allows `top`, and allows `logs` only with the project's observe_logs; the
-        # visibility label limits what remains to the live stack
+        # the visibility label limits the reads the rules allow to the live stack
         "insecure_allow_read_exfiltration": True,
         "response": {"visible_resource_labels": [f"{COMPOSE_LABEL}={compose_project}"],
                      "redact_container_env": True, "redact_mount_paths": True,
@@ -214,6 +212,7 @@ def discovery_config(compose_project):
 
 
 def ping(path, timeout=5):
+    """Does a podman-API socket at `path` answer GET /_ping with 200?"""
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(timeout)
@@ -227,6 +226,8 @@ def ping(path, timeout=5):
 
 
 def wait_socket(path, timeout, what, alive=lambda: True):
+    """Wait until the socket at `path` answers a ping. Raises AgentboxError when `alive()` turns false or
+    `timeout` seconds pass; `what` names the process in the message."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         if os.path.exists(path) and ping(path):
@@ -240,7 +241,7 @@ def wait_socket(path, timeout, what, alive=lambda: True):
 def start_service(podman_bin, service_dir, timeout, *, slice_name="", unit="", tmpdir=None):
     """Start `podman system service` on <service_dir>/podman.sock. Returns (socket path, process); the PID is
     kept in <service_dir>/service.pid for teardown and gc. The service dir is <run>/services/<session>, outside
-    the session's run dir, so no launcher mount rule can reach the raw socket (review 2026-10-01 #6).
+    the session's run dir, so no launcher mount rule can reach the raw socket.
 
     With a slice, it runs in a transient scope under it (`systemd-run --user --scope`, which registers the
     scope and then execs podman in place, so the PID is the service's): its memory and tasks count against
@@ -256,8 +257,7 @@ def start_service(podman_bin, service_dir, timeout, *, slice_name="", unit="", t
                 "--"] + argv
     env = None
     if tmpdir:
-        # buildah keeps RUN --mount=type=cache directories under TMPDIR: a per-session one means no cache is
-        # shared with the host's or another session's builds (review 2026-10-01 step 5, RUN mounts)
+        # buildah keeps RUN --mount=type=cache directories under TMPDIR: per session, no cache is shared
         os.makedirs(tmpdir, mode=0o700, exist_ok=True)
         env = dict(os.environ, TMPDIR=tmpdir)
     proc = subprocess.Popen(argv, env=env,
@@ -271,6 +271,7 @@ def start_service(podman_bin, service_dir, timeout, *, slice_name="", unit="", t
 
 
 def _cmdline(pid):
+    """The argv of process `pid`, or None when it cannot be read."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             return [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
@@ -324,6 +325,7 @@ def kill_service(pid):
 
 
 def _stop(service_dir, pidfile, marker):
+    """Kill the process `pidfile` names if its command line still carries `marker` and the service dir."""
     try:
         with open(os.path.join(service_dir, pidfile)) as f:
             pid = int(f.read().strip())
@@ -346,7 +348,8 @@ def stop_service(service_dir):
 
 
 def start_gate(cfg_path, service_dir, listen, timeout, *, slice_name="", unit=""):
-    """Start the gate (python3 -m agentbox.gate <cfg>) for one session, in the slice like the service."""
+    """Start the gate (python3 -m agentbox.gate <cfg>) for one session, in the slice like the service, and wait
+    for its socket at `listen`. Returns the process; raises AgentboxError if it does not come up."""
     pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     argv = [sys.executable, "-m", "agentbox.gate", cfg_path]
     if slice_name:

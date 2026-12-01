@@ -1,5 +1,5 @@
 """The project's one session slot for an `ab session start`: taken under projectlock.guard, a dead holder's
-session reaped first. Moved out of session.py (item 54); session re-exports it."""
+session reaped first. session re-exports it."""
 import os
 
 from . import projectlock
@@ -20,10 +20,12 @@ class ProjectLock:
         self.session = ""
 
     def note(self, session_id):
+        """Record the session id in the lock once the session is named."""
         self.session = session_id
         projectlock.note_session(self.settings, self.project, session_id)
 
     def release(self):
+        """Drop the lock if this launcher still holds it; True when it did."""
         return projectlock.release(self.settings, self.project, pid=self.pid)
 
     def __enter__(self):
@@ -40,12 +42,10 @@ def lock_holder_state(settings, podman, holder):
     Gone means: its launcher process is not there AND nothing of its session is running or starting. The
     pid is checked with its start time, so a recycled pid is not mistaken for the original.
 
-    A launcher that is still alive is never treated as gone, even with no containers left -- a session in
-    prepare() looks exactly like that, and three audits ran into the version of this question that guessed
-    (F3, F2, F-1). A hung launcher therefore holds its project until `ab session kill` ends it, which is
-    the one action that can actually stop it; tearing down containers it does not have would free nothing.
+    A launcher that is still alive is never treated as gone, even with no containers left: a session in
+    prepare() looks exactly like that. A hung launcher holds its project until `ab session kill` ends it.
 
-    Raises if podman cannot be read: a lock is never stolen on a guess."""
+    Raises AgentboxError if podman cannot be read: a lock is never stolen on a guess."""
     pid, start = holder.get("pid"), holder.get("pid_start")
     if isinstance(pid, int) and pid > 0 and _start_time(pid) is not None and _start_time(pid) == start:
         return False, f"its launcher (pid {pid}) is still running"
@@ -67,19 +67,18 @@ def take_project_lock(settings, podman, project, warn=lambda m: None):
 
     Returns a ProjectLock. Raises AgentboxError naming `ab session attach` when a live session already holds it.
     The whole judgement runs under projectlock.guard, so two launchers cannot both find the same stale lock,
-    clear it, and each take a fresh one (item 16)."""
+    clear it, and each take a fresh one."""
     with projectlock.guard(settings, project):
         return _take_project_lock(settings, podman, project, warn)
 
 
 def _take_project_lock(settings, podman, project, warn):
+    """take_project_lock's body; the caller holds projectlock.guard."""
     pid = os.getpid()
     ok, holder = projectlock.acquire(settings, project, pid=pid, pid_start=_start_time(pid))
     if ok:
         lock = ProjectLock(settings, project, pid, _start_time(pid))
-        # Backstop: a live session of this project with no lock file at all. That happens to a session
-        # started before the lock existed, and to one whose lock was removed by hand -- and the lock would
-        # otherwise be handed out while that session is still writing the project's state.
+        # Backstop: a live session of this project with no lock file (its lock was removed by hand).
         other = live_session_of(settings, podman, project)
         if other:
             lock.release()
@@ -96,8 +95,7 @@ def _take_project_lock(settings, podman, project, warn):
         sid = holder.get("session") or ""
         mark = ((sessions(settings, podman).get(sid) or {}).get("stopping")) if sid else None
         if mark:
-            # its teardown holds the project only until its containers and networks are gone (decisions.md,
-            # 19 Nov 2026), so this is short unless a removal hangs
+            # its teardown holds the project only until its containers and networks are gone, so this is short
             raise AgentboxError(
                 f"{project} is shutting down ({stopping_text(mark)}; session {sid}); start it again once that "
                 f"is done, or `ab session kill {project}` ends it now (its logs and end-of-session scan are "
@@ -128,6 +126,7 @@ def _take_project_lock(settings, podman, project, warn):
 
 
 def _of_project(info, project):
+    """Does session `info` (from liveness.sessions) belong to `project`?"""
     return (info.get("meta") or {}).get("project") == project or any(
         c.get("project") == project for c in info.get("containers") or [])
 

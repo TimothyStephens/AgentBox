@@ -1,5 +1,6 @@
 #!/bin/bash
 # agentbox selftest probe. Runs inside the sandbox with the session's exact spec.
+# Usage: bash probe.sh < cases   (the cases come from runner.Builder.script; the output ends "__done__ ok")
 # Reads "<id> <op> [args...]" lines on stdin, each argument base64-encoded (a path with a space arrives whole),
 # and prints "<id> <observation>" lines.
 # It only observes: pass/fail is decided on the host. It never prints environment values.
@@ -78,8 +79,6 @@ except Exception as e:
 
 # playwright_probe -> PWPY's last line; with no line, why: a timeout, a kill (exit 137: SIGKILL, the memory
 # limit's OOM killer among them) or another exit status, with the last line Python or Chromium wrote to stderr.
-# The itest of 30 Nov saw two launches of the same image and spec say nothing, and one between them pass; the
-# old "(timed out?)" could not tell a hang from a kill.
 playwright_probe() {
   local out err rc line why
   out=$(mktemp) err=$(mktemp)

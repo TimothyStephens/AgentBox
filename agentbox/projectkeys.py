@@ -630,7 +630,8 @@ VALIDATORS = {
 
 def _shape(key, where, value):
     """The value's TOML type against the key's arity, before its validator sees it: a hand edit of the wrong
-    type (`extra_domains = [1]`, `data_ro = "/x"`) is refused with AgentboxError. `bool` keys and the fingerprint (a string or a list) are typed by their own validators."""
+    type (`extra_domains = [1]`, `data_ro = "/x"`) is refused with AgentboxError. `bool` keys and the
+    fingerprint (a string or a list) are typed by their own validators."""
     num = lambda v: isinstance(v, int) and not isinstance(v, bool)
     if key.arity == "bool" or key.validate == "fingerprint":
         return

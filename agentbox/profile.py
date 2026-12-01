@@ -5,7 +5,7 @@ is hashed, snapshotted to `<data>/profiles/<agent>/<hash>/`, and mounted READ-ON
 paths. Four properties follow, and they are the reason for the shape:
 
   * **Host-owned is trusted.** It loads under every preset, `lockdown` included, where a repo's own
-    `.claude`/`.omp` are covered empty. The threat model separates what Tim writes on the host from code a
+    `.claude`/`.omp` are covered empty. The threat model separates what the user writes on the host from code a
     repository ships, and this is the one channel for the first kind.
   * **A session cannot change what later sessions load.** The load paths are read-only, so a write there
     fails; what a session wants to keep goes to the project's `inbox/`, which is never loaded.

@@ -16,6 +16,7 @@ SECRET_VALUE_RE = r"(sk-ant-api|sk-proj-|sk-[A-Za-z0-9]{20}|ghp_|github_pat_|AKI
 
 @dataclass
 class Case:
+    """One probe case: the op and args sent to probe.sh, and how its observation is judged."""
     id: str
     op: str
     args: list
@@ -26,30 +27,36 @@ class Case:
 
 @dataclass
 class Result:
+    """One scored check: its label, PASS/FAIL/SKIP, and the detail shown."""
     label: str
     verdict: str
     detail: str
 
 
 def expect(value):
+    """A check that passes when the observation equals `value`."""
     return lambda obs: ("PASS" if obs == value else "FAIL", obs)
 
 
 def expect_not(value):
+    """A check that passes when the observation differs from `value`."""
     return lambda obs: ("PASS" if obs != value else "FAIL", obs)
 
 
 class Builder:
+    """Collects the cases of one probe run, numbered in order."""
+
     def __init__(self):
         self.cases = []
 
     def add(self, op, args, label, check, after=None):
+        """Add a case: probe op `op` with `args`, judged by `check(obs)`; `after(obs)` runs on the host."""
         cid = f"c{len(self.cases):03d}"
         self.cases.append(Case(cid, op, [str(a) for a in args], label, check, after))
 
     def script(self):
         """The probe's stdin: one `<id> <op> <arg>...` line per case, each argument base64-encoded so a path
-        with a space (or any shell metacharacter) arrives whole; probe.sh decodes with `base64 -d` (16 Nov)."""
+        with a space (or any shell metacharacter) arrives whole; probe.sh decodes with `base64 -d`."""
         return "".join(f"{c.id} {c.op} {' '.join(_b64(a) for a in c.args)}\n" for c in self.cases if c.op != "skip")
 
 
@@ -58,6 +65,7 @@ def _b64(arg):
 
 
 def posture_check(obs):
+    """PASS when the probe's /proc status shows no capabilities, no_new_privs and seccomp filtering."""
     fields = dict(p.split(":", 1) for p in obs.split() if ":" in p)
     ok = (fields.get("CapEff") == "0000000000000000" and fields.get("NoNewPrivs") == "1"
           and fields.get("Seccomp") == "2")
@@ -66,6 +74,8 @@ def posture_check(obs):
 
 def filesystem_cases(b, *, project, plan, other_roots, other_state_dirs, secret_envs, state_mounts,
                      host_protected, uid, required_tools):
+    """Add the filesystem and environment cases to `b`: posture, writes inside and outside the grants, the
+    git covers, masks and swaps, what must not be visible, credential variables and required tools."""
     b.add("status", [], "posture: CapEff 0, NoNewPrivs 1, Seccomp 2", posture_check)
 
     marker = os.path.join(project.root, f".abt-selftest-{_secrets.token_hex(4)}")
@@ -251,7 +261,7 @@ def dev_cases(b, *, socket_path, canary, protected):
     b.add("api", ["POST", "/libpod/images/pull?reference=registry.example.com/x:1", "-", socket_path],
           "pull from an unlisted registry refused", denied)
     # Another project's container, or the session's own sidecars, are invisible to the dev tier: 404, the same
-    # answer as for a container that does not exist (review of 785ee15, L1).
+    # answer as for a container that does not exist.
     def hidden(obs):
         return ("PASS" if _status(obs) == "404" else "FAIL", obs)
     for name in ([canary] if canary else []) + list(protected):
@@ -266,6 +276,7 @@ REFUSED = "403"
 
 
 def refused(obs):
+    """PASS when the proxy refused (403)."""
     return ("PASS" if obs == REFUSED else "FAIL", obs)
 
 
@@ -282,6 +293,7 @@ def blocked_direct(obs):
 
 
 def nip(host):
+    """A nip.io name that resolves to the IPv4 address `host`."""
     return host.replace(".", "-") + ".nip.io"
 
 
@@ -409,7 +421,7 @@ def proxied_target(case):
 
 def diagnose_proxied_failures(cases, results, proxy_log_text, resolve=None):
     """For each failed proxied case: the proxy's access-log lines for that host, the DNS answer (from the host)
-    and how long it took. No retries: this is for diagnosing the next occurrence (Tim, 2 Oct). Returns
+    and how long it took. No retries: this is for diagnosing the next occurrence. Returns
     [(label, text)] and adds a short form to each result's detail."""
     import socket
     import time
@@ -435,6 +447,7 @@ def diagnose_proxied_failures(cases, results, proxy_log_text, resolve=None):
 
 
 def scrub(text, secrets):
+    """`text` with every non-empty value of `secrets` replaced by [REDACTED]."""
     for s in secrets:
         if s:
             text = text.replace(s, "[REDACTED]")
@@ -442,6 +455,7 @@ def scrub(text, secrets):
 
 
 def host_tcp_live(host, port, timeout=4):
+    """Does a TCP connection from the host to host:port succeed?"""
     try:
         with socket.create_connection((host, int(port)), timeout=timeout):
             return True

@@ -10,20 +10,16 @@
 # rather than unpacking a tarball here means there is no node checksum for us to keep current.
 #
 # The major is `NODE_MAJOR` in the Makefile, which always passes OS_BASE; the default below only matters to
-# a hand-build and must name the same image (tests/unit/test_images.py checks they agree). It was 22 -- the
-# major omp-env used -- and is 26, the current LTS, since 4 Nov.
+# a hand-build and must name the same image (tests/unit/test_images.py checks they agree).
 #
 # What is here and why:
 #   * git, curl, ca-certificates, unzip, jq: the session's own work, and what the agent layers need to fetch
 #     and unpack their runtimes (Bun ships as a zip);
-#   * rsync: agentbox's own test suite shells out to it (the pre-session grant snapshot is
-#     rsync --link-dest), so without it `make test` run INSIDE a session cannot exercise any code path that
-#     prepares a session -- 111 of its tests errored on the missing binary (29 Oct);
-#   * python3, python3-pip, python3-venv: the trial (2 Oct) found agents need a venv, and the compose tool
-#     below is Python;
-#   * python-is-python3: a `python` command. Skills are written with `python -m ...` and `python script.py`
-#     (skill-creator, webapp-testing), and only the OMP layer had it until 19 Nov, so the same skill worked
-#     in one agent and not the others;
+#   * rsync: the pre-session grant snapshot is rsync --link-dest, so `make test` run INSIDE a session needs
+#     it for every code path that prepares a session;
+#   * python3, python3-pip, python3-venv: agents need a venv, and the compose tool below is Python;
+#   * python-is-python3: a `python` command, since skills are written with `python -m ...` and
+#     `python script.py` (skill-creator, webapp-testing);
 #   * ripgrep and fd-find: what an agent actually greps and finds with. Debian installs fd as `fdfind`
 #     (the name `fd` belongs to another package), so it is linked to `fd` as well -- agents reach for `fd`;
 #   * gcc, g++, make: enough to build a native Python or Node extension, which pip and npm do unprompted;
@@ -42,22 +38,14 @@
 #     with --target core the builder never reaches the stage, so an opted-out build downloads nothing.
 # Either way the image is tagged agentbox-base, and its `agentbox.playwright` label says which it is.
 
-# An ARG used in the FROM line itself must be declared before it -- this is the only place that is right.
-# Every other ARG goes after the FROM, because FROM ends the pre-build stage and resets what came before it:
-# an ARG declared above and referenced in a RUN below is silently empty. (That is exactly how omp-env's
-# pinned OMP version never applied: it asks for 18.1.3 and gets whatever npm had.)
+# Only an ARG used in the FROM line goes before it: FROM resets the ARGs declared above it, so one used in a
+# RUN below must be declared after the FROM or it is silently empty.
 ARG OS_BASE=docker.io/library/node:26-bookworm-slim
 FROM ${OS_BASE} AS core
-# Declared again, because the one above is out of scope here: the LABEL at the end records what this was
-# built from, and without this line it would record an empty string. `make base-image` always passes
-# --build-arg OS_BASE, so the value is the same one FROM used; a hand-build that omits it gets an empty
-# label and the FROM default, which is cosmetic rather than an unpinned build.
+# Declared again (the one above is out of scope here) so the LABEL at the end records what this was built from.
 ARG OS_BASE
-# The node major this image is meant to carry, checked below against the node that is actually here. Not
-# cosmetic: OS_BASE can be a TAG AND A DIGEST, and podman resolves the digest and ignores the tag, so
-# `node:26-bookworm-slim@sha256:<a node 22 digest>` builds node 22 while every name in the Makefile says
-# 26. That is what shipped: a session reported `node v22.23.4` from an image whose tag said 26 (5 Nov).
-# A printed version is not a check; this is the check.
+# The node major this image is meant to carry, checked below against the node that is actually here: with
+# a tag AND a digest in OS_BASE, podman uses the digest and ignores the tag, which can name another major.
 ARG NODE_MAJOR
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -111,7 +99,8 @@ WORKDIR /
 # ---- optional: Playwright (make base-image PLAYWRIGHT=1, or image_playwright = true) -------------------------
 # For the webapp-testing skill and anything like it: `from playwright.sync_api import sync_playwright`, then
 # `p.chromium.launch()` (headless). Python only -- the skill and the agents' own scripts use the Python API, and
-# the Node package would be a second copy of the same driver for no caller we have (decisions.md, 19 Nov).
+# the Node package would be a second copy of the same driver for no caller we have. See docs/decisions.md,
+# "19 Nov 2026: Playwright in agentbox-base, opt-in; `python` in every image".
 #
 # The browser is Playwright's "chromium-headless-shell" alone: a headless launch with no `channel` uses it and
 # nothing else, and there is no display to run headed Chromium on. The full Chromium (`channel="chromium"`, the
