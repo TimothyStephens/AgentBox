@@ -122,10 +122,9 @@ class SnapshotScope(SettingsCase):
     """What the hash and the snapshot cover: the load paths, and the user image's build inputs. Nothing else.
 
     A profile is a git repository its owner works in, so it holds a README, a build script, tests and
-    reference material. The walk used to take the whole tree minus `.git`, which meant editing any of that
-    changed the profile hash: a fresh snapshot was copied and every session log reported a changed profile
-    when nothing a session reads had changed. An allowlist fixes the whole class at once -- a file nobody
-    thought to exclude is excluded by default, rather than counted by default."""
+    reference material. Editing any of that must not change the profile hash (a fresh snapshot, and every
+    session log reporting a changed profile when nothing a session reads changed). An allowlist rather than
+    an exclusion list: a file nobody thought to exclude is excluded by default, rather than counted."""
 
     IGNORED = {
         "README.md": "# my profile\n",
@@ -207,8 +206,8 @@ class SnapshotScope(SettingsCase):
 
 
 class LegacySeedMigration(SettingsCase):
-    """The seed used to be `~/.config/agentbox/claude/{settings.json,CLAUDE.md,commands/}`. It moves down
-    into `profile/` once, explicitly: if the loader also read the old place, a skill could live in two
+    """A legacy seed at `~/.config/agentbox/claude/{settings.json,CLAUDE.md,commands/}` moves down into
+    `profile/` once, explicitly: if the loader also read the old place, a skill could live in two
     directories with nothing to say which one a session used."""
 
     def test_the_seed_moves_into_the_profile_and_says_so(self):
@@ -354,17 +353,15 @@ class SessionLoadsTheProfile(SettingsCase):
 
 
 class TheMountPointsAreOurs(SettingsCase):
-    """A bind whose destination does not exist gets its mount point created by the container RUNTIME, in the
-    state dir, while the session runs. That broke two things at once:
+    """The launcher creates the profile's mount points in the state dir itself, before the end-of-session
+    scan takes its baseline. Left to the container RUNTIME, they would appear while the session runs:
 
-      * the end-of-session state scan took its baseline before the mount points existed and found them
-        afterwards, so every Claude session reported "agent memory/instructions/settings changed: CLAUDE.md"
-        when nothing had changed -- noise in the one report that has to stay signal (seen in `make
-        claude-live`, 29 Oct);
-      * whatever owner and mode the runtime gave them, the next session's migration had to judge them.
+      * the state scan would find them afterwards and report "agent memory/instructions/settings changed:
+        CLAUDE.md" for every Claude session when nothing had changed -- noise in the one report that has to
+        stay signal;
+      * whatever owner and mode the runtime gave them, the next session's migration would have to judge them.
 
-    So the launcher creates them itself, before the baseline is taken. OMP has always done this for its own
-    file mounts (`omp._prepare_file`); the profile's were the ones that did not."""
+    OMP does the same for its own file mounts (`omp._prepare_file`)."""
 
     def setUp(self):
         super().setUp()
@@ -395,9 +392,9 @@ class TheMountPointsAreOurs(SettingsCase):
                 self.assertEqual(os.stat(path).st_uid, os.getuid(), "ours, not the runtime's")
 
     def test_a_load_dir_the_profile_lacks_is_covered_and_its_mount_point_is_ours(self):
-        """Review 30 Nov, #4: a load dir the profile does not have used to be left unmounted, and the agent
-        loaded it from its writable state. It is an empty read-only cover now, so its mount point is made here
-        like any other; only the profile's own items count as loaded."""
+        """A load dir the profile does not have is an empty read-only cover (left unmounted, the agent would
+        load it from its writable state), so its mount point is made here like any other; only the profile's
+        own items count as loaded."""
         s, _w = self.start()
         self.addCleanup(s.teardown)
         for rel in ("commands", "agents", "rules"):
@@ -407,8 +404,7 @@ class TheMountPointsAreOurs(SettingsCase):
 
     def test_a_destination_outside_the_state_dir_is_not_ours_to_make(self):
         """OMP's paths live under `~/.omp`, not under a state mount, and its `agent/` dir is itself a bind
-        -- the runtime's own mount point there is correct and nothing of ours belongs in it. This guard will
-        matter the moment OMP's load paths are wired (docs/TODO.md)."""
+        -- the runtime's own mount point there is correct and nothing of ours belongs in it."""
         s, _w = self.start()
         self.addCleanup(s.teardown)
 
@@ -489,9 +485,8 @@ class StateMigratedToInbox(SettingsCase):
         self.assertTrue(any("moved" in w and "inbox" in w for w in warnings), warnings)
 
     def test_a_state_claude_md_that_only_copies_the_seed_is_removed_not_queued(self):
-        """An inbox full of copies of the seed is noise, and noise is what stops a queue being read. The
-        state file `seed_state` used to write is the block plus the seed, so on most projects it holds
-        nothing of its own."""
+        """An inbox full of copies of the seed is noise, and noise is what stops a queue being read. A state
+        CLAUDE.md that is only the block plus the seed holds nothing of its own, as on most projects."""
         from agentbox.adapters import claude
         self.write("config/claude/profile/CLAUDE.md", "house style\n")
         block = f"{claude.NOTES_BEGIN}\nold notes\n{claude.NOTES_END}\n"
@@ -520,12 +515,12 @@ class StateMigratedToInbox(SettingsCase):
         self.start()
         self.assertEqual(profile.items(self.settings.inbox_dir("p1", "claude")), ["from-state-CLAUDE.md"])
 
-    # --- what the CONTAINER RUNTIME leaves in the state dir (the bug behind the itest failure) ---
+    # --- what the CONTAINER RUNTIME leaves in the state dir ---
     #
     # The state dir is bind-mounted into the session, and the profile's paths are mounted on top of it. For
     # a bind whose destination does not exist, the runtime creates the mount point -- inside its own user
     # namespace, so the file lands in the state dir owned by a container subuid, 0 bytes, and the launcher
-    # cannot read it. The next session's migration then had to judge it.
+    # cannot read it. The next session's migration has to judge it.
 
     def test_a_zero_byte_mount_point_left_by_the_runtime_is_removed_not_queued(self):
         """It holds nothing, so there is nothing to review -- and queueing one every session would fill the
@@ -542,8 +537,8 @@ class StateMigratedToInbox(SettingsCase):
 
     def test_an_unreadable_state_file_is_kept_not_crashed_on(self):
         """A file owned by a container subuid reads exactly like this from the launcher. We cannot tell
-        whether it holds anything, so it is preserved rather than judged -- and never fatal: this was a
-        PermissionError that stopped the session starting at all."""
+        whether it holds anything, so it is preserved rather than judged -- and never fatal: a
+        PermissionError here must not stop the session starting."""
         os.makedirs(self.state, exist_ok=True)
         path = os.path.join(self.state, "CLAUDE.md")
         with open(path, "w") as f:
@@ -605,9 +600,9 @@ class StateMigratedToInbox(SettingsCase):
 
 
 class LockdownKeepsNothing(SettingsCase):
-    """Lockdown's contract is that the session leaves nothing behind (decisions.md, 2 Oct). Its inbox lives
-    inside the ephemeral state and goes with it, and the agent is told so -- otherwise it would write a
-    skill believing someone would read it."""
+    """Lockdown's contract is that the session leaves nothing behind. Its inbox lives inside the ephemeral
+    state and goes with it, and the agent is told so -- otherwise it would write a skill believing someone
+    would read it. See docs/decisions.md, "2026-10-02 · Review of 785ee15 and trial 2 (Tim)"."""
 
     def setUp(self):
         super().setUp()
@@ -825,14 +820,16 @@ class Harvest(HarvestBase):
 
 
 class Review30Promote(HarvestBase):
-    """Review 30 Nov: promote, harvest and the inbox ledger (#1, #2, #14, #15)."""
+    """Promote, harvest and the inbox ledger treat the inbox as agent-written. See docs/decisions.md, "30 Nov
+    2026: promote leaves a deployed profile alone; inbox review state lives on the host (review 30 Nov, #1,
+    #2, #14, #15)"."""
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.settings.profile_src("claude"), *args], capture_output=True,
                               text=True)
 
     def test_a_deployed_profile_is_not_committed_to(self):
-        """#1: the live profile is a clone of a profile repo; a commit there makes `./build.sh deploy` refuse."""
+        """The live profile is a clone of a profile repo; a commit there would make `./build.sh deploy` refuse."""
         prof = self.settings.profile_src("claude")
         profile.ensure_repo(prof)
         self.git("remote", "add", "origin", "https://github.com/example/agentbox-profile-claude.git")
@@ -848,7 +845,7 @@ class Review30Promote(HarvestBase):
         self.assertFalse(profile.read_sidecar(self.settings.inbox_dir("p1", "claude"), "deploy")["reviewed"])
 
     def test_promote_commits_only_the_item(self):
-        """#2: `git add -A` committed the user's other uncommitted profile edits under the item's provenance."""
+        """The user's other uncommitted profile edits must not be committed under the item's provenance."""
         prof = self.settings.profile_src("claude")
         profile.ensure_repo(prof)
         with open(os.path.join(prof, "skills", "keep", "SKILL.md"), "w") as f:
@@ -861,7 +858,6 @@ class Review30Promote(HarvestBase):
         self.assertIn("skills/keep/SKILL.md", self.git("status", "--porcelain").stdout, "still the user's, uncommitted")
 
     def test_an_item_rewritten_after_review_is_unreviewed_again(self):
-        """#14."""
         path = self.put("p1", "nope")
         self.ab("profile", "dismiss", "p1/nope")
         inbox = self.settings.inbox_dir("p1", "claude")
@@ -873,7 +869,7 @@ class Review30Promote(HarvestBase):
         self.assertIn("nope", out)
 
     def test_a_session_written_sidecar_is_not_trusted(self):
-        """#14: the inbox is read-write in a session, so its sidecar can claim anything."""
+        """The inbox is read-write in a session, so its sidecar can claim anything."""
         inbox = self.settings.inbox_dir("p1", "claude")
         os.makedirs(os.path.join(inbox, "planted"))
         with open(os.path.join(inbox, "planted", "SKILL.md"), "w") as f:
@@ -900,7 +896,7 @@ class Review30Promote(HarvestBase):
         self.assertFalse(doc.get("unverified"))
 
     def test_harvest_escapes_agent_written_names(self):
-        """#15: an item name is agent-written; an escape sequence in it reached the terminal raw."""
+        """An item name is agent-written: an escape sequence in it must not reach the terminal raw."""
         self.put("p1", "evil\x1b]0;x\x07name")
         _c, out = self.ab("profile", "harvest", "--agent", "claude")
         self.assertNotIn("\x1b", out)
@@ -911,8 +907,8 @@ class Review30Promote(HarvestBase):
         self.assertIn("ab profile promote 'p1/a b;rm -rf x'", out)
 
     def test_a_link_planted_after_the_check_is_not_published(self):
-        """#15: the copy followed links; an item changed between the link check and the copy published the
-        target. The copy keeps links as links and is checked again."""
+        """An item changed between the link check and the copy must not publish a link's target: the copy
+        keeps links as links and is checked again."""
         from agentbox import cli_profile
         secret = self.write("outside/secret", "TOPSECRET\n")
         item = self.put("p1", "deploy")
@@ -935,7 +931,7 @@ class Review30Promote(HarvestBase):
 
 class SnapshotAndContent30(SettingsCase):
     def test_the_snapshot_is_named_by_what_was_copied(self):
-        """#15: a profile edited between the hash pass and the copy gave a snapshot named by other content."""
+        """A profile edited between the hash pass and the copy must not give a snapshot named by other content."""
         self.write("config/claude/profile/skills/a/SKILL.md", "one\n")
         real = profile.tree_hash
         first = []
@@ -960,7 +956,7 @@ class SnapshotAndContent30(SettingsCase):
         self.assertNotEqual(one, profile.content_id(d))
 
     def test_a_user_containerfile_may_not_copy_from_the_context(self):
-        """#15: the layer is keyed on the harness and the Containerfile only, so a COPY from the context would
+        """The layer is keyed on the harness and the Containerfile only, so a COPY from the context would
         never be rebuilt when the copied file changes."""
         head = "ARG BASE\nFROM ${BASE}\n"
         for bad in ("COPY tools/x /usr/local/bin/x", "ADD local.tar /opt", "COPY --chown=1:1 a b",
@@ -1029,9 +1025,9 @@ class RmAddAndPurge(SettingsCase):
 
 
 class ConcurrentSessionsCannotHappen(SettingsCase):
-    """The inbox and the agent state were shared by two concurrent sessions, last writer wins, and `ab session start`
-    only warned. One session per project is enforced now (projectlock.py, 29 Oct), so the sharing is
-    impossible rather than described."""
+    """Two concurrent sessions would share the inbox and the agent state, last writer wins, so one session
+    per project is enforced (projectlock.py): a second is refused, naming the shared state. See
+    docs/decisions.md, "2026-10-29 (later still) — One live session per project"."""
 
     def test_a_second_session_is_refused_and_the_reason_names_the_shared_state(self):
         from agentbox import projectlock

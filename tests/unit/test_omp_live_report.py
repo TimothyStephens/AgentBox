@@ -1,19 +1,12 @@
-"""`make omp-live`'s reporting (`tests/live/omp_live.py`), which the first host run showed was too quiet.
-
-The run failed with one line -- `FAIL 1. OMP answered AB_OK through the proxy` -- and nothing about which
-of the three completely different things had happened:
+"""`make omp-live`'s reporting (`tests/live/omp_live.py`): a FAIL says which of three different things
+happened, so nobody has to re-run it to learn what the last run already knew:
 
   * the model was never reached (it is down, or its host is not allowed);
   * the model answered but slowly, and the run was cut off;
   * OMP answered something other than what was asked for.
 
-Reading the raw sections told us stdout had been empty and that two model calls took 67s and 80s, but only
-by eye. A live check that cannot say why it failed makes the next person re-run it to learn what the last
-run already knew.
-
-The other half: a timeout used to raise out of `main`, so the first attempt died on step 1 and never ran
-the key-leak scan or the teardown check. It is still a FAIL naming the command -- the harness guarantee --
-but one the rest of the run survives.
+A timeout is a FAIL naming the command -- the harness guarantee -- but one the rest of the run survives: it
+must not raise out of `main` and skip the key-leak scan or the teardown check.
 """
 import os
 import shutil
@@ -23,7 +16,7 @@ import unittest
 
 from tests.live.omp_live import Run, bring_plugin_tree, copy_seeds, model_calls, no_model_reason, tls_tunnels
 
-# Real `make omp-live` proxy access-log lines (host, 4 Nov 2026): two model calls to the LAN server and
+# Real `make omp-live` proxy access-log lines: two model calls to the LAN server and
 # five denied CONNECTs to provider endpoints OMP probes at startup.
 ACCESS = """\
 1793812697.332 10.89.5.3 CONNECT zenmux.ai:443 403 - TCP_DENIED/HIER_NONE 102 101
@@ -41,7 +34,6 @@ class Proc:
 
 class WhyItFailed(unittest.TestCase):
     def test_an_empty_stdout_says_so(self):
-        """What actually happened on the host: OMP reached the model twice and printed nothing."""
         why = Run(Proc(stdout="", stderr="agentbox: ...", returncode=0), 147.3).why("AB_OK")
         self.assertIn("stdout was empty", why)
         self.assertIn("exit 0", why)
@@ -70,7 +62,7 @@ class ModelCalls(unittest.TestCase):
 
     def test_denied_connects_are_not_model_calls(self):
         """The five 403s are OMP probing provider endpoints it has no key for -- not the model answering.
-        Counting them would have made "the model was never reached" impossible to report."""
+        Counting them would make "the model was never reached" impossible to report."""
         denied_only = "\n".join(l for l in ACCESS.splitlines() if "403" in l)
         self.assertEqual(model_calls(denied_only), (0, 0))
 
@@ -79,8 +71,8 @@ class ModelCalls(unittest.TestCase):
         self.assertEqual(model_calls("garbage\n-:- 0 - NONE_NONE/HIER_NONE 0 -\n"), (0, 0))
 
     def test_a_cloud_providers_turns_are_tls_tunnels_not_plain_requests(self):
-        """13 Nov, OpenRouter: OMP answered AB_OK and the report said "0 model requests", because squid
-        sees a CONNECT tunnel, not the POST inside it. Tunnels are counted apart; denied ones are not."""
+        """A cloud provider (OpenRouter) is reached through a CONNECT tunnel, so squid never sees the POST
+        inside it: the report must not say "0 model requests". Tunnels are counted apart; denied ones are not."""
         cloud = """\
 1794591235.368 10.89.19.3 CONNECT openrouter.ai:443 200 104.18.3.115 TCP_TUNNEL/HIER_DIRECT 5053 74
 1794591349.222 10.89.19.3 CONNECT openrouter.ai:443 200 104.18.3.115 TCP_TUNNEL/HIER_DIRECT 54690 12
@@ -93,7 +85,8 @@ class ModelCalls(unittest.TestCase):
 
 class PluginTree(unittest.TestCase):
     """The real installed tree is brought beside the temporary config dir: hard links when the two sit on
-    one filesystem, a copy when `cp -al` is refused (13 Nov: /tmp and ~/.config, "Invalid cross-device link")."""
+    one filesystem, a copy when `cp -al` is refused (/tmp and ~/.config on two filesystems: "Invalid
+    cross-device link")."""
 
     def run_with(self, failing):
         calls, said = [], []
@@ -132,8 +125,8 @@ if __name__ == "__main__":
 
 
 class NoModelRefusesAtOnce(unittest.TestCase):
-    """TODO 2.2: without AB_LIVE_MODEL and without a config.yml seed, OMP fell back to its own default provider
-    and the run spent 20 minutes on a FAIL that did not name the cause."""
+    """Without AB_LIVE_MODEL and without a config.yml seed the run refuses at once, naming the cause: OMP
+    would fall back to its own default provider and spend 20 minutes on a FAIL that did not."""
 
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="abt-omplive-")
@@ -170,7 +163,7 @@ class NoModelRefusesAtOnce(unittest.TestCase):
 
 
 class ATimedOutRunIsEnded(unittest.TestCase):
-    """A timeout left the session running: no proxy log kept, step 2 refused, teardown FAIL (17 Nov)."""
+    """A timeout must not leave the session running (no proxy log kept, step 2 refused, teardown FAIL)."""
 
     def test_the_session_is_killed_after_a_timeout(self):
         from tests.live.omp_live import run_omp

@@ -57,8 +57,9 @@ class BuildModels(TempCase):
                                 warn=(warnings.append if warnings is not None else lambda m: None))
 
     def test_no_model_host_means_no_local_provider(self):
-        """model_host has no committed default (18 Nov): unset, no `http://:8080` provider is invented, and a
-        seed provider on a LAN address is left out like any unreachable one."""
+        """model_host has no committed default: unset, no `http://:8080` provider is invented, and a seed
+        provider on a LAN address is left out like any unreachable one. See docs/decisions.md, "18 Nov 2026:
+        the repo carries no detail of the user's host, network or projects"."""
         warnings = []
         doc, _domains, _used = omp.build_models(miniyaml.loads(seed_without_keys()), keys={}, model_host="",
                                                 model_port=8080, warn=warnings.append)
@@ -117,8 +118,8 @@ class BuildModels(TempCase):
         self.assertIn("acme", used)
 
     def test_credentials_or_a_query_in_a_base_url_are_refused(self):
-        """The baseUrl goes into the mounted models.yml verbatim, and `.hostname` used to drop the userinfo
-        from the check while leaving it in the file."""
+        """The baseUrl goes into the mounted models.yml verbatim, so userinfo that `.hostname` drops from the
+        check must still refuse it."""
         for bad in ("https://tim:tok@llm.acme.example/v1", "https://tok@llm.acme.example/v1",
                     "https://llm.acme.example/v1?api_key=x", "https://llm.acme.example/v1#frag",
                     "http://u:p@192.0.2.2:8080/v1"):
@@ -142,14 +143,10 @@ class BuildModels(TempCase):
 class ThePluginTree(SettingsCase):
     """`plugin_mounts`: the two paths a session reads for plugins, both read-only.
 
-    This replaced a whitelist, and the deleted tests are the measure of what owning the tree bought. They
-    checked that a provisioned link pointed at `~/.omp/versions/<v>/<name>` and nothing else, that
-    `pylibs -> .` could not mount the whole of `~/.omp` (keys included), that a version directory swapped
-    mid-start was caught, that a credential file with a second hard link refused the session, and that a
-    repo with credentials in a remote URL refused it -- every one of them there because `~/.omp` was a
-    directory agentbox did not control and `omp-env install` could change it underneath a starting
-    session. agentbox builds this tree, replaces it whole and mounts it read-only, so those questions do
-    not arise. What is left is that it mounts the right two things and refuses a symlink."""
+    agentbox builds this tree, replaces it whole and mounts it read-only, so the checks a host-owned `~/.omp`
+    needed (link targets, swapped versions, hard-linked credentials) do not arise: what is pinned is that it
+    mounts the right two things and refuses a symlink. See docs/decisions.md, "6 November 2026 -- `~/.omp`
+    stops being an input"."""
 
     DECLARED = ("[[plugin]]\n"
                 'id = "%s"\n' % ompfake.PLUGIN_ID +
@@ -243,8 +240,8 @@ class TheTreesStaleness(SettingsCase):
         self.assertIn("ab profile install omp", said[0])
 
     def test_a_different_node_major_is_reported(self):
-        """node 22 under a 26 tag was invisible for a day (5 Nov). A tree built against the wrong node is
-        the same class of thing, and this is where it surfaces."""
+        """A tree built against another node major than the image's is reported: this is where that drift
+        surfaces."""
         ompfake.build(self.cfg)
         self.declare()
         said = self.notes({**self.fits(), "agentbox.node-major": "22"})
@@ -296,9 +293,7 @@ class OmpSessionBase(SettingsCase):
 
     def setUp(self):
         super().setUp()
-        # The installed plugin tree, where `ab profile install omp` puts it. There is no setting pointing
-        # anywhere else since 5 Nov: the host's ~/.omp is not read at all, so a test that wants plugins
-        # puts a tree in the config dir it already controls.
+        # The installed plugin tree, where `ab profile install omp` puts it; the host's ~/.omp is never read.
         self.tree = ompfake.build(self.cfg)
         os.makedirs(os.path.join(self.cfg, "omp"), exist_ok=True)
         with open(os.path.join(self.cfg, "omp", "models.yml"), "w") as f:
@@ -368,7 +363,7 @@ class OmpSession(OmpSessionBase):
             self.assertTrue(m[0].endswith(",ro"), m[0])
             self.assertTrue(os.path.isfile(os.path.join(agent_state, fn)), fn)
         # config.yml: an overlay beside agent/, named in PI_CONFIG_FILES; agent/config.yml itself is not a
-        # mount, so OMP's write-and-rename save works (12 Nov).
+        # mount, so OMP's write-and-rename save works.
         dsts = [x.split("dst=")[1].split(",")[0] for x in mounts]
         self.assertNotIn(f"{c}/agent/config.yml", dsts)
         m = [x for x in mounts if x.split("dst=")[1].split(",")[0] == f"{c}/agentbox-config.yml"]
@@ -382,9 +377,8 @@ class OmpSession(OmpSessionBase):
                 self.assertTrue(m.endswith(",ro"), m)
         self.assertIn(f"--mount=type=tmpfs,dst={c},tmpfs-mode=0700,U=true,notmpcopyup", mounts)  # user-owned ~/.omp
         self.assertIn("--approval-mode=yolo", argv)                        # python preset: approvals off
-        # No PYTHONPATH: `pylibs` was an omp-env directory of python libraries for plugins, and nothing
-        # declares one (plugins.toml has no [[pylib]] section, deliberately). It comes back with a
-        # section, pinned and hashed, if a plugin ever needs it.
+        # No PYTHONPATH: plugins.toml declares no python libraries. See docs/decisions.md, "6 November 2026 --
+        # `~/.omp` stops being an input".
         self.assertFalse([a for a in argv if a.startswith("--env=PYTHONPATH=")])
 
     def test_user_files_mounted_only_when_created(self):
@@ -397,7 +391,7 @@ class OmpSession(OmpSessionBase):
         self.assertEqual(len([w for w in warnings if "no mcp.json in" in w]), 1, "one line when it is missing")
 
         c = os.path.join(HOME, ".omp")
-        # mags-codedev.yaml left the user files on 15 Nov (MAGS reads ~/.config/mags-codedev/config.yaml only)
+        # Not a user file: MAGS reads ~/.config/mags-codedev/config.yaml only.
         self.assertFalse([m for m in s.setup.mounts if "mags-codedev" in m[1]])
         self.assertFalse([w for w in warnings if "mags-codedev" in w])
         mcp = [m for m in s.setup.mounts if m[1] == f"{c}/agent/.mcp.json"]
@@ -415,8 +409,8 @@ class OmpSession(OmpSessionBase):
         self.assertEqual(m, [(os.path.join(self.cfg, "omp", "mcp.json"), f"{c}/agent/.mcp.json", True)])
 
     def test_the_missing_seed_note_is_worded_for_what_is_missing(self):
-        """16 Nov: with only mcp.json missing the note still said "without them" and advised copying
-        config.yml -- the text was written for a list of three."""
+        """The note names exactly the missing seeds, in the right number: with only mcp.json missing it
+        must not say "without them" or advise copying config.yml."""
         from agentbox.adapters.omp import _missing_seeds_note as note
         only_mcp = note(["mcp.json"], "/cfg/omp")
         self.assertIn("no mcp.json in /cfg/omp; OMP starts without it", only_mcp)
@@ -428,18 +422,17 @@ class OmpSession(OmpSessionBase):
         both = note(["config.yml", "mcp.json"], "/cfg/omp")
         self.assertIn("no config.yml or mcp.json in /cfg/omp; OMP starts without them", both)
         self.assertIn("cp ~/.omp/agent/config.yml", both)
-        # 16 Nov omp-live output: "Create they there yourself" -- the subject pronoun in object position.
         self.assertIn("Create them there yourself", both)
         self.assertIn("Create it there yourself", only_cfg)
 
     def test_config_yml_comes_from_agentboxs_own_seed_as_an_overlay(self):
-        """The point of the 4 Nov move: it used to be mounted from `~/.omp/agent/config.yml`, the host
-        OMP's OWN config, so changing the default model of the OMP Tim runs himself changed it for every
-        agentbox session. Since 12 Nov it is an overlay (PI_CONFIG_FILES ranks above OMP's own config.yml)
-        rather than a mount over `agent/config.yml`: OMP saves settings by write-and-rename, and a rename onto
-        a bind mount is EBUSY, which killed the first interactive session that saved anything. Pinned here:
-        the overlay comes from the seed, read-only, is named in the env, and `agent/config.yml` is left as
-        writable per-project state; no seed, no overlay and no variable."""
+        """config.yml comes from agentbox's seed, not the host OMP's own `~/.omp/agent/config.yml` (whose
+        default model must not change every session's). It is an overlay (PI_CONFIG_FILES ranks above OMP's
+        own config.yml), not a mount over `agent/config.yml`: OMP saves settings by write-and-rename, and a
+        rename onto a bind mount is EBUSY. Pinned: the overlay comes from the seed, read-only, is named in the
+        env, and `agent/config.yml` is left as writable per-project state; no seed, no overlay and no
+        variable. See docs/decisions.md, "2026-11-12 · OMP's `config.yml` is an overlay (`PI_CONFIG_FILES`),
+        not a mount over `agent/config.yml`"."""
         s = self.make()
         c = os.path.join(HOME, ".omp")
         m = [x for x in s.setup.mounts if x[1] == f"{c}/agentbox-config.yml"]
@@ -461,10 +454,11 @@ class OmpSession(OmpSessionBase):
         """OMP 18.13.3's default web search chain starts with Parallel's keyless public endpoint (it sends the
         query, the session id and the model name), then Exa, Firecrawl and public scrapers; the fetch tool can
         fall back to r.jina.ai. The overlay pins search to the session model's own (`web/hosted`, no
-        fallbacks) and fetch to the in-process reader (checked against OMP's own resolver, decisions.md
-        20 Nov). It is always there, read-only, and FIRST in PI_CONFIG_FILES: OMP lets a later file win key by
-        key, so Tim's config.yml can still change one of these on purpose, and a session's own
-        agent/config.yml (below every overlay) cannot."""
+        fallbacks) and fetch to the in-process reader. It is always there, read-only, and FIRST in
+        PI_CONFIG_FILES: OMP lets a later file win key by key, so the user's config.yml can still change one
+        of these on purpose, and a session's own agent/config.yml (below every overlay) cannot. See
+        docs/decisions.md, "20 Nov 2026: OMP sessions keep web search and page fetches off third-party
+        services"."""
         s = self.make()
         c = os.path.join(HOME, ".omp")
         m = [x for x in s.setup.mounts if x[1] == f"{c}/agentbox-privacy.yml"]
@@ -480,10 +474,9 @@ class OmpSession(OmpSessionBase):
         self.assertTrue(s.setup.env["PI_CONFIG_FILES"].startswith(f"{c}/agentbox-privacy.yml"))
 
     def test_every_source_a_session_mounts_is_agentboxs_own(self):
-        """The property the whole `~/.omp` story was working towards, and it is structural now rather
-        than a whitelist: every mount source is under agentbox's config dir, its data dir or this
-        session's run dir. Nothing a session reads comes from a directory agentbox does not own -- so
-        there is no host OMP install to validate, race, or be surprised by."""
+        """Every mount source is under agentbox's config dir, its data dir, this session's run dir or the
+        project root: nothing a session reads comes from a directory agentbox does not own, so there is no
+        host OMP install to validate, race, or be surprised by."""
         s = self.make()
         owned = tuple(os.path.realpath(d) + os.sep for d in
                       (self.cfg, self.data, self.settings.session_run_dir(s.name), s.project.root))
@@ -495,10 +488,8 @@ class OmpSession(OmpSessionBase):
                       "the installed tree is mounted, or this test is vacuous")
 
     def test_no_code_path_reads_a_host_omp_home(self):
-        """Belt to the braces above: the adapter no longer has the words. `omp_home` was a setting, and
-        with it went `provisioned_targets`, `referenced_versions`, `_version_dir`, `_plain` and
-        `check_no_credentials` -- about 160 lines whose only reason to exist was that ~/.omp belonged to
-        omp-env."""
+        """Belt to the braces above: the adapter source has none of the names of the retired `omp_home`
+        handling, and `omp_home` is a retired setting, not a default."""
         import inspect
         src = inspect.getsource(omp)
         for gone in ("omp_home", "provisioned_targets", "referenced_versions", "check_no_credentials",
@@ -526,11 +517,11 @@ class OmpSession(OmpSessionBase):
         self.assertEqual(s.name_prefix, "abt-unit-", "the rest of the file still applied")
         with open(os.path.join(self.cfg, "agentbox.toml"), "a") as f:
             f.write('ompp_home = "/typo"\n')
-        with self.assertRaises(AgentboxError):     # item 29: a refusal with the file's path, not a traceback
+        with self.assertRaises(AgentboxError):     # a refusal with the file's path, not a traceback
             config.load()
 
     def test_code_paths_in_agent_state_are_read_only(self):
-        """Review 2026-10-01 #2: a session cannot plant an extension, hook, tool or MCP server in the
+        """A session cannot plant an extension, hook, tool or MCP server in the
         project's persistent agent dir for later sessions to run."""
         s = self.make()
         s.start_infra()
@@ -558,7 +549,7 @@ class OmpSession(OmpSessionBase):
         self.addCleanup(s.teardown)
         s.start_infra()
         argv = s.run_args(s.agent_command())
-        # the project's .omp is covered whole (review step 5C, L1)
+        # the project's .omp is covered whole
         self.assertIn(f"--mount=type=tmpfs,dst={root}/.omp,tmpfs-mode=0700,U=true,notmpcopyup,ro", argv)
         self.assertIn(f"--mount=type=bind,src={s.mask_file},dst={root}/.claude/settings.json,ro", argv)
         self.assertIn(f"--mount=type=tmpfs,dst={root}/.claude/hooks,tmpfs-mode=0700,U=true,notmpcopyup,ro", argv)
@@ -577,7 +568,7 @@ class OmpSession(OmpSessionBase):
         self.assertEqual(s.setup.project_covers, [])
 
     def test_the_notes_describe_the_installed_tree_not_the_old_omp_snapshot(self):
-        """`repos`, `pylibs` and `versions` came from the host's ~/.omp and are not mounted any more."""
+        """The notes name no `repos`, `pylibs` or `versions`: those were host `~/.omp` paths, never mounted."""
         notes = omp._omp_notes({"providers": {}})
         self.assertIn("~/.config/agentbox/omp/plugins", notes)
         for gone in ("pylibs", "versions", "`repos`"):
@@ -650,10 +641,10 @@ class KeysCommand(SettingsCase):
 
 
 class OmpInboxAndProfile(OmpSessionBase):
-    """OMP's profile load paths, wired 29 Oct once the one open question was answered from the public
-    source (oh-my-pi: `packages/coding-agent/src/autolearn/managed-skills.ts`, `discovery/builtin.ts`,
-    `docs/skills.md`): **autolearn writes only to `agent/managed-skills`**, never to `agent/skills`, and
-    both are discovered unconditionally.
+    """OMP's profile load paths. From the public source (oh-my-pi:
+    `packages/coding-agent/src/autolearn/managed-skills.ts`, `discovery/builtin.ts`, `docs/skills.md`):
+    **autolearn writes only to `agent/managed-skills`**, never to `agent/skills`, and both are discovered
+    unconditionally.
 
     That is what makes a read-only profile safe here. The five authored directories carry the host-owned
     profile, read-only; autolearn keeps its own directory, writable -- but per session, harvested into the
@@ -710,11 +701,11 @@ class OmpInboxAndProfile(OmpSessionBase):
         for d in ("skills", "rules"):
             self.assertTrue(os.path.isdir(os.path.join(agent, d)), d)
             self.assertEqual(os.stat(os.path.join(agent, d)).st_uid, os.getuid())
-        # Review 30 Nov, #4: a load dir the profile lacks is an empty read-only cover, so its mount point is ours too.
+        # A load dir the profile lacks is an empty read-only cover, so its mount point is ours too.
         self.assertTrue(os.path.isdir(os.path.join(agent, "prompts")), "covered, so created")
 
     def test_a_profile_item_omp_does_not_have_is_covered_empty(self):
-        """Review 30 Nov, #4: it used to be left unmounted, so OMP loaded it from the writable agent dir."""
+        """Left unmounted, OMP would load it from the writable agent dir."""
         self.profile_with("skills")
         s = self.make()
         argv = " ".join(self.argv(s))

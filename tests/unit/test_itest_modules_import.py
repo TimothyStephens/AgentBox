@@ -1,10 +1,9 @@
 """Every integration module imports under `make test`.
 
-15 Nov: `test_omp_isolation` had an f-string probe script with an unescaped `{dark: titanium}`, so the
-module raised NameError at import, `make itest` could not even count it, and the mistake reached Tim's host
-twice. py_compile passes such a file; only importing it catches it. A module that needs a host tool the
-unit-test machine lacks (step 1 asks systemctl about the slice at import) is skipped by name of the missing
-binary, not silently."""
+A module that raises at import (an f-string probe script with an unescaped `{...}` raises NameError) cannot
+even be counted by `make itest`, and py_compile passes it: only importing it catches it. A module that needs
+a host tool the unit-test machine lacks (step 1 asks systemctl about the slice at import) is skipped by name
+of the missing binary, not silently."""
 import importlib
 import os
 import shutil
@@ -30,8 +29,7 @@ class IntegrationModulesImport(unittest.TestCase):
                 try:
                     importlib.import_module(f"tests.integration.{name}")
                 except FileNotFoundError as e:
-                    # Only a host BINARY this machine lacks (a bare command name not on PATH) is a skip. A
-                    # missing fixture or any other path is a broken module and fails (review 16 Nov).
+                    # Only a missing host binary is a skip; a missing fixture or any other path is a broken module.
                     if not missing_binary(e):
                         raise
                     skipped.append(f"{name} ({e.filename})")

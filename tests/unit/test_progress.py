@@ -166,7 +166,7 @@ class BackupProgress(TempCase):
         return found
 
     def test_the_whole_rsync_process_group_is_killed(self):
-        """A local rsync forks a receiver; killing only the parent left it writing into the snapshot."""
+        """A local rsync forks a receiver; killing only the parent would leave it writing into the snapshot."""
         from unittest import mock
         with mock.patch("agentbox.backup.os.killpg", wraps=os.killpg) as killpg, \
                 self.assertRaises(KeyboardInterrupt):
@@ -180,12 +180,12 @@ if __name__ == "__main__":
 
 class ReviewR5toR7(TempCase):
     def test_sidecar_logs_are_bounded(self):
-        """R-5: k8s-file has no size limit of its own, and squid logs every request to stdout."""
+        """k8s-file has no size limit of its own, and squid logs every request to stdout."""
         from agentbox.infra import SIDECAR_LOG_SIZE
         self.assertTrue(SIDECAR_LOG_SIZE.startswith("--log-opt=max-size="))
 
     def test_the_default_warn_writes_a_line_in_one_call(self):
-        """R-6: print writes the text and the newline separately, so a heartbeat could split a warning."""
+        """print writes the text and the newline separately, so a heartbeat could split a warning."""
         import io
         from unittest import mock
         from agentbox.progress import stderr_line
@@ -197,7 +197,7 @@ class ReviewR5toR7(TempCase):
         self.assertEqual(writes, ["agentbox: x\n"])
 
     def test_only_a_missing_rsync_is_told_to_install_rsync(self):
-        """R-7: any other OSError in the copy (a full /tmp, a closed stderr) said `apt-get install rsync`."""
+        """Any other OSError in the copy (a full /tmp, a closed stderr) must not say `apt-get install rsync`."""
         from unittest import mock
         from agentbox.errors import AgentboxError
         src = self.mkdir("proj")
@@ -210,8 +210,8 @@ class ReviewR5toR7(TempCase):
 
 
 class CachesAreNotBackedUp(TempCase):
-    """A folder tagged with CACHEDIR.TAG is a rebuildable cache (Cargo tags every target/); toulmin-build's
-    56 GB target/ made each pre-session backup 53 GB."""
+    """A folder tagged with CACHEDIR.TAG is a rebuildable cache (Cargo tags every target/), so it is left out
+    of the pre-session backup: one Rust project's target/ can be tens of GB."""
     SIG = "Signature: 8a477f597d28d172789f06886806bc55\n# cargo\n"
 
     def setUp(self):
@@ -245,8 +245,8 @@ class CachesAreNotBackedUp(TempCase):
 
 
 class ReadOnlyFoldersAreRemoved(TempCase):
-    """rsync -a keeps a folder's mode, so a toolchain's 0555 bin/ made a snapshot that a plain rmtree could not
-    remove: pruning silently kept every snapshot of toulmin-build, and its `.incomplete` leftovers."""
+    """rsync -a keeps a folder's mode, so a toolchain's 0555 bin/ makes a snapshot a plain rmtree cannot
+    remove: pruning must not silently keep every such snapshot, and its `.incomplete` leftovers."""
 
     def tearDown(self):
         for dirpath, dirnames, _ in os.walk(self.tmp):

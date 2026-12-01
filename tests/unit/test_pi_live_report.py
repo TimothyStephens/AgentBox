@@ -1,5 +1,5 @@
-"""make pi-live step 2: the bash tool must really have run (19 Nov host run: a model answered the echoed text
-without calling the tool, and the old check passed `output` because the prompt itself was in the events)."""
+"""make pi-live step 2: the bash tool must really have run. A model can answer the echoed text without
+calling the tool, and the prompt itself is in the events, so finding the text there proves nothing."""
 import json
 import unittest
 

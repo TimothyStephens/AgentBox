@@ -1,4 +1,4 @@
-"""ab.log times every podman call (16 Nov, for profiling): a start line with a millisecond timestamp, and an
+"""ab.log times every podman call (for profiling): a start line with a millisecond timestamp, and an
 end line with the elapsed milliseconds and the exit code, so the log alone says which podman commands a
 session start or teardown spends its time in."""
 import json

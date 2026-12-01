@@ -1,5 +1,6 @@
-"""OMP and Pi get the profile's AGENTS.md after the sandbox notes, as Claude gets the profile's CLAUDE.md (19 Nov:
-both adapters wrote the notes alone, so the shared working rules in the profile reached no OMP or Pi session)."""
+"""OMP and Pi get the profile's AGENTS.md after the sandbox notes, as Claude gets the profile's CLAUDE.md, so
+the shared working rules in the profile reach every agent. See docs/decisions.md, "19 Nov 2026: OMP and Pi
+sessions get the profile's AGENTS.md"."""
 import os
 
 from tests.unit.helpers import read_file

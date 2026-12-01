@@ -22,8 +22,8 @@ class RegistryTest(TempCase):
         self.assertEqual(registry.load(path), projects)
 
     def test_save_is_durable_and_private(self):
-        """Item 49: the directory is made 0700, a stale `.tmp` link is not followed, and the data is fsynced
-        before the rename (a power cut used to be able to leave an empty projects.toml)."""
+        """The directory is made 0700, a stale `.tmp` link is not followed, and the data is fsynced before
+        the rename (so a power cut cannot leave an empty projects.toml)."""
         from unittest import mock
         path = os.path.join(self.tmp, "newcfg", "projects.toml")
         victim = os.path.join(self.tmp, "victim")
@@ -43,7 +43,7 @@ class RegistryTest(TempCase):
 
     def test_an_existing_empty_file_is_refused_not_read_as_no_projects(self):
         """`save` always writes a header, so an empty projects.toml is a truncated one; reading it as "no
-        projects" would let the next add overwrite every registration (item 49)."""
+        projects" would let the next add overwrite every registration."""
         path = os.path.join(self.tmp, "projects.toml")
         open(path, "w").close()
         with self.assertRaises(AgentboxError) as cm:
@@ -54,8 +54,8 @@ class RegistryTest(TempCase):
         self.assertEqual(registry.load(os.path.join(self.tmp, "nope.toml")), {})
 
     def test_malformed_and_mistyped_files_are_refused_naming_the_file(self):
-        """A hand edit gone wrong is a refusal naming the file, not a tomllib or AttributeError traceback
-        (item 29): bad syntax, a `project` that is not a table, and an entry that is not a table."""
+        """A hand edit gone wrong is a refusal naming the file, not a tomllib or AttributeError traceback:
+        bad syntax, a `project` that is not a table, and an entry that is not a table."""
         path = os.path.join(self.tmp, "projects.toml")
         for text in ("[project.p1\n", "project = 3\n", '[project]\np1 = "/root"\n',
                      '[project.p1]\nroot = "/r"\n[project.p2]\nroot = "/r"\n[project]\np3 = 1\n'):
@@ -112,9 +112,9 @@ class PresetTest(unittest.TestCase):
             self.eff({"preset": "nope"})
 
     def test_the_lockdown_ceiling_covers_podman_live_and_observe_logs(self):
-        """F1: the ceiling checked podman.tier but not podman.live, so lockdown + live=observe handed a
-        review-only project read access to the live stack; observe_logs is not a preset setting at all, so
-        the loop over overrides never saw it."""
+        """The ceiling checks podman.live as well as podman.tier (lockdown + live=observe would hand a
+        review-only project read access to the live stack), and observe_logs, which is not a preset setting
+        and so is not in the loop over overrides."""
         for loosen in ({"podman": {"tier": "none", "live": "observe"}},
                        {"podman": {"tier": "none", "live": "exec"}},
                        {"observe_logs": True}):
@@ -124,10 +124,9 @@ class PresetTest(unittest.TestCase):
         self.eff({"preset": "lockdown", "podman": {"tier": "none"}, "observe_logs": False})
 
     def test_a_dev_ceiling_refuses_the_observe_tier(self):
-        """F-3: podman access was a ladder (none < observe < dev < exec), so a ceiling preset capped at
-        `{tier = "dev"}` ALLOWED an override of `{tier = "observe"}` -- a project that may run its own
-        sandboxed stack was thereby allowed to read the live host stack instead. Capability sets, not
-        degrees."""
+        """Podman access is capability sets, not a ladder (none < observe < dev < exec): a ceiling preset
+        capped at `{tier = "dev"}` must not allow an override of `{tier = "observe"}`, or a project that may
+        run its own sandboxed stack may read the live host stack instead."""
         custom = dict(self.P, devcap=dict(self.P["build"], podman={"tier": "dev"}, ceiling=True))
         presets.effective("t", {"preset": "devcap", "podman": {"tier": "dev"}}, custom)   # the same: fine
         for loosen in ({"tier": "observe"}, {"tier": "dev", "live": "observe"},
@@ -148,7 +147,7 @@ class PresetTest(unittest.TestCase):
         for name in self.P:
             self.assertIn(name, str(cm.exception), name)
 
-    # --- the new preset shapes (build/build-open/script/research/operate/analysis-offline) ---
+    # --- the preset shapes (build/build-open/script/research/operate/analysis-offline) ---
 
     EXPECTED_NAMES = {"lockdown", "build", "pods", "build-open", "script", "python",
                       "research", "planner", "operate", "analysis-offline"}
@@ -194,9 +193,9 @@ class PresetTest(unittest.TestCase):
             self.assertEqual(presets.canonical(alias), target)
         self.assertEqual(presets.canonical("research"), "research", "a non-alias is its own canonical name")
 
-    # A frozen snapshot of what "pods"/"python" resolved to before this change (docs/design.md's preset
-    # table, pre-redesign). Pins that the redesign did not alter either alias's resolution. caps was
-    # "opt-in" until 19 Nov 2026, when the never-built value was dropped (decisions.md).
+    # A frozen snapshot of what the "pods"/"python" aliases resolve to, so a preset-table change cannot alter
+    # either silently. caps: see docs/decisions.md, "19 Nov 2026: `caps` has one value, "refused"; a stored
+    # "opt-in" is migrated, not refused".
     OLD_PODS = {"compose": "rw", "egress": "packages", "podman": {"tier": "dev", "live": "observe"},
                 "caps": "refused", "secrets": "masked", "approvals": "off", "data": "declared", "code": "rw"}
     OLD_PYTHON = {"compose": "ro", "egress": "packages", "podman": {"tier": "none"}, "caps": "refused",
@@ -209,7 +208,7 @@ class PresetTest(unittest.TestCase):
     def test_an_open_preset_is_fail_closed_by_live_reference(self):
         """An open preset declares `egress = "open"` in its definition, but a project is only actually open
         when its own registry entry says so: a hand-written entry with preset = "research" and no egress key
-        resolves to `packages`, by design (F8). The registration path materialises the key explicitly."""
+        resolves to `packages`, by design. The registration path materialises the key explicitly."""
         for name in ("research", "build-open"):
             value, source = self.eff({"preset": name})["egress"]
             self.assertEqual(value, "packages", f"{name}: fail-closed without an entry of its own")
@@ -224,8 +223,8 @@ class PresetTest(unittest.TestCase):
         self.eff({"preset": "python", "podman": {"tier": "none", "live": "observe"}})
 
     def test_the_exec_tier_is_refused_at_validation(self):
-        """F7: exec is not built. It used to be refused only when a session was being prepared, so
-        `ab project add --podman exec` registered happily and failed later, at `ab session start`."""
+        """exec is not built, so it is refused when a project is registered, not only when a session is
+        prepared: `ab project add --podman exec` must not register and fail later, at `ab session start`."""
         for value in ({"tier": "exec"}, {"tier": "none", "live": "exec"}, {"tier": "dev", "live": "exec"}):
             with self.assertRaises(AgentboxError, msg=value) as cm:
                 self.eff({"preset": "python", "podman": value})
@@ -251,7 +250,7 @@ class DescriptionsTest(unittest.TestCase):
 
 class MaterializeOpenEgressTest(TempCase):
     """The open default is an attribute of the preset definition (its own `egress = "open"`), not a name
-    list, so a user's own research.toml that says locked stays locked (F8b)."""
+    list, so a user's own research.toml that says locked stays locked."""
 
     def test_a_preset_declaring_open_gets_egress_written_when_absent(self):
         for name in ("research", "build-open"):
@@ -271,7 +270,7 @@ class MaterializeOpenEgressTest(TempCase):
             self.assertNotIn("egress", entry, name)
 
     def test_a_user_preset_that_says_locked_stays_locked(self):
-        """F8b, the case a name list got wrong: the user's own research.toml is the definition that counts."""
+        """The case a name list gets wrong: the user's own research.toml is the definition that counts."""
         self.write("presets/research.toml", 'egress = "locked"\n')
         loaded = presets.load_presets(os.path.join(self.tmp, "presets"))
         entry = {"preset": "research"}
@@ -286,8 +285,8 @@ class MaterializeOpenEgressTest(TempCase):
 
 
 class CustomPresetDefaultsTest(TempCase):
-    """F8a: a brand-new user preset inherits lockdown's restrictive values for every key it omits. It used
-    to inherit BUILTIN["python"], so a minimal file silently got packages egress and approvals off."""
+    """A brand-new user preset inherits lockdown's restrictive values for every key it omits, not
+    BUILTIN["python"]'s: a minimal file must not silently get packages egress and approvals off."""
 
     def test_a_new_preset_inherits_restrictive_defaults(self):
         self.write("presets/web.toml", 'egress = "packages"\n')
@@ -320,7 +319,8 @@ class CustomPresetTest(TempCase):
 
 
 class LockdownCeilingEndToEnd(SettingsCase):
-    """F1 at the two surfaces that matter: starting a session (load_project) and registering one (add)."""
+    """The lockdown ceiling at the two surfaces that matter: starting a session (load_project) and
+    registering one (add)."""
 
     def test_refused_at_load(self):
         self.project("lk", preset="lockdown", podman={"tier": "none", "live": "observe"})
@@ -342,7 +342,7 @@ class LockdownCeilingEndToEnd(SettingsCase):
 
 
 class ExecTierRefusedEndToEnd(SettingsCase):
-    """F7 at the registering surfaces, not just when a session is prepared."""
+    """The exec tier is refused at the registering surfaces, not just when a session is prepared."""
 
     def test_refused_at_add(self):
         root = self.mkdir("xroot")
@@ -397,7 +397,7 @@ class PathTest(TempCase):
 
     def test_a_symlinked_protected_path_is_refused_where_it_really_is(self):
         """~/.gnupg -> ~/vault/gpg: the grant is realpath'd, so it never equals the literal ~/.gnupg; the
-        protected entry must be realpath'd too, or the real key directory is one grant away (item 5)."""
+        protected entry must be realpath'd too, or the real key directory is one grant away."""
         real = self.mkdir("home", "u", "vault", "gpg")
         os.symlink(real, os.path.join(self.home, ".gnupg"))
         for p in (real, os.path.join(self.home, "vault")):
@@ -431,7 +431,7 @@ class PathTest(TempCase):
             self.check(link)
 
     def test_cross_project_overlap_is_not_check_grants_job(self):
-        """check_grant answers "is this path safe in itself?"; every cross-project overlap now goes through
+        """check_grant answers "is this path safe in itself?"; every cross-project overlap goes through
         paths.check_overlaps, which compares every grant pair rather than roots only (GrantOverlapTest)."""
         b = os.path.join(self.home, "repos/b")
         self.check(os.path.join(b, "sub"))
@@ -459,12 +459,12 @@ GRANT_KW = dict(home="/home/nobody", extra_protected=[])
 
 def cleared_keys(cleared):
     """_apply_project_settings returns [(key, the value it held)] so the caller can report what replaced
-    it (audit F7); these tests mostly care about which keys went."""
+    it; these tests mostly care about which keys went."""
     return [key for key, _old in cleared]
 
 
 class PresetChangeTest(unittest.TestCase):
-    """F2: a new preset means a new security posture, so stored security-relevant overrides from the old one
+    """A new preset means a new security posture, so stored security-relevant overrides from the old one
     are cleared rather than silently outliving it (a leftover egress=open from `research` is the case that
     matters). Overrides given in the same command win over the clearing."""
 
@@ -487,7 +487,7 @@ class PresetChangeTest(unittest.TestCase):
     def test_every_posture_override_is_cleared_including_the_preset_settings(self):
         """The clearing set is the table's `clears` column, so a hand-written `approvals`/`compose`
         override is dropped by a preset change exactly as `egress` is -- an override must not outlive the
-        preset it was set against. compose_project and dev_images are in it now too (audit F4)."""
+        preset it was set against. compose_project and dev_images are in it too."""
         entry = {"root": "/r", "preset": "build", "approvals": "on", "compose": "rw",
                  "compose_project": "shop", "dev_images": ["localhost/x:*"], "mask_skip": ["big"],
                  "build_memory": "4g"}
@@ -556,10 +556,9 @@ class PresetChangeTest(unittest.TestCase):
 
 
 class SharedArgsTest(unittest.TestCase):
-    """Requirement 1's parity scaffolding: `ab project init`, `ab project add` and `ab project set` must define the
-    project-setting flags identically. This only exercises the shared add-arg function directly; the
-    functional half (same overrides produce the same registry entry through each command) lives in
-    test_init.py once `ab project init` is wired to the same function."""
+    """`ab project init`, `ab project add` and `ab project set` must define the project-setting flags
+    identically. This only exercises the shared add-arg function directly; the functional half (same
+    overrides produce the same registry entry through each command) is test_init.SharedArgsParityTest."""
 
     def _actions(self, **kw):
         p = argparse.ArgumentParser()
@@ -604,7 +603,7 @@ if __name__ == "__main__":
 
 
 class PresetHelpAndOutputTest(SettingsCase):
-    """F10: `--preset` lists every preset that exists with its one-line description and refuses an unknown
+    """`--preset` lists every preset that exists with its one-line description and refuses an unknown
     name at parse time; and init/add/set print the effective configuration with each value's source."""
 
     def _run(self, *argv):
@@ -662,8 +661,8 @@ class PresetHelpAndOutputTest(SettingsCase):
 
 class ShowDisplayTest(SettingsCase):
     """`ab project show` renders from the settings table: every stored key is shown, and one that has no
-    effect under the current posture is MARKED rather than hidden (audit F8 -- hiding it made a waived
-    ownership check and a dead allowlist invisible)."""
+    effect under the current posture is MARKED rather than hidden (hiding it would make a waived ownership
+    check and a dead allowlist invisible)."""
 
     def show(self, name):
         import io
@@ -694,7 +693,7 @@ class ShowDisplayTest(SettingsCase):
         self.assertIn("masks always apply; only the data_env setting unmasks", out)
 
     def test_an_explicit_compose_project_shows_the_waived_check(self):
-        """F4: an explicit compose_project skips the check that the live stack's containers come from
+        """An explicit compose_project skips the check that the live stack's containers come from
         inside the project root, so `show` says so where you can see it."""
         self.project("p1", preset="build", compose_project="shop")
         out = self.show("p1")
@@ -706,16 +705,16 @@ class ShowDisplayTest(SettingsCase):
         self.assertNotIn("not required to come from inside", self.show("p1"))
 
     def test_a_stored_compose_project_equal_to_the_name_says_nothing_is_waived(self):
-        """F-4: storing the default waived the ownership check, and `show` called it explicit. It waives
-        nothing now, and says so where the waiver note used to be."""
+        """Storing the default waives nothing, and `show` says the containers must still come from inside
+        the project root, not that the check is waived."""
         self.project("p1", preset="build", compose_project="p1")
         out = self.show("p1")
         self.assertNotIn("are not required to come from inside", out)
         self.assertIn("must still come from inside the project root", out)
 
     def test_show_marks_an_override_that_loosens_its_preset(self):
-        """F-8: another thing the `security` column decides. On the host, `podcasts` shows `egress open from
-        project` with nothing to say that this is looser than the preset it was chosen for."""
+        """Another thing the `security` column decides: `egress open from project` must say that it is
+        looser than the preset it was chosen for."""
         self.project("p1", preset="script", egress="open")
         out = self.show("p1")
         self.assertIn("loosens preset script", out)
@@ -748,10 +747,10 @@ class ShowDisplayTest(SettingsCase):
 
 
 class GrantOverlapTest(TempCase):
-    """F3: overlap checking covers every grant pair, in both directions. A read-write grant (root or
-    data_rw) may not overlap ANY grant of another project; read-only may overlap read-only, which is what
-    shared reference data is for. check_grant's own pass only ever compared against other projects' ROOTS,
-    so a data_rw grant could sit inside another project's data_rw or data_ro."""
+    """Overlap checking covers every grant pair, in both directions. A read-write grant (root or data_rw)
+    may not overlap ANY grant of another project; read-only may overlap read-only, which is what shared
+    reference data is for. Comparing against other projects' ROOTS only would let a data_rw grant sit
+    inside another project's data_rw or data_ro."""
 
     def setUp(self):
         super().setUp()
@@ -802,7 +801,7 @@ class GrantOverlapTest(TempCase):
 
 
 class GrantOverlapEndToEnd(SettingsCase):
-    """F3 at all three surfaces: add, set and session start."""
+    """Grant overlap at all three surfaces: add, set and session start."""
 
     def setUp(self):
         super().setUp()
@@ -837,9 +836,8 @@ class GrantOverlapEndToEnd(SettingsCase):
 
 
 class GrantsWithinOneProject(SettingsCase):
-    """F-7: the overlap check only looked at OTHER projects, so one project could declare a read-write grant
-    inside its own read-only one. The deeper mount wins, so that subtree is writable while `ab project show`
-    lists it under data_ro -- the display says read-only and the session is not. The other direction is
+    """A project may not declare a read-write grant inside its own read-only one: the deeper mount wins, so
+    that subtree would be writable while `ab project show` lists it under data_ro. The other direction is
     allowed: a read-only grant inside a read-write one makes that subtree read-only, which is tighter than
     the display, not looser."""
 
@@ -865,7 +863,7 @@ class GrantsWithinOneProject(SettingsCase):
         self.assertEqual(cli.main(["project", "set", "p1", "--data-rw", rw, "--data-ro", inner]), 0)
 
     def test_a_subdirectory_of_the_root_as_its_own_data_rw_is_still_allowed(self):
-        """F9, left as it was: both mounts are read-write, so nothing is misdescribed."""
+        """Both mounts are read-write, so nothing is misdescribed."""
         sub = self.mkdir("projects", "p1", "out")
         self.assertEqual(cli.main(["project", "set", "p1", "--data-rw", sub]), 0)
 
@@ -885,9 +883,9 @@ class GrantsWithinOneProject(SettingsCase):
 
 
 class CeilingIsAPresetAttribute(TempCase):
-    """F5: "is this a ceiling?" was a name test (`preset_name == "lockdown"`), so no other preset could be
-    one. It is now an attribute of the definition: true for lockdown, true by DEFAULT for any preset a user
-    file defines or modifies (fail-closed), unless that file sets `ceiling = false`."""
+    """"Is this a ceiling?" is an attribute of the definition, not a name test (`preset_name ==
+    "lockdown"`): true for lockdown, true by DEFAULT for any preset a user file defines or modifies
+    (fail-closed), unless that file sets `ceiling = false`."""
 
     def load(self):
         return presets.load_presets(os.path.join(self.tmp, "presets"))
@@ -945,9 +943,10 @@ class CeilingIsAPresetAttribute(TempCase):
 
 
 class CapsHasOneValue(SettingsCase):
-    """Decision 19 Nov 2026: `caps = "opt-in"` was never built (the gate refuses capabilities, devices and
-    security options under every preset), so "refused" is the only value. One stored from the old build
-    presets is read as "refused" with a note, so no existing project or preset file stops loading."""
+    """`caps = "opt-in"` was never built (the gate refuses capabilities, devices and security options under
+    every preset), so "refused" is the only value. A stored "opt-in" is read as "refused" with a note, so no
+    existing project or preset file stops loading. See docs/decisions.md, "19 Nov 2026: `caps` has one value,
+    "refused"; a stored "opt-in" is migrated, not refused"."""
 
     def test_no_builtin_preset_says_opt_in(self):
         self.assertEqual({v["caps"] for v in presets.BUILTIN.values()}, {"refused"})

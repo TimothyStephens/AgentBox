@@ -1,16 +1,16 @@
-"""One liveness predicate, fail-closed by construction (third audit, F-1/F-2/F-10).
+"""One liveness predicate, fail-closed by construction, and `ab session gc`'s opposite question.
 
-"Is this project live?" has been answered wrong in three audits running, each time the same way: one signal
-was taken for the whole truth, and a signal that could not be read was read as "nothing is running".
+"Is this project live?" must not take one signal for the whole truth, nor read an unreadable signal as
+"nothing is running":
 
-  * F3: `rm` succeeded during a live session, taking the grant's overlap protection with it;
-  * F2: the launcher PID was the only signal, so a dead launcher hid running containers;
-  * F-1: the fix for F2 REPLACED the launcher signal with container labels, so a session still in prepare()
-    -- session.json written, containers not yet created -- became invisible again;
-  * F-2/F-10: `podman ps` failing, a missing podman binary, or unparseable output all returned "no
-    containers", which every caller read as "nothing is running".
+  * a live session must refuse `rm`, or the grant's overlap protection goes with it;
+  * a dead launcher must not hide running containers;
+  * a session still in prepare() -- session.json written, no container created yet -- is live;
+  * `podman ps` failing, a missing podman binary, or unparseable output is not "no containers".
 
 So: every signal is consulted, ANY of them says live, and an unreadable signal ALSO says live.
+See docs/decisions.md, "2026-10-28 — Third audit: liveness fail-closed by construction, one grant preflight,
+and the rest".
 """
 import json
 import os
@@ -26,7 +26,7 @@ from .helpers import SettingsCase
 
 def ps_json(project="p1", sess="ab-claude-p1-1", state="running", role="agent"):
     """One container of a session, as `podman ps --format json` reports it. The AGENT container is named
-    after the session itself; only the sidecars take a suffix (checked against real podman, 29 Oct)."""
+    after the session itself; only the sidecars take a suffix (as real podman names them)."""
     name = sess if role == "agent" else f"{sess}-{role}"
     return json.dumps([{"Names": [name], "State": state,
                         "Labels": {"agentbox.project": project, "agentbox.session": sess,
@@ -74,7 +74,7 @@ class Liveness(SettingsCase):
         self.ps(ps_json(project="other"))
         self.assertEqual(self.live(), (False, ""))
 
-    # --- the launcher signal: F-1, the one the F2 fix dropped ---
+    # --- the launcher signal: a session in prepare has no containers yet ---
 
     def test_a_session_in_prepare_is_live_with_no_containers_yet(self):
         """session.json is written before any container exists, so a session mid-startup must still count."""
@@ -94,7 +94,7 @@ class Liveness(SettingsCase):
         self.meta("ab-claude-other-1", "other", alive=True)
         self.assertEqual(self.live(), (False, ""))
 
-    # --- unknown state counts as live: F-2, F-10 ---
+    # --- unknown state counts as live ---
 
     def test_a_failing_ps_counts_as_live(self):
         self.fail_podman("ps")
@@ -137,7 +137,7 @@ class Liveness(SettingsCase):
 
 
 class PodmanReadsAreStrict(SettingsCase):
-    """F-2/F-10: the readers behind every safety decision returned [] on failure."""
+    """The readers behind every safety decision raise on failure instead of returning []."""
 
     def test_containers_json_raises_on_a_failing_ps(self):
         os.environ["FAKE_PODMAN_FAIL"] = "ps"
@@ -198,9 +198,9 @@ class RegistryEditsRefuseOnUnknownState(SettingsCase):
         self.assertIn("p1", self.names())
 
     def test_ab_run_refuses_a_second_session_rather_than_warning(self):
-        """`ab session start` used to warn and start anyway. One live session per project is enforced now
-        (projectlock.py, 29 Oct): the same liveness signals, but a refusal -- there is nothing left to
-        warn about. The lock's own cases are in test_projectlock.py; this pins that `run` goes through it."""
+        """A second `ab session start` for a live project is refused, not warned about and started: one
+        live session per project (projectlock.py). The lock's own cases are in test_projectlock.py; this
+        pins that `run` goes through it."""
         from agentbox import projectlock
         os.environ["FAKE_PODMAN_PSJSON"] = ps_json()
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_PSJSON", None)
@@ -240,10 +240,10 @@ class GcAsksADifferentQuestion(SettingsCase):
     Counting them as "something is live" would make a husk immortal -- and since project_is_live does count
     them, the husk's project would stay unmanageable for good.
 
-    The regression this pins (itest test_f_gc_stops_what_a_crashed_session_left, 29 Oct) was neither of
-    those: `_young` returned True for a run dir that does NOT EXIST, so a husk looked like a session being
-    started this second and gc skipped it. A missing run dir is the opposite of a session mid-start --
-    prepare() creates the dir and writes session.json before anything else exists.
+    Also pinned (the unit side of itest test_f_gc_stops_what_a_crashed_session_left): `_young` must not
+    return True for a run dir that does NOT EXIST, or a husk looks like a session being started this second
+    and gc skips it. A missing run dir is the opposite of a session mid-start -- prepare() creates the dir
+    and writes session.json before anything else exists.
     """
 
     def setUp(self):
@@ -272,7 +272,7 @@ class GcAsksADifferentQuestion(SettingsCase):
 
     def removals(self):
         """Only real removals: `ids()` itself runs `volume ls` and `network ls`, so matching on the first
-        word alone counted a listing as a removal (it did, until 29 Oct)."""
+        word alone would count a listing as a removal."""
         kinds = (["rm"], ["pod", "rm"], ["volume", "rm"], ["network", "rm"])
         return [c for c in self.podman_calls() if any(c[:len(k)] == k for k in kinds)]
 
@@ -356,8 +356,8 @@ class GcAsksADifferentQuestion(SettingsCase):
         self.assertTrue(self.removals())
 
     def test_session_kill_finds_a_husk_that_is_only_networks(self):
-        """Everything of it is gone except its networks -- which were invisible until the network listing
-        was fixed (28 Oct), so `kill` used to answer "no session named ...".
+        """Everything of it is gone except its networks: `kill` must still find it by its networks, not
+        answer "no session named ...".
         """
         self.ps("[]")
         os.environ["FAKE_PODMAN_NETJSON"] = json.dumps(

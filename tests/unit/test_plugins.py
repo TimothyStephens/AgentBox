@@ -26,10 +26,8 @@ import unittest
 from agentbox import plugins
 from agentbox.errors import AgentboxError
 
-# The eight entries the profile declares (agentbox-profile-omp, 5 Nov): EGM plus the list Tim asked for.
-# Inline rather than a file in this repo, because the PROFILE owns that file -- `docs/examples/plugins.toml`
-# existed only to hand Tim the entries, and went once he had copied them in. What this is for is the one
-# thing a hand-written case cannot do: parse the real-world file, with its real shas and its scoped npm
+# The eight entries the profile declares (agentbox-profile-omp), inline because the PROFILE owns that file.
+# It does what a hand-written case cannot: parse the real-world file, with its real shas and its scoped npm
 # name, so a rule that only works on tidy input fails here.
 PROFILE_FILE = """
 [[plugin]]
@@ -96,7 +94,7 @@ class Accepts(unittest.TestCase):
         self.assertEqual(plugins.parse("# nothing declared yet\n"), [])
 
     def test_the_profiles_own_entry(self):
-        """Tim's actual plugins.toml, verbatim: the EGM marketplace plugin."""
+        """The profile's actual plugins.toml entry, verbatim: the EGM marketplace plugin."""
         e, = plugins.parse(PLUGIN)
         self.assertEqual((e.kind, e.id, e.marketplace, e.ref), ("plugin", "egm@egm", "egm", SHA))
         self.assertEqual(e.source, "google/elephant-goldfish-model")
@@ -138,8 +136,9 @@ class Accepts(unittest.TestCase):
 
     def test_the_profiles_eight_entries(self):
         """The real declaration: EGM, four npm packages and three checkouts, every ref a real sha
-        (`git ls-remote`, 5 Nov). "Which entries" is a decision -- pi-codegraph and pi-nvim-bridge are
-        deliberately out -- so this also pins that a quiet re-appearance fails a test, not a session."""
+        (`git ls-remote`). "Which entries" is a decision -- pi-codegraph and pi-nvim-bridge are
+        deliberately out -- so this also pins that a quiet re-appearance fails a test, not a session. See
+        docs/decisions.md, "5 November 2026 (later still) -- the eight entries, and why three npm pins moved"."""
         entries = plugins.parse(PROFILE_FILE)
         self.assertEqual(plugins.summary(entries), "1 plugin, 4 npms, 3 repos")
         self.assertEqual([e.label for e in entries],
@@ -230,8 +229,8 @@ class RefusesRepos(unittest.TestCase):
                 refuses(self, REPO.replace('"pi-session-stats"', f'"{bad}"'))
 
     def test_one_marketplace_has_one_ref_and_one_source(self):
-        """21 Nov review #24: two [[plugin]] entries on one marketplace at different refs (or sources) were
-        allowed; the second clone replaced the first's catalog."""
+        """Two [[plugin]] entries on one marketplace at different refs (or sources) are refused: the second
+        clone would replace the first's catalog."""
         two = PLUGIN + PLUGIN.replace('"egm@egm"', '"other@egm"').replace(SHA, OTHER_SHA)
         refuses(self, two, "egm", "two different")
         two = PLUGIN + PLUGIN.replace('"egm@egm"', '"other@egm"').replace("google/elephant-goldfish-model",
@@ -248,8 +247,8 @@ class RefusesRepos(unittest.TestCase):
         self.assertEqual(len(plugins.parse(two)), 2)
 
     def test_node_modules_is_an_ordinary_name_now(self):
-        """The reservation went with the layout it described: repo checkouts live under `.agentbox/sources`,
-        not beside `node_modules` at the tree root."""
+        """`node_modules` is not reserved: repo checkouts live under `.agentbox/sources`, not beside
+        `node_modules` at the tree root."""
         self.assertEqual(plugins.parse(REPO.replace('"pi-session-stats"', '"node_modules"'))[0].name,
                          "node_modules")
 

@@ -43,8 +43,8 @@ class MountPlanTest(TempCase):
 
     def test_a_dev_swap_in_a_read_only_grant_hides_its_target(self):
         """The agent sees the stand-in whether the swap mount is read-only or not, so the grant scan must not
-        report the real .env behind it (11 Nov: `hidden` required `not m.ro`, which no read-only cover needs --
-        they all bind a path onto itself)."""
+        report the real .env behind it: a read-only cover hides its target too (covers bind a path onto
+        itself)."""
         ref = self.mkdir("ref")
         self.write("ref/.env", "REAL=1\n")
         self.write("ref/.env.dev", "DEV=1\n")
@@ -66,7 +66,7 @@ class MountPlanTest(TempCase):
         self.assertEqual((st.st_size, st.st_mode & 0o777), (0, 0o600))
 
     def test_custom_swap_masks_target_without_dev_file(self):
-        # A legal custom swap: the destination is a masked name and the stand-in is not (audit F6).
+        # A legal custom swap: the destination is a masked name and the stand-in is not.
         self.write("proj/.env.local", "X=1\n")
         m = self.by_dst(mounts.plan(root=self.root, swap={".env": ".env.dev", ".env.local": ".env.local.dev"}))
         self.assertEqual(m[".env.local"].kind, "mask")
@@ -125,7 +125,7 @@ class MountPlanTest(TempCase):
 
 
 class NothingInsideADirectoryMask(MountPlanTest):
-    """Audit 6 Oct, N2: a git dir or compose file under secrets/ must not get a real bind over the empty
+    """A git dir or compose file under secrets/ must not get a real bind over the empty
     cover (podman would mount it after the tmpfs and show the real file)."""
 
     def test_no_mount_under_a_masked_dir(self):
@@ -141,7 +141,7 @@ class NothingInsideADirectoryMask(MountPlanTest):
 
 
 class HardLinks(MountPlanTest):
-    """Audit 6 Oct, N4: another name of a covered file is masked too."""
+    """Another name (hard link) of a covered file is masked too."""
 
     def test_other_names_masked(self):
         os.link(os.path.join(self.root, "secrets", "db.txt"), os.path.join(self.root, "keep-db.txt"))
@@ -155,9 +155,10 @@ class HardLinks(MountPlanTest):
 
 
 class UserMasks(TempCase):
-    """The project's own masks (`mask`, decisions.md 10 Nov): a NAME covers every file or directory of that
-    name in every grant, a PATH (`./x` or with a '/') covers one path under the root. Empty, read-only, and
-    on top of the secret masks -- never a substitution."""
+    """The project's own masks (`mask`): a NAME covers every file or directory of that name in every grant,
+    a PATH (`./x` or with a '/') covers one path under the root. Empty, read-only, and on top of the secret
+    masks -- never a substitution. See docs/decisions.md, "2026-11-10 · The `mask` setting: a project's own
+    masks, on top of the secret names"."""
 
     def setUp(self):
         super().setUp()
@@ -226,8 +227,8 @@ class UserMasks(TempCase):
 
 
 class WidenedSecretNames(TempCase):
-    """Review item 28 (16 Nov): the mask list grew by `*.env`, `.netrc`, `.pgpass`, `*.p12`, `*.pfx`, `*.jks`.
-    The dev swap and the exact-name exemptions are unchanged by it."""
+    """`*.env`, `.netrc`, `.pgpass`, `*.p12`, `*.pfx` and `*.jks` are masked, while the dev swap and the
+    exact-name exemptions (`.env.example`, `.env.dev`) still hold."""
 
     def setUp(self):
         super().setUp()
@@ -251,8 +252,8 @@ class WidenedSecretNames(TempCase):
 
 
 class GitConfigPathsAreCovered(TempCase):
-    """Review item 15 (16 Nov): `.git/config` was read-only, but a `core.hooksPath` or `include.path` ALREADY in
-    it (husky's `.husky`, a repo's `.githooks`) named a writable path the owner's git runs or reads from."""
+    """A read-only `.git/config` is not enough: a `core.hooksPath` or `include.path` ALREADY in it (husky's
+    `.husky`, a repo's `.githooks`) names a path the owner's git runs or reads from, so that path is covered."""
 
     def setUp(self):
         super().setUp()
@@ -328,7 +329,7 @@ class GitConfigPathsAreCovered(TempCase):
 
 
 class GitConfigThatCannotBeParsed(TempCase):
-    """A `core.hooksPath` the launcher cannot read is one it cannot cover (item 15): the plan refuses, as it
+    """A `core.hooksPath` the launcher cannot read is one it cannot cover: the plan refuses, as it
     does for an unreadable `.git` file, rather than starting with the hooks path writable."""
 
     def test_a_bad_config_refuses_the_plan(self):
@@ -342,9 +343,10 @@ class GitConfigThatCannotBeParsed(TempCase):
 
 
 class GitConfigInReadOnlyGrant(TempCase):
-    """Read-only root proposal, section 3: a git dir in a READ-ONLY grant gets no covers of its own (nothing
-    there is writable), but its config can name a hooks path or include inside a WRITABLE grant. The owner's
-    host git, run in the read-only repo, would then run or read what the session wrote there."""
+    """A git dir in a READ-ONLY grant gets no covers of its own (nothing there is writable), but its config
+    can name a hooks path or include inside a WRITABLE grant, which is covered: the owner's host git, run in
+    the read-only repo, would otherwise run or read what the session wrote there. See docs/decisions.md,
+    "18 Nov 2026: git configs in read-only grants are read for paths in writable grants"."""
 
     def setUp(self):
         super().setUp()
@@ -387,8 +389,9 @@ class GitConfigInReadOnlyGrant(TempCase):
         self.assertEqual((p.create_dirs, p.create_files), ([], []))
 
     def test_an_unparseable_config_there_refuses_the_plan(self):
-        """Decision 19 Nov 2026: the launcher cannot tell whether a config it cannot read names a path in a
-        writable grant, so it refuses as it does for a writable grant's config, naming the file."""
+        """The launcher cannot tell whether a config it cannot read names a path in a writable grant, so it
+        refuses as it does for a writable grant's config, naming the file. See docs/decisions.md, "19 Nov
+        2026: an unreadable git config in a read-only grant refuses the session"."""
         cfg = os.path.join(self.ref, ".git", "config")
         with open(cfg, "a") as f:
             f.write("[core\n")
@@ -399,7 +402,7 @@ class GitConfigInReadOnlyGrant(TempCase):
 
     @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 file")
     def test_an_unreadable_config_there_refuses_the_plan(self):
-        """git exits 1 on a config it cannot open, the same as "no such key", so this read as a clean config."""
+        """git exits 1 on a config it cannot open, the same as "no such key": that must not read as clean."""
         cfg = os.path.join(self.ref, ".git", "config")
         os.chmod(cfg, 0)
         self.addCleanup(os.chmod, cfg, 0o644)
@@ -418,9 +421,9 @@ class GitConfigInReadOnlyGrant(TempCase):
         self.assertIn(cfg, str(cm.exception))
 
     def test_a_worktree_in_the_root_does_not_hide_the_read_only_repos_config(self):
-        """Review 23 Nov, #5: a linked worktree in the writable root put the read-only repo's git dirs into the
-        writable walk's set, and `g in git_dirs` then skipped the read-only pass, so a hooksPath into the root
-        named by the read-only repo's config went uncovered (and real git ran a hook planted there)."""
+        """A linked worktree in the writable root must not put the read-only repo's git dirs into the
+        writable walk's set and so skip the read-only pass: a hooksPath into the root named by the read-only
+        repo's config would go uncovered (and real git runs a hook planted there)."""
         hooks = self.mkdir("proj", ".githooks")
         self.cfg("core.hooksPath", hooks)
         subprocess.run(["git", "-C", self.ref, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
@@ -448,7 +451,7 @@ class GitConfigInReadOnlyGrant(TempCase):
 
 
 class DevSwapMountPoint(TempCase):
-    """Item 37: the empty `.env` mount point is created only where we may write, and only as a file."""
+    """The empty `.env` mount point is created only where we may write, and only as a file."""
 
     def test_a_read_only_grant_gets_no_created_env_and_a_note(self):
         root, ref = self.mkdir("proj"), self.mkdir("ref")
@@ -476,8 +479,8 @@ class DevSwapMountPoint(TempCase):
 
 
 class MaskedNameMatcherIsOneRegex(unittest.TestCase):
-    """16 Nov profile: `_masked` ran fnmatch once per pattern per file, about 1-1.4 s of a 20 000-file grant's
-    start. It is one compiled regex now; this pins that it answers exactly what the pattern loop did."""
+    """`_masked` is one compiled regex (fnmatch per pattern per file cost about 1-1.4 s of a 20 000-file
+    grant's start); this pins that it answers exactly what a per-pattern fnmatch loop does."""
 
     NAMES = [".env", ".env.local", ".env.dev", ".env.example", ".env.sample", ".env.template", "prod.env",
              "x.env.bak", ".netrc", ".pgpass", "a.pem", "a.PEM", "id.key", "key", "keys.txt", "c.p12", "c.pfx",
@@ -501,9 +504,9 @@ def _git(cwd, *args):
 
 
 class HooksPathOfAGitDirNotNamedDotGit(TempCase):
-    """Review 21 Nov, #4: a relative `core.hooksPath` runs from the WORK TREE, but a git dir not named `.git` (a
-    separate git dir, a submodule's under `.git/modules`) was taken for a bare repo, so the cover went on
-    `<gitdir>/.husky` while the owner's git ran `<worktree>/.husky/pre-commit`."""
+    """A relative `core.hooksPath` runs from the WORK TREE, also for a git dir not named `.git` (a separate
+    git dir, a submodule's under `.git/modules`): it must not be taken for a bare repo, or the cover goes on
+    `<gitdir>/.husky` while the owner's git runs `<worktree>/.husky/pre-commit`."""
 
     def test_a_separate_git_dir(self):
         root = self.mkdir("proj")
@@ -535,9 +538,10 @@ class HooksPathOfAGitDirNotNamedDotGit(TempCase):
 
 
 class NestedReadOnlyGrant(TempCase):
-    """Review 21 Nov, #7: a data_ro grant inside the read-write root was walked as part of the root too, so the
-    root's dev swap gave it a writable `.env` and created that file on the host, inside the read-only grant. A
-    nested data grant keeps its own masks (decisions.md, 19 Nov), from its own read-only walk."""
+    """A data_ro grant inside the read-write root is not walked as part of the root, or the root's dev swap
+    gives it a writable `.env` and creates that file on the host, inside the read-only grant. A nested data
+    grant keeps its own masks, from its own read-only walk. See docs/decisions.md, "19 Nov 2026: the trusted
+    opt-outs, `data_env` and `data_bind` (Tim)"."""
 
     def test_nothing_writable_or_created_inside_it_and_its_masks_stay(self):
         root = self.mkdir("proj")
@@ -569,8 +573,8 @@ class NestedReadOnlyGrant(TempCase):
 
 
 class MaskUnderASymlinkedParent(TempCase):
-    """Review 21 Nov, #27c: a mask PATH is checked against the grant lexically, so `link/sub` with `link ->
-    ../outside` created `outside/sub` on the host."""
+    """A mask PATH must not be checked against the grant only lexically: `link/sub` with `link ->
+    ../outside` must not create `outside/sub` on the host."""
 
     def test_it_is_not_created_outside_the_grant(self):
         root, outside = self.mkdir("proj"), self.mkdir("outside")

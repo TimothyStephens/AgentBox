@@ -1,4 +1,5 @@
-"""The Pi adapter (agentbox/adapters/pi.py; docs/pi-proposal.md, decisions P1-P4, 18 Nov 2026)."""
+"""The Pi adapter (agentbox/adapters/pi.py; docs/pi-proposal.md). See docs/decisions.md, "18 Nov 2026: the Pi
+adapter (core), and `$` refused in the shared model seed"."""
 import json
 import os
 import textwrap
@@ -38,10 +39,11 @@ class Models(SettingsCase):
 
 
 class LocalModels(SettingsCase):
-    """TODO 19 Nov: build_models adds the local model server with no `models` (OMP discovers them), and Pi 1.5.2
-    needs a list for a provider it does not know, so a seed that does not list the local models gave Pi no local
-    model. Pi's own llama.cpp discovery does not apply (router mode only, a stored /login, network off under
-    PI_OFFLINE), so the launcher asks the server and fills the list, or says what to add to the seed."""
+    """build_models adds the local model server with no `models` (OMP discovers them), but Pi 1.5.2 needs a
+    list for a provider it does not know, and its own llama.cpp discovery does not apply (router mode only, a
+    stored /login, network off under PI_OFFLINE). So the launcher asks the server and fills the list, or says
+    what to add to the seed. See docs/decisions.md, "19 Nov 2026: Pi gets the local model server's models
+    from the launcher"."""
 
     LOCAL = {"api": "openai-completions", "baseUrl": "http://192.0.2.2:8080/v1", "apiKey": "none"}
 
@@ -207,7 +209,8 @@ class PiSession(OmpSessionBase):
         self.assertIn("--env=PI_OFFLINE=1", argv)
         self.assertIn("--env=PI_TELEMETRY=0", argv)
         # pi-lens installs no tools, language servers or updates at runtime (its npm/pip/gem installs are
-        # unpinned); the image's tools are what it gets (decisions.md, 20 Nov). Same in OMP.
+        # unpinned); the image's tools are what it gets. Same in OMP. See docs/decisions.md, "20 Nov 2026:
+        # pi-lens installs nothing at runtime".
         for var in ("PI_LENS_DISABLE_TOOL_INSTALL", "PI_LENS_DISABLE_LSP_INSTALL", "PI_LENS_DISABLE_TOOL_REFRESH"):
             self.assertIn(f"--env={var}=1", argv)
         for rel in pi.CODE_DIRS:
@@ -303,9 +306,9 @@ class SeedDollar(OmpSessionBase):
 
 
 class SettingsSeedStays(SettingsCase):
-    """Found while building Pi packages (19 Nov): profile.migrate_legacy_seed moved ~/.config/agentbox/pi/settings.json
-    into pi/profile/ like a pre-profile Claude seed, so the Pi settings seed vanished at the first session and its
-    refusals never saw the file. Pi never had a pre-profile layout: nothing of its seed dir is migrated."""
+    """Pi never had a pre-profile layout, so nothing of its seed dir is migrated: profile.migrate_legacy_seed
+    must not move ~/.config/agentbox/pi/settings.json into pi/profile/ like a pre-profile Claude seed, or the
+    Pi settings seed vanishes at the first session and its refusals never see the file."""
 
     def test_pis_settings_seed_is_not_migrated_into_the_profile(self):
         from agentbox import profile

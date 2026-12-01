@@ -87,8 +87,8 @@ class ClaudeWithoutTheProfile(SettingsCase):
                       "and with the profile on, the profile's own settings are there")
 
     def test_a_settings_json_a_session_left_is_reset_when_the_profile_is_off(self):
-        """Review 30 Nov, #7: with the profile off the copy was skipped and the previous settings.json stayed,
-        hooks and plugins a session had written into it included."""
+        """With the profile off, the previous settings.json must not stay just because the copy is skipped:
+        hooks and plugins a session had written into it would load again."""
         s, _w = self.start("p1")
         path = os.path.join(s.state_dir, "settings.json")
         with open(path, "w") as f:
@@ -213,10 +213,9 @@ class TheSettingItself(SettingsCase):
 class OmpWithoutTheProfile(OmpSessionBase):
     """OMP has a second half: the installed plugin tree. `--no-profile` drops it too.
 
-    It used to be the host's `~/.omp` snapshot, and the flag's property was "a session reads nothing from
-    the host's ~/.omp". Since 5 Nov nothing reads that directory at all, so the property is now about the
-    tree agentbox builds: with the flag, a session gets no plugins -- and still gets agentbox's own
-    configuration of the agent, which is a different thing from the profile."""
+    Nothing reads the host's `~/.omp`, so the property is about the tree agentbox builds: with the flag, a
+    session gets no plugins -- and still gets agentbox's own configuration of the agent, which is a different
+    thing from the profile."""
 
     def make(self, preset="python", *, no_profile=False, **extra):
         self.project("p1", preset=preset, **extra)

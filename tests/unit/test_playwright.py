@@ -1,5 +1,6 @@
-"""Opt-in Playwright (decisions.md, 19 Nov): one agentbox.toml key decides what `make base-image` builds, and the
-image's `agentbox.playwright` label -- not the key -- decides what a session is told and what the selftest checks.
+"""Opt-in Playwright: one agentbox.toml key decides what `make base-image` builds, and the image's
+`agentbox.playwright` label -- not the key -- decides what a session is told and what the selftest checks.
+See docs/decisions.md, "19 Nov 2026: Playwright in agentbox-base, opt-in; `python` in every image".
 
 What is held here:
   * the key: off by default, a real TOML boolean or a refusal (`"false"` read as truthy would add a few hundred
@@ -141,7 +142,8 @@ class TheSelftestLine(unittest.TestCase):
         return p.stdout.splitlines()[0]
 
     def test_a_silent_launch_says_how_it_ended_and_what_stderr_said(self):
-        """30 Nov itest: "no output (timed out?)" could not tell a hang from a kill."""
+        """A launch with no output says how it ended (exit code or signal) and the last stderr line, so a hang
+        and a kill are told apart."""
         self.assertEqual(self.run_probe_op("echo 'chrome: shm\n  failed  here' >&2; exit 3\n"),
                          "s000 error:no output (exit 3): failed here")
         self.assertEqual(self.run_probe_op("kill -9 $$\n"), "s000 error:no output (killed (SIGKILL; out of memory?))")

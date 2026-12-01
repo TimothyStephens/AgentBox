@@ -24,7 +24,7 @@ class Layout(SettingsCase):
         self.assertEqual(s.project_file("web"), os.path.join(base, "project.json"))
 
     def test_a_project_named_like_an_own_directory_cannot_collide(self):
-        """`logs`, `backups`, `tmp`... are valid project names; their state used to land inside agentbox's
+        """`logs`, `backups`, `tmp`... are valid project names; their state must not land inside agentbox's
         own directories of the same name."""
         for name in sorted(config.OWN_DIRS):
             state = self.settings.state_dir(name, "claude")
@@ -33,7 +33,7 @@ class Layout(SettingsCase):
                 self.assertFalse(state.startswith(os.path.join(self.settings.data_dir, name) + "/"), state)
 
     def test_project_dir_refuses_a_name_that_could_leave_projects(self):
-        """Defence in depth under the CLI's own check (item 14): the path builder every reader and every
+        """Defence in depth under the CLI's own check: the path builder every reader and every
         rmtree goes through will not compose a path from a name with a separator or a dot-name."""
         for bad in ("", ".", "..", "../x", "a/b", "/abs", "a\0b"):
             with self.subTest(name=bad), self.assertRaises(AgentboxError):
@@ -219,7 +219,7 @@ class Identity(SettingsCase):
 
     def test_state_from_before_the_identity_file_reattaches_and_gets_one(self):
         """A migrated project directory has no project.json; the first `add` is the only thing that knows
-        its root, so it is accepted and recorded (as the old behaviour was)."""
+        its root, so it is accepted and recorded."""
         self.ab("project", "rm", "p1")
         os.unlink(self.settings.project_file("p1"))
         code, out = self.ab("project", "add", "p1", self.root_b, "--preset", "script")

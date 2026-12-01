@@ -1,4 +1,4 @@
-"""miniyaml edge cases (item 50). The general reader tests live with the OMP adapter (test_omp.MiniYaml)."""
+"""miniyaml edge cases. The general reader tests live with the OMP adapter (test_omp.MiniYaml)."""
 import unittest
 
 from agentbox import miniyaml
@@ -7,7 +7,7 @@ from agentbox.errors import AgentboxError
 
 class NestedSequences(unittest.TestCase):
     def test_an_inline_nested_sequence_is_refused_not_read_as_a_string(self):
-        """`- - a` is a list inside a list in YAML; it used to come back as the string "- a"."""
+        """`- - a` is a list inside a list in YAML; it must not come back as the string "- a"."""
         for text in ("a:\n  - - x\n", "- - x\n", "- -\n", "a:\n  - k: v\n  - - y\n"):
             with self.subTest(text=text), self.assertRaises(AgentboxError):
                 miniyaml.loads(text)
@@ -16,7 +16,7 @@ class NestedSequences(unittest.TestCase):
         self.assertEqual(miniyaml.loads("f:\n  -\n    - nested\n"), {"f": [["nested"]]})
 
     def test_an_empty_item_is_null_not_the_parent_of_the_next_one(self):
-        """21 Nov review #27b: `a:\n-\n- b` came back as {'a': [['b']]}; YAML reads [None, 'b']."""
+        """`a:\n-\n- b` reads as [None, 'b'] like YAML, not as {'a': [['b']]}."""
         self.assertEqual(miniyaml.loads("a:\n-\n- b\n"), {"a": [None, "b"]})
         self.assertEqual(miniyaml.loads("a:\n  -\n  - b\n  -\n"), {"a": [None, "b", None]})
         self.assertEqual(miniyaml.loads("-\n- x\n"), [None, "x"])

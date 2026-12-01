@@ -365,7 +365,7 @@ if __name__ == "__main__":
 
 class ProfilePackages(TheSession):
     """Pi packages that live IN the profile (`packages/<name>/`, a package.json with a `pi` manifest), as
-    pi-essentials does since 20 Nov: snapshotted with the rest of the profile, mounted read-only at
+    pi-essentials does: snapshotted with the rest of the profile, mounted read-only at
     ~/.pi/profile-packages, and listed in settings.json after the installed tree's. Nothing is fetched for
     them: the profile is the source, as for skills and prompts."""
 

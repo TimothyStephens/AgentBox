@@ -1,20 +1,16 @@
-"""What podman 5.7 actually accepts for `--format` (host, 28 Oct).
+"""What podman 5.7 actually accepts for `--format`.
 
-`sessions()` ran
+podman 5.7 refuses
 
     podman network ls --format '{{.Name}} {{index .Labels "agentbox.session"}}'
 
-which podman 5.7 refuses: "error calling index: cannot index slice/array with type string". The call passed
-`check=False`, so it failed silently and network-based session detection had NEVER worked -- and the
-fail-open sweep turned that silent failure into a raise, which broke `ab session ls`/`kill`/`gc`/`preview`
-on the host. The unit tests could not catch it because the fake podman answered any `--format` with the
-same canned string.
-
-So: networks are listed as `--format json` and the labels are read in Python, the fixture beside this file
-is real `podman network ls --format json` output from the host, and the fake podman now REFUSES the template
-real podman refuses. The last test keeps `tests/manual/podman_formats.sh` -- which runs every `--format` the
-code issues against real podman -- in step with the code, since that script is the only thing that can
-check this class for real.
+with "error calling index: cannot index slice/array with type string", and a fake podman that answers any
+`--format` with a canned string cannot notice. So: networks are listed as `--format json` and the labels
+are read in Python (`ab session ls`/`kill`/`gc`/`preview` depend on it), the fixture beside this file is real
+`podman network ls --format json` output, and the fake podman REFUSES the template real podman refuses.
+The last tests keep `tests/manual/podman_formats.sh` -- which runs every `--format` the code issues against
+real podman -- in step with the code, since that script is the only thing that can check this class for
+real.
 """
 import ast
 import json
@@ -30,14 +26,9 @@ from .helpers import SettingsCase
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-# tests/unit/fixtures/podman_network_ls.json is `podman network ls --format json` from the development host, podman
-# 5.7, verbatim -- trimmed by Tim to agentbox's own networks and podman's default one, nothing edited and
-# nothing added (29 Oct). It holds two sessions' networks (`-egr` and `-int` each) and the label-less
-# `podman` network.
-#
-# Keeping it real earned its keep immediately: a network with no labels has NO `labels` KEY AT ALL, where
-# the hand-made entry it replaced had `"labels": {}`. The parser has to read a missing key, which the
-# invented shape never exercised.
+# Real `podman network ls --format json` output (podman 5.7), trimmed to agentbox's own networks and podman's
+# default one, nothing edited or added: two sessions' networks (`-egr` and `-int` each) and the label-less
+# `podman` network, which has NO `labels` KEY AT ALL (not `"labels": {}`).
 NETWORK_LS_JSON = (HERE / "fixtures" / "podman_network_ls.json").read_text()
 MANUAL_SCRIPT = REPO / "tests" / "manual" / "podman_formats.sh"
 
@@ -59,7 +50,7 @@ class NetworkListing(SettingsCase):
         os.environ["FAKE_PODMAN_PSJSON"] = "[]"
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_PSJSON", None)
         # The fixture is the host's listing, so its networks carry the host's label (`agentbox=1`), not the
-        # unit suite's `agentbox-test=1`. The fake honours `--filter label=` (16 Nov), so the query has to
+        # unit suite's `agentbox-test=1`. The fake honours `--filter label=`, so the query has to
         # ask for the label the fixture has, as the launcher on that host did.
         self.settings.values["labels"] = {"agentbox": "1"}
         self.podman = Podman(self.settings.podman)
@@ -102,8 +93,8 @@ class NetworkListing(SettingsCase):
     def test_the_fake_honours_label_filters(self):
         """One label filter per listing, as real podman: the unit suite's own label matches none of the host
         fixture, a session label matches that session's two networks, and `ps --format json` is filtered on
-        its capitalised `Labels` the same way. Until 16 Nov the fake answered every filter with the whole
-        list, so a listing that filtered on the wrong label could not be told from a right one."""
+        its capitalised `Labels` the same way. A fake that answered every filter with the whole list could
+        not tell a listing that filtered on the wrong label from a right one."""
         self.assertEqual(self.podman.networks_json({"agentbox-test": "1"}), [])
         self.assertEqual([n["name"] for n in self.podman.networks_json({"agentbox.session": "ab-claude-agentbox-2"})],
                          ["ab-claude-agentbox-2-egr", "ab-claude-agentbox-2-int"])
@@ -177,7 +168,7 @@ def formats_in_source():
 
 class TheManualScriptCoversEveryFormat(unittest.TestCase):
     """`tests/manual/podman_formats.sh` is the only check against real podman, so it must not go stale: a
-    `--format` added to the code and not to the script would be exactly the gap that hid this bug."""
+    `--format` added to the code and not to the script would go unchecked against real podman."""
 
     def test_every_format_in_the_code_is_in_the_script(self):
         self.assertTrue(MANUAL_SCRIPT.is_file(), f"{MANUAL_SCRIPT} is missing")
@@ -188,7 +179,7 @@ class TheManualScriptCoversEveryFormat(unittest.TestCase):
             with self.subTest(where=where, words=" ".join(words)):
                 self.assertIn(fmt, script, f"{where}: `--format {fmt}` is not checked by podman_formats.sh")
 
-    # Tim runs this script on the host, where live services are, so every podman subcommand in it has to be
+    # The user runs this script on the host, where live services are, so every podman subcommand in it has to be
     # one that only reads. Checked against the invocations themselves, not the prose around them.
     READ_ONLY = {("--version",), ("ps",), ("images",), ("inspect",), ("image", "inspect"),
                  ("image", "exists"),
@@ -228,11 +219,10 @@ class TheManualScriptCoversEveryFormat(unittest.TestCase):
                                 f"`podman {' '.join(cmd)}` is not a read-only command")
 
     def test_it_runs_under_itest_against_this_runs_own_objects(self):
-        """It used to run only when somebody remembered, which is how the `network ls` template survived a
-        whole build. `make itest` now runs it (tests/integration/test_podman_formats.py) and hands it an
-        abt-<run> network, container and image, so a SKIP there means a target it was given could not be
-        inspected -- not that the host was idle. Pinned because deleting that one file would quietly make
-        this script manual again."""
+        """`make itest` runs the script (tests/integration/test_podman_formats.py) and hands it an abt-<run>
+        network, container and image, so a SKIP there means a target it was given could not be inspected --
+        not that the host was idle. Pinned because deleting that one file would quietly make this script
+        manual (run only when somebody remembers) again."""
         itest = REPO / "tests" / "integration" / "test_podman_formats.py"
         self.assertTrue(itest.is_file(), f"{itest} is missing: the script is only run by hand again")
         text = itest.read_text()

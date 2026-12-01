@@ -1,6 +1,7 @@
 """tests/manual/omp_env_probe.sh prints an environment to a terminal and a log, so it must never print a
 value that could be a secret: not from the session shell's env, and not from whatever the model pastes back.
-Runs the script here with a fake `omp` on PATH (decisions.md, 11 Nov 2026: the first run leaked the keys)."""
+Runs the script here with a fake `omp` on PATH. See docs/decisions.md, "2026-11-11 · The OMP env probe leaked
+the session's keys; it now redacts every value that could be one"."""
 import os
 import subprocess
 import tempfile

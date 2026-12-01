@@ -1,10 +1,11 @@
-"""Registry edits are refused while a session for that project is live (F3).
+"""Registry edits are refused while a session for that project is live.
 
-`ab project rm` used to succeed and silently orphan the running session: the registry entry went away, so
-`ab project show` denied the project existed, the containers kept running, and -- the real hazard -- the
-grant's overlap protection went with it, so another project could be registered over the live grant. There
-is deliberately no --force: tearing down live work is `ab session kill`'s job (docs/decisions.md, 6 Oct,
-"Auto-reaping was rejected").
+A successful `ab project rm` would silently orphan the running session: the registry entry goes away, so
+`ab project show` denies the project exists, the containers keep running, and -- the real hazard -- the
+grant's overlap protection goes with it, so another project could be registered over the live grant. There
+is deliberately no --force: tearing down live work is `ab session kill`'s job (see docs/decisions.md,
+"2026-10-06 · Fifth-review H-series confirmed, and the forgotten-session guards (Tim)": auto-reaping was
+rejected).
 """
 import json
 import os
@@ -17,7 +18,7 @@ from .helpers import SettingsCase
 
 def containers(project, session="ab-claude-p1-1", state="running", role="agent"):
     """What `podman ps --format json` reports for a container of that project. The guard reads the project
-    from the container's own agentbox.project label -- never from session.json (audit F2)."""
+    from the container's own agentbox.project label -- never from session.json."""
     return json.dumps([{"Names": [f"{session}-{role}"], "State": state,
                         "Labels": {"agentbox.project": project, "agentbox.session": session,
                                    "agentbox.role": role, "agentbox-test": "1"}}])
@@ -88,8 +89,8 @@ class LiveSessionGuard(SettingsCase):
         self.assertNotIn("p1", self.names())
 
     def test_a_running_container_blocks_even_with_no_session_metadata(self):
-        """F2, the case that mattered: the launcher is gone, so session.json says nothing and `ab session
-        gc` deliberately leaves the session alone -- which is exactly when rm used to orphan it. There is no
+        """The case that matters: the launcher is gone, so session.json says nothing and `ab session gc`
+        deliberately leaves the session alone -- which is exactly when rm would orphan it. There is no
         session.json anywhere in this test; the container label is the whole signal."""
         self.ps(containers("p1"))
         self.assertEqual(cli.main(["project", "rm", "p1"]), 2)
