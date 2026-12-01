@@ -40,6 +40,7 @@ def flag(values, key):
 
 
 def main(argv=None):
+    """`python3 -m agentbox.imageopts <option>`: print 1 or 0; exit 2 on bad usage or a bad setting."""
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) != 1 or argv[0] not in OPTIONS:
         print(f"usage: python3 -m agentbox.imageopts {{{','.join(sorted(OPTIONS))}}}", file=sys.stderr)

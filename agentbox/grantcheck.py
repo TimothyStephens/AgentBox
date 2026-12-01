@@ -1,5 +1,6 @@
-"""Track 1 (Tim, 6 Oct): the grant is for code; secrets and live data live outside it. This is the primary
-rule — the masks and the gate's cover checks are defence in depth behind it.
+"""The grant scan. The grant is for code; secrets and live data live outside it (docs/decisions.md, "2026-10-06 ·
+Track 1 (the grant is the primary wall) and the second covers audit (Tim)"). This is the primary rule — the
+masks and the gate's cover checks are defence in depth behind it.
 
 Before a session starts, each grant root is scanned for things that should not be in a grant the agent gets
 read-write:
@@ -31,17 +32,19 @@ from .errors import AgentboxError
 from .fsutil import inside
 
 LIVE_DATA_MB = 1
-SECRET_FILES = mounts.MASK_FILES          # one list: the scan looks for exactly what the masks would hide (item 28)
+SECRET_FILES = mounts.MASK_FILES          # one list: the scan looks for exactly what the masks would hide
 DATA_SUFFIXES = (".db", ".sqlite", ".sqlite3", ".duckdb", ".sql", ".dump")
 CRED_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@")     # scheme://user:password@host
 WALK_SKIP = set(mounts.WALK_SKIP) - {".git"}                            # .git is scanned for credential URLs
 
 
 def _is_secret_name(fn, in_secrets):
+    """True for a file name the masks would hide, or any file under a secrets/ directory."""
     return in_secrets or mounts._masked(fn)
 
 
 def _git_credential_urls(git_dir):
+    """Yield each config file of `git_dir` that holds a URL with credentials."""
     for name in ("config", "config.worktree"):
         p = os.path.join(git_dir, name)
         try:
@@ -61,10 +64,8 @@ def _git_config_escapes(git_dir, grants, work_trees=None):
     for name in ("config", "config.worktree"):
         cfg = os.path.join(git_dir, name)
         if os.path.islink(cfg):
-            # Review 21 Nov, #5: the read-only cover binds a regular config only (a bind would follow the link
-            # to wherever it points, and the agent could retarget it), and git_config_targets does not read
-            # one, so a symlinked config was neither covered, nor read, nor reported. The sig is the real
-            # file: a read-only repo's config linked into a writable grant refuses like any other escape.
+            # The read-only cover binds a regular config only (a bind would follow the link, which the agent could
+            # retarget), and git_config_targets does not read one. The sig is the real file.
             real = os.path.realpath(cfg)
             yield (f"git config file is a symlink, so it is neither covered read-only nor checked: {cfg} -> "
                    f"{real}; replace the link with the file itself"), f"gitcfg:{real}"
@@ -82,8 +83,7 @@ def _git_config_escapes(git_dir, grants, work_trees=None):
                    f"(set in {cfg}); the host's git runs or reads what a session writes there"), f"gitcfg:{target}"
         elif any(os.path.realpath(target) == os.path.realpath(g) for g in grants):
             # Covering it read-only would make the whole grant read-only, so mounts.git_overlays leaves it
-            # writable: the owner's git would run hooks the session wrote at the grant's top level (review
-            # 16 Nov, R-2).
+            # writable: the owner's git would run hooks the session wrote at the grant's top level.
             yield (f"git config {key} points at a grant's root, which cannot be covered read-only without "
                    f"covering the whole grant: {target} (set in {cfg}); point it at a subdirectory such as "
                    f".githooks"), f"gitcfg:{target}"
@@ -128,11 +128,12 @@ def _looks_like_data(path):
 
 def _sig(path, st):
     """A content signature for a file finding: path plus size, mtime and inode, so the ack re-prompts when the
-    file's content changes, not only when its path does (audit 6 Oct, M4)."""
+    file's content changes, not only when its path does."""
     return f"{path}|{st.st_size}|{st.st_mtime_ns}|{st.st_ino}"
 
 
 def _under_mask_skip(root, path, mask_skip):
+    """True if `path` is under one of the project's mask_skip folders."""
     return any(inside(path, full) for full in mounts.mask_skip_paths(root, mask_skip))
 
 
@@ -142,19 +143,19 @@ READABLE_REFUSED = ("unmasked secret file", "git credentials")
 
 def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants=(), env_ok=(), data_ok=(), tree=None):
     """Return (findings, warnings). Each finding is {"text": <shown>, "sig": <for the fingerprint>}; a grant
-    with any finding refuses to start until acknowledged. Warnings are shown but do not block (audit 6 Oct,
-    the cheap half of H1: entries the scanner can't read or that another user owns). `mask_skip` is NOT
-    honoured here (H3): it is a speed knob for the mask walk, not an exemption; a secret under it is unmasked,
+    with any finding refuses to start until acknowledged. Warnings are shown but do not block (entries the
+    scanner can't read or that another user owns). `mask_skip` is NOT
+    honoured here: it is a speed knob for the mask walk, not an exemption; a secret under it is unmasked,
     so it must still be reported. `covered` are paths the masks hide (an empty cover makes a secret safe).
 
     `warn_grants` are the read-only data grants. They are scanned exactly the same way, but their findings
-    come back as warnings (F4): a read-only grant holding live data is the declared purpose of the
-    `analysis-offline` and `operate` presets, so it is reported, never refused. Before this they were not
-    scanned at all, so what was in them was invisible. One exception: a repo in a read-only grant whose config
-    names a hooks path or include in a WRITABLE grant that the covers cannot pin (a symlink, a grant root) is a
-    finding, since the owner's git in that repo would run what the session wrote.
+    come back as warnings: a read-only grant holding live data is the declared purpose of the
+    `analysis-offline` and `operate` presets, so it is reported, never refused. One exception: a repo in a
+    read-only grant whose config names a hooks path or include in a WRITABLE grant that the covers cannot pin
+    (a symlink, a grant root) is a finding, since the owner's git in that repo would run what the session wrote.
 
-    The two trusted opt-outs (decisions.md, 19 Nov 2026): an env file (`mounts.env_file`) under a path in
+    The two trusted opt-outs (docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind`
+    (Tim)"): an env file (`mounts.env_file`) under a path in
     `env_ok` (the root, when `data_env` is on) is shown to the agent on purpose, so it is not an "unmasked
     secret"; live data and compose data binds under a path in `data_ok` (`<root>/data`, when `data_bind` is
     on) are the agent's on purpose, so they are not findings. Data grants are never in either list.
@@ -180,10 +181,8 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
     uid = os.getuid()
     limit = LIVE_DATA_MB << 20
 
-    # is_covered(p) is `any(inside(p, c) for c in covered)`, answered with set lookups instead of a pass over
-    # the cover list per call (a pass per directory and per secret-named file was 3M `inside` calls on a
-    # 22k-directory grant, 19 Nov): `inside(p, c)` is `p == c` or `p` starting with `c.rstrip("/") + "/"`,
-    # i.e. c (less a trailing "/") is p cut just before one of its "/" characters.
+    # is_covered(p) is `any(inside(p, c) for c in covered)` by set lookups (a pass over the covers per call is
+    # millions of calls on a large grant): c (less a trailing "/") is p, or p cut just before one of its "/".
     cover_prefixes = {c.rstrip("/") for c in covered}
 
     def is_covered(p):
@@ -209,7 +208,7 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
     def walk(grant, found):
         # A subdirectory the walk reaches is not a symlink and has none below the grant, so its realpath is
         # the grant's realpath plus the rest; when the grant is already real (plan's paths are), that is the
-        # path itself, and the realpath (an lstat per component) the cover test used to make is not needed.
+        # path itself, and no realpath (an lstat per component) is needed for the cover test.
         real = (lambda p: p) if os.path.realpath(grant) == grant else os.path.realpath
         for dirpath, dirnames, filenames in tree.walk(grant, onerror=onerror):
             rel = os.path.relpath(dirpath, grant)
@@ -269,15 +268,14 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
                             found[f"compose data bind: {b} (bound by {cf})"] = sig
 
     # The config escape check runs over every git dir the plan's covers consider (mounts.find_git_dirs): bare
-    # repos, separate git dirs and `.git/modules/*` too, which git_overlays leaves to this scan. Only `<dir>/.git`
-    # was checked here before (review 21 Nov, #6). find_git_dirs reads the same Tree, so no directory is listed
-    # twice. Each git dir is checked by the grant it lies in.
+    # repos, separate git dirs and `.git/modules/*` too, which git_overlays leaves to this scan. find_git_dirs
+    # reads the same Tree, so no directory is listed twice. Each git dir is checked by the grant it lies in.
     work_trees = {}
     git_dirs = {}
     unreadable = {}
     for g in all_grants:
-        # An unreadable `.git` file is a finding of its own, and the walk goes on: one used to turn the whole
-        # grant's escape check into a warning (review 23 Nov, #12). mounts.plan refuses a writable grant first.
+        # An unreadable `.git` file is a finding of its own, and the walk goes on. mounts.plan refuses a writable
+        # grant first.
         errs = []
         git_dirs[g] = mounts.find_git_dirs(g, tree=tree, work_trees=work_trees, errors=errs)[0]
         unreadable[g] = errs
@@ -294,9 +292,9 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
                 if (found is ro_found or found is readable) and rw_grants and (
                         sig == f"gitcfg:{gd}" or any(inside(sig_path(sig), g) for g in rw_grants)):
                     # a read-only repo naming an uncoverable path in a WRITABLE grant: the owner's git in that
-                    # repo runs what the session writes there, so this refuses like any escape (read-only root
-                    # proposal, section 3). A config it cannot read may name one, so it refuses too (decision
-                    # 19 Nov 2026; mounts.plan refuses it first).
+                    # repo runs what the session writes there, so this refuses like any escape
+                    # (docs/readonly-root-proposal.md, section 3). A config it cannot read may name one, so it
+                    # refuses too (mounts.plan refuses it first).
                     blocking[f"{text} (a repository in a read-only grant: {gd})"] = sig
                 else:
                     found[text] = sig
@@ -321,7 +319,7 @@ def scan(root, grants, mask_skip=(), covered=(), warn_grants=(), readable_grants
 
 
 def preflight(settings, name, entry, *, plan=None, code=None):
-    """The one grant scan (audit F-6). `ab session start`, `ab project check` and add/set validation all come here, so
+    """The one grant scan. `ab session start`, `ab project check` and add/set validation all come here, so
     the verdict `check` prints is the verdict `run` reaches. Returns (findings, warnings, fingerprint); the
     fingerprint is "" when there is nothing to accept.
 
@@ -360,7 +358,7 @@ def preflight(settings, name, entry, *, plan=None, code=None):
 
 def fingerprint(findings):
     """A stable id for a set of findings, over each finding's content signature, so the ack re-prompts when a
-    finding's content changes, not just its path (audit 6 Oct, M4). Accepts finding dicts or plain strings."""
+    finding's content changes, not just its path. Accepts finding dicts or plain strings."""
     sigs = [(f["sig"] if isinstance(f, dict) else f) for f in findings]
     return hashlib.sha256("\n".join(sorted(sigs)).encode()).hexdigest()[:16]
 
@@ -418,6 +416,7 @@ def compare(value, findings):
 
 
 def _diff_lines(value, findings):
+    """Lines describing how `findings` differ from the stored acknowledgement `value`."""
     if not value:
         return [f"  not accepted: {f['text'] if isinstance(f, dict) else f}" for f in findings]
     diff = compare(value, findings)
@@ -435,6 +434,7 @@ def _diff_lines(value, findings):
 
 
 def change_message(name, findings, accepted, loosenings):
+    """The refusal for an edit that grants something new while the exposure differs from what was accepted."""
     lines = [f"project {name}: the grant exposure has changed since it was accepted, and this edit grants "
              f"something new, so it is refused."]
     lines += _diff_lines(accepted, findings)
@@ -447,7 +447,7 @@ def change_message(name, findings, accepted, loosenings):
 
 def unblocked_message(name, findings, accepted):
     """The edit grants nothing new, so it is not blocked -- but the exposure is still there and a session
-    will still refuse (audit F-5)."""
+    will still refuse."""
     lines = [f"ab: project {name}: the grant exposure does not match what was accepted:"]
     lines += _diff_lines(accepted, findings)
     lines.append(f"  this edit grants nothing new, so it proceeds. A SESSION WILL REFUSE to start until the "
@@ -457,6 +457,7 @@ def unblocked_message(name, findings, accepted):
 
 
 def acceptance_message(name, findings, accepted):
+    """The warning printed when findings are accepted, with what is newly accepted."""
     lines = [f"ab: project {name}: accepted {len(findings)} grant finding(s):"]
     lines += [f"  - {f['text'] if isinstance(f, dict) else f}" for f in findings]
     if accepted:
@@ -467,6 +468,7 @@ def acceptance_message(name, findings, accepted):
 
 
 def message(name, findings):
+    """The refusal a session or an add prints for unaccepted findings, with how to accept them."""
     lines = [f"project {name}: the grant holds secrets or live data the agent would get read-write. A grant is "
              "for code; move these out of the grant (for a secret file, a masked name — .env, *.env, .netrc, "
              "*.pem, *.key, *.p12, or a secrets/ directory — also covers it). Found:"]

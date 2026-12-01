@@ -11,19 +11,20 @@ from .fsutil import inside
 
 
 # The gate's limits for the containers it creates, the same for a session's dev tier and a deploy: a default for
-# a container that sets none, and the most one may ask for (decisions.md, "Limits"). One constant so the two
-# gate configs cannot drift (review 21 Nov, #29). Not a setting: a project's own knob is `build_memory`.
+# a container that sets none, and the most one may ask for (docs/decisions.md, "2026-10-01 · Step 5 audit: A1, A4,
+# B, C fixed; mounts and privilege by field table (builder)", Limits). One constant so the two gate configs cannot
+# drift. Not a setting: a project's own knob is `build_memory`.
 GATE_LIMITS = {"memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096}
 
-# /dev/shm, writable and small (30 Nov 2026, decisions.md). `--read-only` with `--read-only-tmpfs=false` leaves
-# podman's own /dev/shm mounted READ-ONLY, so every POSIX semaphore and shared-memory segment failed: Python's
-# multiprocessing (Lock, Queue, Pool, ProcessPoolExecutor) raised EROFS in every session. This one tmpfs is the
-# exception to "no tmpfs but /tmp and the agent's home": capped (64 MB is podman's default --shm-size), nosuid,
-# nodev and noexec, so it holds shared memory and nothing that runs. The audit accepts exactly this spec.
+# /dev/shm, writable and small: `--read-only` leaves podman's own one read-only, which breaks POSIX shared memory.
+# The audit accepts exactly this spec. See docs/decisions.md, "30 Nov 2026: /dev/shm is a small writable tmpfs
+# (review 30 Nov, launcher #9)".
 SHM_TMPFS = "--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=64m,notmpcopyup"
 
 
 def fixed_flags(settings, *, cgroup_parent):
+    """The hardening flags every agentbox container gets (caps, read-only root, tmpfs, keep-id, limits from
+    `settings`), plus `--cgroup-parent` when one is given."""
     flags = [
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
@@ -32,9 +33,8 @@ def fixed_flags(settings, *, cgroup_parent):
         "--tmpfs=/tmp:rw,nosuid,nodev,mode=1777,notmpcopyup",
         SHM_TMPFS,
         "--userns=keep-id",
-        # podman copies the HOST's http_proxy/https_proxy/no_proxy into every container by default; the
-        # session sets its own proxy variables explicitly (start_infra), so the host's must not come along
-        # (review 16 Nov, item 38: a host proxy would be a route the egress mode never allowed).
+        # podman copies the HOST's proxy variables into every container by default: a route the egress mode
+        # never allowed. The session sets its own (start_infra).
         "--http-proxy=false",
         "--init",
         f"--pids-limit={int(settings.agent_pids)}",
@@ -58,14 +58,15 @@ FORBIDDEN_EXACT = {"--privileged", "-P", "--publish-all", "-v", "--volume", "--d
 FORBIDDEN_PREFIX = ("--privileged=", "--cap-add=", "--device=", "--volume=", "-v=", "--publish=",
                     "--volumes-from=", "--pod=", "--group-add=", "--env-file=", "--pid=", "--ipc=",
                     "--uts=", "--cgroupns=", "--env-host", "--systemd=", "--userns=",
-                    # review 21 Nov, #16: each of these undoes part of the posture without touching a required flag
+                    # each of these undoes part of the posture without touching a required flag
                     "--user", "--oom-kill-disable", "--runtime", "--cgroups", "--annotation=run.oci.")
-# Review 21 Nov, #16: podman takes the LAST value of a repeated flag, so a required flag being present proves
-# nothing if a weaker copy follows it. Every occurrence of these options must carry the fixed value.
+# podman takes the LAST value of a repeated flag, so a required flag being present proves nothing if a weaker
+# copy follows it. Every occurrence of these options must carry the fixed value.
 SINGLE_VALUE = {"--cap-drop": "ALL", "--read-only": None, "--http-proxy": "false", "--read-only-tmpfs": "false"}
 
 
 def _split(o):
+    """(name, value or None) of a `--flag[=value]` option."""
     name, eq, val = o.partition("=")
     return name, (val if eq else None)
 
@@ -75,10 +76,8 @@ def audit(argv, *, allowed_mount_srcs, allowed_mount_dsts, networks, tmpfs_dirs=
     """Refuse any argv that weakens the fixed hardening. `argv` starts after `podman run` and is the options
     followed by the image, as every caller builds it (`opts + [image]`); the command after the image is not
     part of it."""
-    # Review 21 Nov, #17: the image is the LAST element, taken by position. The audit used to stop at the
-    # first argument without a dash, so `--label x --privileged img` took `x` for the image and never saw
-    # `--privileged`. Every option is `--flag` or `--flag=value`; a bare value anywhere before the image is
-    # refused, as is a short option (`-ePATH=..`, `-u0`), which the checks below could not read.
+    # The image is the LAST element, taken by position (so `--label x --privileged img` cannot pass `x` off as
+    # the image). A bare value before it is refused, as is a short option, which the checks below cannot read.
     if not argv or argv[-1].startswith("-"):
         raise AgentboxError("audit: no image at the end of the podman argv")
     opts = list(argv[:-1])
@@ -105,9 +104,8 @@ def audit(argv, *, allowed_mount_srcs, allowed_mount_dsts, networks, tmpfs_dirs=
             raise AgentboxError(f"audit: forbidden option {o}")
         if o.startswith(("--network=", "--net=")):
             val = o.split("=", 1)[1]
-            # No `val != "none"` escape: every session is a networked one (D-E9, 5 Nov), so the agent
-            # container's network IS one of the session's. `--network=none` here would mean something
-            # built the argv by another route.
+            # No `none` escape: every session is a networked one (docs/decisions.md, "5 November 2026 -- D-E9:
+            # there is one kind of session").
             if val not in networks:
                 raise AgentboxError(f"audit: network {val!r} is not a session network")
         if o.startswith("--mount="):
@@ -128,9 +126,9 @@ def audit(argv, *, allowed_mount_srcs, allowed_mount_dsts, networks, tmpfs_dirs=
 
 
 def _audit_values(opts):
-    """Every copy of a required flag carries the fixed value, and the limits are real limits (review 21 Nov,
-    #16): `--read-only=false`, `--cap-drop=NONE`, `--pids-limit=-1` or `--memory-swap=-1` after the fixed
-    flags would win, because podman keeps the last one."""
+    """Every copy of a required flag carries the fixed value, and the limits are real limits:
+    `--read-only=false`, `--cap-drop=NONE`, `--pids-limit=-1` or `--memory-swap=-1` after the fixed
+    flags would win, because podman keeps the last one. Raises AgentboxError."""
     values = {}
     for o in opts:
         name, val = _split(o)
@@ -153,6 +151,8 @@ def _audit_values(opts):
 
 
 def _audit_mount(spec, allowed, allowed_dsts, allowed_sockets=(), mask_file=None):
+    """Refuse a `--mount` spec unless it is a clean bind (or notmpcopyup tmpfs) inside the session's grants, with
+    masks read-only and no socket but sockguard's."""
     fields = dict(f.split("=", 1) if "=" in f else (f, "") for f in spec.split(","))
     kind = fields.get("type")
     dst = fields.get("dst") or fields.get("destination") or fields.get("target") or ""
@@ -168,16 +168,15 @@ def _audit_mount(spec, allowed, allowed_dsts, allowed_sockets=(), mask_file=None
     if kind != "bind":
         raise AgentboxError(f"audit: mount type {kind!r} not allowed")
     src = fields.get("src") or fields.get("source") or ""
-    # A mask is a read-only bind of the session's one empty file. `/dev/null` used to be accepted here
-    # too, from before step 5: a character device in the project tree broke rootless builds, so production
-    # has used `mask_file` since (mounts.py) and `session.py` never emits /dev/null.
+    # A mask is a read-only bind of the session's one empty file (not /dev/null: a character device in the
+    # project tree breaks rootless builds).
     if mask_file and os.path.realpath(src) == os.path.realpath(mask_file):
         if "ro" not in fields:
             raise AgentboxError("audit: masks must be read-only")
     real = os.path.realpath(src)
     if not any(inside(real, a) for a in allowed):
         raise AgentboxError(f"audit: bind source {src} is outside the session's grants")
-    # The only socket a sandbox may get is sockguard's; a raw podman socket would bypass it (review #6).
+    # The only socket a sandbox may get is sockguard's; a raw podman socket would bypass it.
     try:
         is_socket = stat.S_ISSOCK(os.stat(real).st_mode)
     except FileNotFoundError:

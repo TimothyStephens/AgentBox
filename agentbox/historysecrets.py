@@ -1,5 +1,5 @@
-"""Masked file names in git history: the masks hide the working tree, never git's objects. Moved out of
-session.py (item 54); session re-exports it."""
+"""Masked file names in git history: the masks hide the working tree, never git's objects. session.py
+re-exports these names."""
 import os
 import subprocess
 
@@ -12,9 +12,8 @@ from .project import _git_env
 def _history_masked(git_dir, timeout):
     """Paths in one repo's history (all refs) whose names the masks cover. Raises if git cannot tell."""
     try:
-        # -z: names NUL-separated and unquoted. Without it git quotes any name with a non-ASCII byte, a
-        # newline, a tab or a `"` (`"caf\303\251.env"`), and the quotes hid it from the mask test (review
-        # 16 Nov, R-1; the user's core.quotepath cannot help, since git's global config is not read here).
+        # -z: names NUL-separated and unquoted. Without it git quotes any name with a non-ASCII byte, a newline,
+        # a tab or a `"` (`"caf\303\251.env"`), which hides it from the mask test.
         p = subprocess.run(["git", "--no-pager", f"--git-dir={git_dir}", *scan.GIT_SAFE, "log", "-z",
                             "--all", "--format=", "--name-only", "--diff-filter=AM", "--no-renames"],
                            capture_output=True, text=True, errors="replace", timeout=timeout,
@@ -32,11 +31,7 @@ def _history_masked(git_dir, timeout):
 def history_secrets(root, grants, mask_skip=(), timeout=120):
     """Masked file names found in the history of every git repo the session can read: the masks hide the
     working tree, never git's objects. Names are shown relative to the project root (`<repo>/<path>` for a
-    nested repo). Raises if a history cannot be read.
-
-    It took the project's `swap` map until the swap targets stopped being part of "is this name masked?"
-    (every target must now be a masked name anyway, audit F-12), so the parameter is gone rather than left
-    to read as if it still narrowed the search."""
+    nested repo). Raises AgentboxError if a history cannot be read."""
     found = set()
     for g in grants:
         dirs, _outside = mounts.find_git_dirs(g, mounts._rel_skips(root, g, mask_skip))
@@ -75,6 +70,7 @@ def history_secrets_changes(found, accepted):
 
 
 def history_secrets_message(project, names, accepted=()):
+    """The refusal (or warning) text for masked names in git history, with what changed since `accepted`."""
     shown = ", ".join(names[:15]) + (f" (and {len(names) - 15} more)" if len(names) > 15 else "")
     tail = ""
     if accepted:

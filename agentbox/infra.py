@@ -1,5 +1,5 @@
 """The argv shapes of a session's isolated networks and egress proxy, shared with `ab profile install`.
-Moved out of session.py (item 54); session re-exports it."""
+session.py re-exports these names."""
 import os
 
 from . import sockguard
@@ -8,15 +8,13 @@ from . import sockguard
 SQUID_READY = "Accepting HTTP Socket connections"
 
 
-# The two argv shapes that bring up an isolated network and the squid in front of it. Module-level, and
-# taking their labels rather than reading a project, because there is a SECOND consumer: `ab profile
-# install` needs the same sealed pair of networks and the same hardened proxy, and it has no project. A
-# copy of these in the installer is a copy of the network isolation -- `isolate=strict`, `--internal`, the
-# proxy's cap set -- so it is one definition used twice instead.
+# Module-level and taking labels rather than a project, because `ab profile install` (no project) needs the same
+# sealed networks and hardened proxy: one definition of the network isolation, used twice.
 def net_create_argv(settings, labels, name, *, internal, dev_owner=""):
     """`podman network create` for a session (or an install) network.
 
-    IPv4 only, by decision (docs/decisions.md): no IPv6 destination is routable from the session.
+    IPv4 only: no IPv6 destination is routable from the session (docs/decisions.md, "2026-09-29 · Step 2: session
+    network and squid, as built", IPv6).
     `dev_owner` marks the network as owned, which is what the dev tier's sockguard checks before it lets a
     container join one."""
     args = ["network", "create", "--ipv6=false", "--opt", "isolate=strict"]
@@ -29,14 +27,12 @@ def net_create_argv(settings, labels, name, *, internal, dev_owner=""):
     return args + [name]
 
 
-# Every sidecar agentbox runs (proxy, sockguard, holder) logs to a file in podman's own container directory
-# instead of the host's default driver. With journald (Ubuntu's default), each `podman logs` searched the whole
-# journal: 3-11 s a call, paid once while waiting for squid and once per sidecar at teardown (tests/perf,
-# 16 Nov). The file goes when the container is removed, after teardown has kept what it needs.
+# Sidecars (proxy, sockguard, holder) log to a file in podman's container directory, not the host's default
+# driver: with journald each `podman logs` searches the whole journal, seconds per call.
 SIDECAR_LOG_DRIVER = "--log-driver=k8s-file"
 # k8s-file has no size limit of its own (containers.conf log_size_max=-1), and squid writes every request to
 # stdout: a long or orphaned session would grow the proxy's log without end, and teardown reads it whole.
-# 256 MB is about two million requests; past it conmon starts the file again (review 16 Nov, R-5).
+# 256 MB is about two million requests; past it conmon starts the file again.
 SIDECAR_LOG_SIZE = "--log-opt=max-size=256mb"
 
 
