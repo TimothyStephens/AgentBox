@@ -44,16 +44,16 @@ claude-live:
 itest-oom:
 	python3 -m tests.oom.itest_oom
 
+# Run by Tim, not by the builder: one packages-mode session, 300 sequential and 10x30 parallel requests through
+# its squid; failure rate and latency per host and upstream address family. SOAK_SEQ/SOAK_WORKERS/SOAK_EACH to change.
+egress-soak:
+	python3 -m tests.soak.egress_soak
+
 # Run by Tim, not by the builder: host-side checks for the tickerlab trial (docs/TRIAL.md). trial-snapshot
 # just before the session starts (live containers and the time); trial-check after it ends (live stacks
 # unchanged, nothing else under ~ changed, nothing of the session left, no grant volume over the trial root).
 # Set AB_TRIAL_CANARY to the planted .env value to also assert the real secret leaked nowhere the session
 # persisted. Defaults to project tickerlab under $AB_REPOS_DIR; AB_TRIAL_PROJECT/AB_TRIAL_ROOT override.
-# The egress flake (3 Oct): one packages-mode session, 300 sequential and 10x30 parallel requests through its
-# squid; failure rate and latency per host and upstream address family. SOAK_SEQ/SOAK_WORKERS/SOAK_EACH to change.
-egress-soak:
-	python3 -m tests.soak.egress_soak
-
 trial-snapshot:
 	python3 -m tests.trial.check snapshot
 
@@ -117,9 +117,8 @@ verify-sockguard:
 #
 # EVERY pinned download in these images is decided here, so "what version does a session run" is one file.
 #
-# The base's own base is the official node image on debian bookworm-slim -- bookworm-slim with node
-# node team. Both agents need node (Claude Code declares engines.node >= 22, OMP installs with npm), and it
-# is the node major Tim's omp-env used, so OMP runs on the node it always has.
+# The base's own base is the official node image on debian bookworm-slim. Every agent needs node (Claude Code
+# declares engines.node >= 22, OMP installs with npm).
 #
 # PIN IT BY DIGEST: a tag moves, and --pull=never on the agent layers means a moved tag would be invisible
 # until something broke. Resolve it with
@@ -127,8 +126,7 @@ verify-sockguard:
 #   podman image inspect $(OS_BASE_TAG) --format '{{index .RepoDigests 0}}'
 # and put the sha256:... part in OS_BASE_DIGEST (here, or on the command line). Left unset the build uses
 # the plain tag and prints a warning: a working build, not a reproducible one.
-# NODE_MAJOR is the one place the node version lives. It was 22 -- the major omp-env used -- and
-# moved to 26, the current LTS, on 4 Nov. Moving it changes OMP's node major, so `make itest` and
+# NODE_MAJOR is the one place the node version lives. Moving it changes OMP's node major, so `make itest` and
 # `make omp-live` are the gate, not just a rebuild.
 NODE_MAJOR := 26
 OS_BASE_TAG := docker.io/library/node:$(NODE_MAJOR)-bookworm-slim
@@ -136,33 +134,30 @@ OS_BASE_DIGEST ?=
 OS_BASE := $(OS_BASE_TAG)$(if $(OS_BASE_DIGEST),@$(OS_BASE_DIGEST))
 
 # The podman client in every agent image: podman-remote, static, matching the host's podman service (5.7.0).
-# The checksum is the release's own `shasums` entry, checked against the download on 30 Sep; the build's
-# ADD --checksum refuses anything else.
+# The checksum is the release's own `shasums` entry; the build's ADD --checksum refuses anything else.
 PODMAN_REMOTE_VERSION := 5.7.0
 PODMAN_REMOTE_SHA256 := 0d1759e3fc42b0e3a4496176dabc7b65f0f334a0ab2b22eaed7c36afeece8b0c
 PODMAN_REMOTE_ARGS := --build-arg PODMAN_REMOTE_VERSION=$(PODMAN_REMOTE_VERSION) \
 	--build-arg PODMAN_REMOTE_SHA256=$(PODMAN_REMOTE_SHA256)
 
 # Bun, which OMP needs to load extensions at all (@oh-my-pi/pi-coding-agent@18.13.3 declares
-# engines.bun >= 1.4.4). sha256 from the release's own SHASUMS256.txt, 4 Nov 2026. omp-env piped
-# https://bun.sh/install into bash; this is the same binary with the checksum checked before it is unpacked.
+# engines.bun >= 1.4.4). sha256 from the release's own SHASUMS256.txt, checked before the binary is unpacked
+# (rather than piping https://bun.sh/install into bash).
 BUN_VERSION := 1.4.4
 BUN_SHA256 := bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
 
-# The agent CLIs, installed BY these images (they used to come from a base built outside this repo, which
-# meant the image shipped whatever that base had -- 56 and 59 days old at the last check). Each
-# Containerfile asserts the installed binary reports its pin, so a pin here cannot be a claim the image
-# does not meet; the version also goes on the agentbox.cli-version label that `ab project selftest` reports.
+# The agent CLIs, installed by these images. Each Containerfile asserts the installed binary reports its pin,
+# so a pin here cannot be a claim the image does not meet; the version also goes on the agentbox.cli-version
+# label that `ab project selftest` reports.
 CLAUDE_VERSION := 2.1.318
 OMP_VERSION := 18.13.3
 PI_VERSION := 1.5.2
 
-# Python Playwright and its headless Chromium in agentbox-base (so in every agent image), opt-in: a few hundred
-# MB that only someone testing web UIs needs (decisions.md, 19 Nov). PLAYWRIGHT is 1 or 0. Its default is
-# `image_playwright` in ~/.config/agentbox/agentbox.toml, read by agentbox/imageopts.py, so the choice survives
-# the next rebuild; `make base-image PLAYWRIGHT=1` (or =0) on the command line overrides it for one build.
-# Lazy and memoised: nothing runs the helper until a recipe reads PLAYWRIGHT, and then it runs once (the
-# first read replaces the variable with its answer), so an error in agentbox.toml is printed once, not per use.
+# Python Playwright and its headless Chromium in agentbox-base (so in every agent image), opt-in.
+# See docs/decisions.md, "19 Nov 2026: Playwright in agentbox-base, opt-in; `python` in every image".
+# PLAYWRIGHT is 1 or 0; its default is `image_playwright` in ~/.config/agentbox/agentbox.toml (agentbox/imageopts.py),
+# and `make base-image PLAYWRIGHT=1` (or =0) overrides it for one build.
+# Lazy and memoised: the first read replaces the variable with its answer, so a bad agentbox.toml errors once.
 PLAYWRIGHT ?= $(eval PLAYWRIGHT := $(shell python3 -m agentbox.imageopts playwright))$(PLAYWRIGHT)
 # The Python package (images/base/requirements-playwright.txt holds it with hashes, at this same version), and
 # the one browser build it drives headless: chromium-headless-shell, revision and version as the package's own
@@ -208,9 +203,8 @@ base-image:
 
 # $(1) agent name  $(2) the command that prints its CLI version  $(3) extra build args
 #
-# The base is ours now, so the CLI version is read from the BUILT image rather than from the base, and the
-# build fails if the image does not report the pin its own label carries. The Containerfile already asserts
-# that during the build; this catches a label set from a different ARG than the install used.
+# Fails if the built image does not report the pin its own label carries: the Containerfile asserts the pin
+# during the build, and this catches a label set from a different ARG than the install used.
 define build_agent_image
 	@if ! podman image exists localhost/agentbox-base:latest; then \
 	  echo "FATAL: localhost/agentbox-base:latest is missing. Run \`make base-image\` first." >&2; \
@@ -239,13 +233,9 @@ define build_agent_image
 
 endef
 
-# Collected into variables rather than written inline: a line continuation inside a $(call ...) is a
-# needless thing to get wrong, and every ARG an image declares without a default has to be passed here
-# (tests/unit/test_images.py checks that, because an unsupplied ARG is silently empty).
-# No PODMAN_REMOTE_ARGS here: the podman client moved to the base, so the OMP layer declares no such ARG
-# and podman warned "one or more build args were not consumed" (host, 4 Nov). A build arg nothing consumes
-# is a silent no-op -- harmless here, but the same shape as a pin that is not being applied where you think
-# it is, so tests/unit/test_images.py now checks both directions.
+# Variables, not inline: a line continuation inside $(call ...) is easy to get wrong. Every ARG an image declares
+# without a default is passed, and nothing else (tests/unit/test_images.py checks both: an unsupplied ARG is silently
+# empty, an unconsumed one a pin that is not applied). PODMAN_REMOTE_ARGS go to the base only.
 OMP_BUILD_ARGS := --build-arg OMP_VERSION=$(OMP_VERSION) --build-arg BUN_VERSION=$(BUN_VERSION) \
 	--build-arg BUN_SHA256=$(BUN_SHA256) --build-arg AB_HOME=$(HOME)
 CLAUDE_BUILD_ARGS := --build-arg CLAUDE_VERSION=$(CLAUDE_VERSION)

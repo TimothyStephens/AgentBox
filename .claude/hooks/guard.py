@@ -16,13 +16,12 @@ import sys
 
 TEST_PREFIXES = ("abt-", "abt_", "spike")          # names the build may create and destroy
 TEST_LABELS = ("agentbox-test=1", "agentbox-spike=1")
-# The host's live stacks (container, stack and compose project names) are the user's, not the repo's: one name
-# per line in a local file that never enters git (default ~/.config/agentbox/guard-live-stacks; `#` comments).
-# Without it this rule blocks nothing, so the user creates it once on each host.
+# Live stack names are the user's, kept out of git: one per line, `#` comments. Without the file the rule is off.
 LIVE_STACKS_FILE = os.environ.get("AB_GUARD_LIVE_STACKS") or os.path.expanduser("~/.config/agentbox/guard-live-stacks")
 
 
 def _live_patterns(path=LIVE_STACKS_FILE):
+    """(name regex, compose-project regex) for the names listed in `path`, or (None, None) if it lists none."""
     try:
         with open(path) as f:
             names = [ln.split("#", 1)[0].strip() for ln in f]
@@ -55,6 +54,7 @@ OPT_WITH_ARG = {"-t", "--time", "--signal", "-s", "--filter", "--depend", "-u", 
 
 
 def block(reason):
+    """Print `reason` to stderr for Claude and exit 2 (blocked)."""
     sys.stderr.write("agentbox guard: blocked: %s. Do not work around this; if it is really "
                      "needed, stop and ask Tim to run it himself.\n" % reason)
     sys.exit(2)
@@ -69,7 +69,8 @@ HEREDOC = re.compile(r"<<-?\s*([\"']?)(\w+)\1")
 
 def _lex(text):
     """Shell words, with every run of SEPARATORS as its own token. Quotes are honoured, so a `;` or a
-    newline inside `-m '...'` stays inside the message instead of starting a new command (16 Nov)."""
+    newline inside `-m '...'` stays inside the message instead of starting a new command. Raises ValueError
+    on unbalanced quotes."""
     lex = shlex.shlex(text, posix=True, punctuation_chars=SEPARATORS)
     lex.whitespace = " \t\r"           # a newline separates commands: it must not vanish as whitespace
     lex.whitespace_split = True
@@ -90,8 +91,8 @@ def _simple_commands(tokens):
 
 
 def _crude(text):
-    """The pre-16-Nov splitter, for text shlex cannot read (an apostrophe in a heredoc body): split on
-    separators first, then shlex each piece or fall back to whitespace."""
+    """Fallback splitter for text shlex cannot read (an apostrophe in a heredoc body): split on separators
+    first, then shlex each piece or fall back to whitespace. Yields (toks, None)."""
     for p in re.split(r"\|\||&&|[;|&\n]", text):
         p = p.strip().lstrip("(").rstrip(")")
         if not p:
@@ -121,6 +122,7 @@ def _without_heredoc_bodies(text):
 
 
 def _commands(text):
+    """[(toks, src)] for `text`, degrading to heredoc-aware and then crude splitting when shlex fails."""
     try:
         return _simple_commands(_lex(text))
     except ValueError:
@@ -150,7 +152,7 @@ def segments(cmd):
     `-m "$(podman rm ...)"` runs podman all the same). src is the command piped into this one, or None."""
     cmds = _commands(cmd)
     for a in re.findall(r"\$\(([^()]*)\)", cmd) + re.findall(r"`([^`]*)`", cmd):
-        cmds += _commands(a)       # a substitution is a command of its own, quoted or not
+        cmds += _commands(a)
     for toks, src in cmds:
         toks = _strip_prefix(toks)
         if toks:
@@ -179,16 +181,19 @@ def shell_c_string(toks):
 
 
 def is_test_name(n):
+    """True if `n` is a name the build may create and destroy (abt-*, abt_*, spike*)."""
     return n.startswith(TEST_PREFIXES)
 
 
 def expand(path, cwd):
+    """`path` with $HOME and ~ expanded, made absolute against `cwd` and normalised."""
     path = path.replace("${HOME}", "~").replace("$HOME", "~")
     path = os.path.expanduser(path)
     return os.path.normpath(os.path.join(cwd, path))
 
 
 def allowed_path(p, root):
+    """True if absolute path `p` is strictly inside the repo `root` or a temp directory."""
     tmp = ("/tmp", "/var/tmp", os.environ.get("XDG_RUNTIME_DIR") or "/run/user")
     return (p != root and p.startswith(root + os.sep)) or any(
         p != t and p.startswith(t.rstrip("/") + os.sep) for t in tmp)
@@ -202,6 +207,7 @@ def unexpanded(path):
 
 
 def check_rm(toks, cwd, root):
+    """Block a recursive rm of anything outside the repo and temp dirs, or of a path only the shell can expand."""
     flags = [t for t in toks[1:] if t.startswith("-")]
     recursive = any(t in ("--recursive",) or (not t.startswith("--") and re.search(r"[rR]", t)) for t in flags)
     if not recursive:
@@ -218,6 +224,7 @@ def check_rm(toks, cwd, root):
 
 
 def podman_verb(toks):
+    """(group or None, verb or None, remaining args) for a podman command, skipping global options."""
     i = 1
     while i < len(toks) and toks[i].startswith("-"):
         i += 2 if toks[i] in PODMAN_GLOBAL_ARG and "=" not in toks[i] else 1
@@ -230,6 +237,7 @@ def podman_verb(toks):
 
 
 def names_in(args):
+    """The positional arguments in `args`, skipping options and the values of OPT_WITH_ARG options."""
     out, skip = [], False
     for a in args:
         if skip:
@@ -244,6 +252,7 @@ def names_in(args):
 
 
 def check_mounts(args, root, cwd):
+    """Block -v/--mount sources outside the repo and temp dirs, and named volumes without a test name."""
     vals = []
     for i, a in enumerate(args):
         if a in ("-v", "--volume", "--mount") and i + 1 < len(args):
@@ -275,7 +284,7 @@ NAMESPACE_OPT = re.compile(r"^--(pid|ipc|uts|userns|cgroupns|net|network)(?:=(.*
 
 def check_namespaces(args):
     """No host namespace of any kind, and no joining another container's: --pid=host and --ipc=host reach
-    the live stacks' processes as surely as --network host reaches their ports (16 Nov)."""
+    the live stacks' processes as surely as --network host reaches their ports."""
     for i, a in enumerate(args):
         m = NAMESPACE_OPT.match(a)
         if not m:
@@ -288,6 +297,8 @@ def check_namespaces(args):
 
 
 def check_podman(toks, root, cwd, src=None, via_xargs=False):
+    """Block podman commands that could touch resources the build did not create (see the block reasons).
+    `src` is the command piped in; `via_xargs` means the targets come from it."""
     group, verb, args = podman_verb(toks)
     if verb is None:
         return
@@ -378,6 +389,7 @@ def check_git(toks):
 
 
 def check_compose(toks):
+    """Block a compose command that changes state unless it names an abt-* project with -p."""
     args = toks[1:]
     proj = None
     for i, a in enumerate(args):
@@ -393,6 +405,7 @@ def check_compose(toks):
 
 
 def main():
+    """Read the PreToolUse JSON from stdin and check a Bash command; return 0 or exit 2 via block()."""
     try:
         data = json.load(sys.stdin)
     except Exception:
@@ -428,6 +441,7 @@ def main():
 
 
 def check_command(toks, root, cwd, src=None, via_xargs=False):
+    """Dispatch one simple command to its checker, recursing into xargs and `sh -c` strings."""
     prog = os.path.basename(toks[0])
     if prog == "rm":
         check_rm(toks, cwd, root)

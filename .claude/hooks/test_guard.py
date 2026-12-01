@@ -65,7 +65,7 @@ BLOCK = [
     "git add -A && git commit -m 'step' -n",
     "git -c core.hooksPath=/dev/null commit -m x",
     "GIT_PRECOMMIT_CHECK_SECRETS=0 git commit -m x",
-    # review 16 Nov, item 7: each of these got past the guard before
+    # bypasses through separators, quoting, prefixes of long options, xargs, `sh -c` and build mounts
     "git add x && git commit --no-verify -m y",
     "git status; git commit --no-verify -m y",
     "git commit -m 'a;b' --no-verify",
