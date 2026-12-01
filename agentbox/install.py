@@ -5,10 +5,9 @@ symlink to it. It never overwrites an `ab` or `agentbox` that is not ours (Apach
 it says when another `ab` earlier on PATH would shadow ours, or ours would shadow one later on PATH.
 
 The launcher runs the interpreter `make install` ran under, by absolute path, as `python -P -s -m agentbox` with
-PYTHONPATH set to the checkout alone (review 30 Nov, #3). `python3 -m` puts the CURRENT DIRECTORY first on
-sys.path, and `ab` is run from inside grants an agent writes: a `json.py` or `queue.py` an agent left in the
-project root ran on the host as the user at the next `ab`. `-P` drops that entry, `-s` the user site-packages
-dir, and an inherited PYTHONPATH (whose empty entry also means the current directory) is not carried over.
+PYTHONPATH set to the checkout alone, so nothing an agent leaves in the current directory is imported on the
+host. See docs/decisions.md, "30 Nov 2026: the launcher runs a pinned interpreter with the current directory off
+sys.path (review 30 Nov, #3)".
 """
 import argparse
 import os
@@ -20,6 +19,7 @@ MARKER = "# agentbox launcher, installed by `make install`"
 
 
 def launcher(repo, python=None):
+    """The launcher script's text for checkout `repo`, run by `python` (default this interpreter)."""
     python = python or sys.executable
     return (f"#!/bin/sh\n{MARKER} from {repo}\n"
             f"exec env PYTHONPATH={shlex.quote(repo)} {shlex.quote(python)} -P -s -m agentbox \"$@\"\n")
@@ -59,6 +59,9 @@ def ours(path, bindir):
 
 
 def install(bindir, repo, out=sys.stdout, path_env=None, python=None, registry_path=None):
+    """Write <bindir>/agentbox and the <bindir>/ab symlink for `repo`, and print notes to `out` (shadowing on
+    PATH, a checkout inside a grant). Raises SystemExit inside a session, below Python 3.11, or when an `ab` or
+    `agentbox` that is not ours is in the way."""
     if os.environ.get("AGENTBOX_SESSION"):
         # Host-only: inside a session ~/.local/bin is a throwaway home, so an install would only look done.
         raise SystemExit(f"host-only target; run on the host (this is agentbox session "
@@ -109,6 +112,7 @@ def install(bindir, repo, out=sys.stdout, path_env=None, python=None, registry_p
 
 
 def main(argv=None):
+    """`python3 -m agentbox.install [--bindir DIR] [--repo DIR]`."""
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--bindir", default="~/.local/bin")
     p.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

@@ -28,7 +28,8 @@ def net_create_argv(settings, labels, name, *, internal, dev_owner=""):
 
 
 # Sidecars (proxy, sockguard, holder) log to a file in podman's container directory, not the host's default
-# driver: with journald each `podman logs` searches the whole journal, seconds per call.
+# driver. See docs/decisions.md, "2026-11-16 · Profiling `ab`: podman waits, not Python; sidecars log to files and
+# stop at once".
 SIDECAR_LOG_DRIVER = "--log-driver=k8s-file"
 # k8s-file has no size limit of its own (containers.conf log_size_max=-1), and squid writes every request to
 # stdout: a long or orphaned session would grow the proxy's log without end, and teardown reads it whole.

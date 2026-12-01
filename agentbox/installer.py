@@ -1,12 +1,11 @@
 """`ab profile install <agent>`: install the plugins the profile declares, in a sandbox, once.
 
-**Why this exists.** OMP's plugins used to come from the host's `~/.omp/{plugins,repos,pylibs}`, which
-only `omp-env install` produced -- on the host, with `--network=host` and `~/.omp` read-write. That left
-agentbox depending on a tool it is meant to replace, and it left a drift nobody could see: plugins
-installed against whatever OMP the host had, meeting the OMP the image pins. Here they are installed
-**against the image's own OMP, node and Bun**, into a host-owned tree that sessions mount read-only.
+Plugins are installed **against the image's own OMP, node and Bun**, into a host-owned tree that sessions
+mount read-only, never taken from the host's own agent install (docs/decisions.md, "6 November 2026 --
+`~/.omp` stops being an input").
 
-**What the probe settled, and what each fact forced** (docs/decisions.md, 5 Nov):
+**What the probe settled, and what each fact forced** (docs/decisions.md, "5 November 2026 -- what the plugin
+probe found: the marketplace cannot be pinned"):
 
 - `omp plugin marketplace add` cannot be pinned to a commit, but **a local path is a valid source**. So
   agentbox clones the catalog itself, checks out the declared sha, and adds that path. Pinning is
@@ -21,7 +20,7 @@ installed against whatever OMP the host had, meeting the OMP the image pins. Her
 
 **The container.** One run, no project: the profile is not a grant and an install is not a session, so
 there is no lock, no scan, no backup and no gate -- just the same sealed pair of networks and the same
-hardened squid a session gets (`session.net_create_argv`, `session.proxy_run_argv`, one definition used
+hardened squid a session gets (`infra.net_create_argv`, `infra.proxy_run_argv`, one definition used
 twice), `packages` egress for npm and GitHub, **no model-host rule** (an install has no business reaching
 a model API), and nothing mounted but the tree itself.
 
@@ -31,7 +30,8 @@ session gets it read-only; copied rather than bind-mounted, because a tool that 
 cannot rename over a bind mount), the state OMP reported, and `install.json` -- the lockfile, which lives
 with the tree because it describes the tree.
 
-**Claude Code's tree is simpler, for a reason the probe of 9 Nov found** (decisions.md). Claude Code loads
+**Claude Code's tree is simpler** (docs/decisions.md, "9 November 2026 -- Claude Code plugins: the profile
+declares, `ab profile install claude` pins, the session declares in settings"). Claude Code loads
 a marketplace *in place* when its source is a directory: `settings.json` can declare the marketplace
 (`extraKnownMarketplaces`, source `directory`) and the plugin (`enabledPlugins`), and the agent registers
 both at startup, reading the plugin from that directory and writing its own records into its config dir --
@@ -43,7 +43,7 @@ the tree read-only at `/run/agentbox/claude/marketplaces` and generates the two 
 `github` or `git` source, with or without a `ref`, was silently not registered at startup, and the pin has
 to be agentbox's in any case.
 
-**Pi's tree is Claude's shape with npm in it** (18 Nov, docs/pi-proposal.md). Pi loads a package listed in
+**Pi's tree is Claude's shape with npm in it** (docs/pi-proposal.md). Pi loads a package listed in
 its settings by LOCAL PATH in place and never modifies it, so the install drives npm and git itself -- npm
 packages into a prefix at `<tree>/npm` (install scripts never run), git packages checked out at their sha
 under `<tree>/git` with their runtime dependencies -- and the session lists each package's path in the
@@ -71,10 +71,9 @@ SOURCES = f"{OURS}/sources"
 STATE = f"{OURS}/state.json"
 MARKETPLACES_COPY = f"{OURS}/marketplaces.json"
 LOCKFILE = f"{OURS}/install.json"
-LOCK_VERSION = 2          # 2 (30 Nov): `resolved`, every installed package with its version and integrity
+LOCK_VERSION = 2          # 2 adds `resolved`: every installed package with its version and integrity
 # The install container clones repositories and runs npm installs behind the proxy; the launcher's 120 s
-# podman timeout is for questions, not for that (13 Nov: the first `ab profile install omp` on a cold host
-# died at "podman run --rm timed out", the second got through in time).
+# podman timeout is for questions, not for that (a cold host's first install outlasts it).
 RUN_TIMEOUT = 1800
 # Where the tree is mounted. Not configurable: OMP decides it, and the paths it records must resolve in a
 # session as well as in the installer.
@@ -84,7 +83,7 @@ C_TREE = os.path.join(C_OMP, "plugins")
 # Nothing Claude Code writes records this path except the `settings.json` the launcher generates per
 # session, so the install mounts it here for the same reason OMP's is: one definition, used twice.
 C_CLAUDE_TREE = "/run/agentbox/claude/marketplaces"
-# Pi's tree (18 Nov): npm packages under `npm/`, git checkouts under `git/`, mounted read-only under the
+# Pi's tree: npm packages under `npm/`, git checkouts under `git/`, mounted read-only under the
 # session's `~/.pi` tmpfs (adapters/pi.py TREE_DST, the same path). Pi records nothing about the tree: the
 # session's generated settings.json names each package by its path here, which Pi loads in place.
 C_PI = os.path.join(HOME, ".pi")
@@ -108,12 +107,13 @@ def tree_dir(settings, agent):
 
 def staging_dir(settings, agent):
     """Where an install is built: beside the tree, swapped in only when the whole install succeeded. A
-    failed install (13 Nov: one dead `[[repo]]` entry) therefore leaves the previous tree, and the plugins
+    failed install (one dead `[[repo]]` entry, say) therefore leaves the previous tree, and the plugins
     it holds, exactly as they were, instead of an emptied directory with no lockfile."""
     return tree_dir(settings, agent) + ".building"
 
 
 def lock_path(settings, agent):
+    """The tree's lockfile (install.json)."""
     return os.path.join(tree_dir(settings, agent), LOCKFILE)
 
 
@@ -162,7 +162,7 @@ def staleness(settings, agent, image_labels, declared=None):
 
 
 def _resolved_notes(agent, lock, settings, now=None):
-    """What a session says about the tree's transitive packages (review 30 Nov, #10). The pins in plugins.toml
+    """What a session says about the tree's transitive packages. The pins in plugins.toml
     fix only the packages it names; what they pull in floats, so each install records the whole resolved set
     and what changed since the install before it. A session repeats that change for RESOLVED_CHANGE_DAYS after
     the install -- long enough to be seen by the next few sessions, short enough not to become a line nobody
@@ -191,8 +191,7 @@ def clone_url(source):
     return source if source.startswith("https://") else f"https://github.com/{source}.git"
 
 
-# The tree's package.json and bunfig.toml, written before OMP's first `bun install` (review 30 Nov, #12;
-# _script says why).
+# The tree's package.json and bunfig.toml, written before OMP's first `bun install` (_script says why).
 OMP_PACKAGE_JSON = {"name": "omp-plugins", "private": True, "trustedDependencies": []}
 OMP_BUNFIG = ("[install]", "peer = false")       # lines; printf repeats its format once per argument
 
@@ -211,12 +210,10 @@ def _script(entries, *, tree=C_TREE):
     src = f"{tree}/{SOURCES}"
     lines = ["set -eu",
              f"mkdir -p {q(src)}",
-             # Before the first `omp plugin install` (review 30 Nov, #12): OMP runs `bun install` in the tree,
-             # and Bun runs the lifecycle scripts of its built-in list of "trusted" packages and installs
-             # peer dependencies at their newest. An empty `trustedDependencies` runs no package's scripts;
-             # `peer = false` installs no peers (OMP supplies its own `@earendil-works/*` to plugins, as Pi
-             # does). The tree is fresh (`_fresh_tree`), so nothing of OMP's is overwritten; OMP adds its
-             # `dependencies` to this package.json. Unverified on the host until `ab profile install omp`.
+             # OMP runs `bun install` in the tree, which by default runs "trusted" packages' lifecycle scripts and
+             # installs peers at their newest: an empty `trustedDependencies` and `peer = false` stop both. See
+             # docs/decisions.md, "30 Nov 2026: plugin installs record their resolved packages, check catalog
+             # sources, and run no Bun scripts (review 30 Nov, launcher #10, #11, #12)", #12.
              f"printf '%s\\n' {q(json.dumps(OMP_PACKAGE_JSON))} > {q(f'{tree}/package.json')}",
              f"printf '%s\\n' {' '.join(q(x) for x in OMP_BUNFIG)} > {q(f'{tree}/bunfig.toml')}",
              # `omp plugin list --json` is the only reliable report (install prints human text), so the
@@ -227,7 +224,7 @@ def _script(entries, *, tree=C_TREE):
         if e.kind == "plugin":
             path = f"{src}/{e.marketplace}"
             # One clone and one `marketplace add` per catalog: plugins.py refuses two entries on one
-            # marketplace at different refs or sources (22 Nov 2026, review #24).
+            # marketplace at different refs or sources.
             if e.marketplace not in added:
                 added.add(e.marketplace)
                 lines += [f"rm -rf {q(path)}",
@@ -260,8 +257,8 @@ def _script(entries, *, tree=C_TREE):
 # would enable `egm@egm` from a marketplace calling itself something else -- and Claude Code would say so
 # only at startup, in a sandbox, to nobody.
 CLAUDE_MANIFEST = ".claude-plugin/marketplace.json"
-# The check also refuses a plugin whose `source` could put code from outside the pinned clone into the tree
-# (review 30 Nov, #11): a catalog entry's `source` is either a relative path inside the clone -- which the sha
+# The check also refuses a plugin whose `source` could put code from outside the pinned clone into the tree:
+# a catalog entry's `source` is either a relative path inside the clone -- which the sha
 # pins -- or an object naming another repository, URL or npm package, which Claude Code (and OMP) would fetch
 # at whatever that source holds today. An object source is accepted only with a 40-hex `sha`, which pins it;
 # a string that is absolute, a URL, or a path that leaves the clone is refused. Arguments: the clone's root,
@@ -345,8 +342,8 @@ def _claude_script(entries, *, tree=C_CLAUDE_TREE):
 
 def _link_lines(e, ext):
     """`omp plugin link` needs a package.json at the path; without one it fails with a message that names
-    neither the entry nor the ref (13 Nov, MAGS-CodeDev: the extension had been deleted upstream before the
-    pinned ref). Say which `[[repo]]` and which ref before OMP gets to say less."""
+    neither the entry nor the ref (an extension deleted upstream before the pinned ref, say). Say which
+    `[[repo]]` and which ref before OMP gets to say less. Returns the shell lines."""
     q = shlex.quote
     msg = (f"agentbox: [[repo]] {e.name}: no package.json at "
            f"{e.extension_dir if e.extension_dir != '.' else 'the checkout root'} of {e.url} at {e.ref}; "
@@ -451,8 +448,9 @@ class Install:
         self.adapter = adapters.get(agent)
         self.podman = podman or sessionmod.Podman(settings.podman)
         self.warn = warn or (lambda m: None)
-        # A fresh suffix per run (20 Nov): an interrupted install can leave podman's DNS record for its network
-        # behind, and a later network of the same name was matched to it, so the proxy's name never resolved.
+        # A fresh suffix per run: an interrupted install can leave podman's DNS record for its network behind,
+        # which a later network of the same name would be matched to. See docs/decisions.md, "20 Nov 2026: the
+        # OMP install failure was a stale aardvark-dns record; installs get per-run names".
         self.name = f"{settings.name_prefix}install-{agent}-{secrets.token_hex(3)}"
         self.tree = tree_dir(settings, agent)
         self.staging = staging_dir(settings, agent)
@@ -462,14 +460,17 @@ class Install:
     # agentbox's own objects finds these too. "(install)" cannot collide with a project name: the registry
     # refuses a name with brackets in it.
     def labels(self, role):
+        """The session-shaped labels for one of the install's objects, project "(install)"."""
         return sessionmod.labels_for(self.settings, "(install)", self.name, role)
 
     @property
     def int_net(self):
+        """The internal network the install container is on."""
         return f"{self.name}-int"
 
     @property
     def egr_net(self):
+        """The proxy's egress network."""
         return f"{self.name}-egr"
 
     @property
@@ -477,6 +478,8 @@ class Install:
         return f"{self.name}-proxy"
 
     def squid_conf(self, dns=None):
+        """The install proxy's squid.conf: `packages` egress, no model domains or host. Raises AgentboxError when
+        the host's own addresses cannot be found."""
         s = self.settings
         addrs = sorted(set(s.host_addrs) | set(egress.host_addresses()))
         if not addrs:
@@ -491,9 +494,8 @@ class Install:
 
     def proxy_wait(self):
         """The lines every install script starts with: wait until the proxy's name resolves in the container, and
-        fail with what the container saw when it never does. `ab profile install omp` failed 4 of 4 with
-        `Could not resolve proxy` on its first clone (19 Nov) while the same proxy answered `--resolve`; this
-        either rides out a late name or reports the resolver state instead of a bare curl error."""
+        fail with what the container saw when it never does: it rides out a late name, or reports the resolver
+        state instead of a bare curl error."""
         p = shlex.quote(self.proxy_name)
         n = int(self.PROXY_WAIT)
         return (f"i=0; while ! getent hosts {p} >/dev/null 2>&1; do i=$((i+1)); "
@@ -504,7 +506,8 @@ class Install:
                 f">&2; fi; echo \"agentbox: install proxy: $(getent hosts {p} | head -1); HTTPS_PROXY=$HTTPS_PROXY\" >&2\n")
 
     def container_args(self, script, *, mount_tree=True):
-        """`mount_tree=False` is `--resolve`: it only reads the network and writes nothing, so nothing of the
+        """The audited `podman run` argv of the install container running `script` after proxy_wait.
+        `mount_tree=False` is `--resolve`: it only reads the network and writes nothing, so nothing of the
         host is mounted at all."""
         s = self.settings
         args = ["run", "--rm", f"--name={self.name}", f"--hostname={self.name}"]
@@ -513,14 +516,8 @@ class Install:
         opts.append(f"--tmpfs={HOME}:rw,nosuid,nodev,mode=0700,U,notmpcopyup")
         tmpfs_dirs = ["/tmp", HOME]
         if self.agent == "omp":
-            # ~/.omp has to be a tmpfs OF THE CONTAINER USER, exactly as the OMP adapter makes it for a
-            # session (`SessionSetup(tmpfs=[C_OMP])`). Without this line podman creates `~/.omp` itself, as
-            # the mount point for the tree below it -- owned by root inside the HOME tmpfs -- and the
-            # container runs as the host uid under `--userns=keep-id`, so OMP's first write there fails:
-            #   ✘ Failed to add marketplace: EACCES: permission denied, open '~/.omp/marketplaces.json.tmp'
-            # (host, 5 Nov). Everything OMP writes outside the tree lands here and goes with the container;
-            # what has to survive is copied into the tree by the script. A Claude install runs no agent
-            # command and writes nothing outside the tree, so it needs no second tmpfs.
+            # ~/.omp must be a tmpfs of the container user, as for a session: otherwise podman makes it root-owned
+            # as the tree's mount point and OMP's first write fails with EACCES.
             opts.append(f"--tmpfs={C_OMP}:rw,nosuid,nodev,mode=0700,U,notmpcopyup")
             tmpfs_dirs.append(C_OMP)
         elif self.agent == "pi":
@@ -543,6 +540,7 @@ class Install:
         return args + opts + [self.adapter.image, "-c", self.proxy_wait() + script]
 
     def start_infra(self):
+        """Create the install's two networks and start its proxy; returns once the proxy is ready."""
         pm, s = self.podman, self.settings
         os.makedirs(self.run_dir, mode=0o700, exist_ok=True)
         pm.run(sessionmod.net_create_argv(s, self.labels("network"), self.int_net, internal=True))
@@ -556,6 +554,7 @@ class Install:
         self._wait_proxy()
 
     def _wait_proxy(self):
+        """Wait up to ready_timeout for squid's ready line; AgentboxError if it exits or never gets there."""
         deadline = time.time() + float(self.settings.ready_timeout)
         while time.time() < deadline:
             logs = self.podman.run(["logs", self.proxy_name], check=False)
@@ -570,8 +569,7 @@ class Install:
 
     def diagnose(self):
         """What the host sees of a failed install before teardown: the proxy's state, its last log lines, and the
-        containers on the install network (19 Nov: the OMP install's proxy name did not resolve in the container
-        after the proxy had reported ready). Never raises."""
+        containers on the install network. Never raises."""
         out = []
         try:
             st = self.podman.run(["inspect", "-f", "{{.State.Status}} {{.State.ExitCode}} "
@@ -695,6 +693,7 @@ _NPM_LATEST = ("import json,sys,urllib.parse,urllib.request; "
 
 
 def _resolve_url(e):
+    """The git URL `--resolve` asks for an entry's HEAD."""
     return clone_url(e.source) if e.kind == "plugin" else e.url
 
 
@@ -714,6 +713,7 @@ def resolve_script(entries):
 
 
 def declared_pin(e):
+    """An entry's pin as plugins.toml states it: the npm version or the git ref."""
     return e.version if e.kind == "npm" else e.ref
 
 
@@ -748,8 +748,7 @@ def resolve(settings, agent, *, podman=None, warn=lambda m: None):
     if not entries:
         raise AgentboxError(f"{os.path.join(src, 'plugins.toml')} declares no plugins; nothing to resolve")
     job = Install(settings, agent, podman=podman, warn=warn)
-    # never the same containers as an install, and a fresh suffix per run as an install has (d3ec7fc; 22 Nov
-    # 2026, review #24: a fixed name brought back the stale-DNS failure for --resolve)
+    # never the same containers as an install, and a fresh suffix per run, as an install has
     job.name = f"{settings.name_prefix}resolve-{agent}-{secrets.token_hex(3)}"
     job.run_dir = os.path.join(settings.run_dir, "installs", job.name)
     warn(f"agentbox: asking the sources of {plugins.summary(entries)} for their current versions")
@@ -857,7 +856,7 @@ def _check_links(root, mounted_at=C_TREE):
     that resolves above `root`. One exception: `omp plugin link` writes `node_modules/<pkg>` as an ABSOLUTE
     link to `<mounted_at>/.agentbox/sources/<name>` (the tree as the container and every session see it).
     Under `node_modules/` an absolute target below `mounted_at` is judged as the same path inside `root`, so
-    it is kept when it stays in the tree (review 16 Nov, R-4: refusing it broke every `[[repo]]` install).
+    it is kept when it stays in the tree.
     Nowhere else: the host reads `.agentbox/`, and on the host that absolute path is not the staging tree.
 
     The tree is the output of a container that ran plugin install scripts, so nothing in it is trusted.
@@ -910,7 +909,7 @@ def _clear(path):
         raise AgentboxError(f"{path} is a directory; the install put it there, and the lockfile goes here")
 
 
-# ---- the resolved package set (review 30 Nov, #10) ---------------------------------------------------------
+# ---- the resolved package set ----------------------------------------------------------------------------
 # plugins.toml pins what it names: a sha for a git source, an exact version for an npm package. What those
 # packages depend on is resolved by npm (Pi) or Bun (OMP) at install time, so it floats between installs. Each
 # install records every installed package -- name, version, integrity -- from the lockfile the package manager
@@ -971,6 +970,7 @@ def loads_lenient(text):
 
 
 def _row(name, version, integrity, where):
+    """One resolved-package record; an integrity that is not a valid SRI string is stored as ""."""
     return {"name": str(name), "version": str(version),
             "integrity": integrity if isinstance(integrity, str) and _INTEGRITY.match(integrity) else "",
             "where": where}
@@ -1060,10 +1060,12 @@ def resolved_changes(before, after):
 
 
 def _change_count(ch):
+    """How many package versions a resolved_changes dict lists."""
     return sum(len(ch.get(k) or []) for k in ("added", "removed", "integrity"))
 
 
 def _change_summary(ch):
+    """A resolved_changes dict as one phrase of counts."""
     parts = [f"{len(ch.get('added') or [])} added", f"{len(ch.get('removed') or [])} removed"]
     if ch.get("integrity"):
         parts.append(f"{len(ch['integrity'])} with a DIFFERENT INTEGRITY for the same version")

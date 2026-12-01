@@ -484,7 +484,7 @@ class Deploy:
 
 def store_lan(settings, project, addr, port):
     """After a successful deploy with --lan: the address, and the port added to deploy_ports."""
-    with registry.locked(settings.registry_path):      # 22 Nov 2026, review #20
+    with registry.locked(settings.registry_path):
         reg = registry.load(settings.registry_path)
         entry = dict(reg[project])
         entry["lan_addr"] = addr

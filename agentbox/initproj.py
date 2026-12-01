@@ -11,11 +11,11 @@ After writing the tree it runs `ab project add --preset {build|script}` itself (
 aliases of those two), so the project is registered and grant-checked the moment it exists. A freshly-init'd
 project with no override flags starts a session with zero warnings and zero overrides (tests assert exactly
 that). `ab project init` shares its override flags (--preset, --egress, --data-ro, ...) with `ab project add`/`set`
-(agentbox/cli.py's `_add_project_setting_args`), so a project can be fully configured at init time too.
+(agentbox/cli_project.py's `_add_project_setting_args`), so a project can be fully configured at init time too.
 
 The templates never put live data in `./data`. A project that keeps it there anyway can opt in with the
-project setting `data_bind = on` (`--data-bind on`, here as on `add`/`set`; decisions.md, 19 Nov 2026, which
-replaced the 6 Oct deferred contract of a masked `./data` plus a `--data-backup` target): `./data` is then
+project setting `data_bind = on` (`--data-bind on`, here as on `add`/`set`; docs/decisions.md, "19 Nov 2026: the
+trusted opt-outs, `data_env` and `data_bind` (Tim)"): `./data` is then
 visible and WRITABLE to the agent, not a grantcheck finding, and left out of the per-session snapshot. That is
 only for an agent the user trusts. The per-session rsync snapshot is NOT a data backup (same disk, only as
 fresh as the last session start), so `./data` is the user's to back up; `ab project show` and every session
@@ -229,6 +229,7 @@ tests against `dev/fixtures/`, and commits. It sees `.env.dev` as `.env`; the re
 
 
 def _env_block(template, use_dev):
+    """The KEY=value lines of a template's .env (real placeholders) or .env.dev (fake values)."""
     lines = []
     for key, real, dev in _ENV_KEYS[template]:
         lines.append(f"{key}={dev if use_dev else real}")
@@ -236,6 +237,7 @@ def _env_block(template, use_dev):
 
 
 def _files(template, name):
+    """{relative path: (content, mode or None)} of the scaffold for `template`."""
     data_line = _AGENTS_DATA[template].format(name=name)
     files = {
         ".gitignore": (_GITIGNORE, None),
@@ -281,6 +283,7 @@ def _files(template, name):
 
 
 def _git(dest, *args, **kw):
+    """Run git in `dest`, raising CalledProcessError on failure."""
     return subprocess.run(["git", "-C", dest, *args], check=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
 
@@ -307,8 +310,10 @@ def _template_overrides(settings, template, name):
 
 
 def make(settings, a, *, out=print, warn=None):
-    """`a` is the parsed `ab project init` Namespace: `.template`/`.name`/`.upstream`, plus the project-setting
-    override flags it shares with `ab project add`/`set` (`cli._add_project_setting_args`)."""
+    """Scaffold, commit and register a new project; returns the exit status. `a` is the parsed `ab project init`
+    Namespace: `.template`/`.name`/`.upstream`, plus the project-setting override flags it shares with
+    `ab project add`/`set` (`cli_project._add_project_setting_args`). Raises AgentboxError before writing
+    anything for a bad flag or name; a tree it made is removed again if registration fails."""
     warn = warn or (lambda m: None)
     template, name, upstream = a.template, a.name, a.upstream
     if template not in TEMPLATES:
@@ -316,7 +321,7 @@ def make(settings, a, *, out=print, warn=None):
     registry.check_name(name)
     if getattr(a, "reviews", None):
         # The flag comes with the settings shared with add/set, but a reviewer's root is a clone of its
-        # builder, never a fresh scaffold (22 Nov 2026, review #21).
+        # builder, never a fresh scaffold.
         raise AgentboxError(f"--reviews does not apply to `ab project init`, which makes a new repository; "
                             f"make a reviewer with `ab project add {name} --reviews {a.reviews} --preset <p>`")
     reg = registry.load(settings.registry_path)
@@ -379,7 +384,7 @@ def make(settings, a, *, out=print, warn=None):
     except BaseException:
         # A refusal at registration (grantcheck, overlap, ...) would leave a fresh tree that makes the corrected
         # retry fail with "already exists". Removed only if the project did not get registered: once it is in
-        # the registry, its root is the project's and stays (audit item 47).
+        # the registry, its root is the project's and stays.
         if name not in registry.load(settings.registry_path):
             import shutil
             shutil.rmtree(dest, ignore_errors=True)
