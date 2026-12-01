@@ -1,5 +1,5 @@
 """`ab project`: the saved configuration -- init, add, set, show, check, rm, purge, clean, sync, selftest,
-reset-state and the accept-* acknowledgements (split out of cli.py; the parser scaffolding stays there)."""
+reset-state and the accept-* acknowledgements (the parser scaffolding is in cli.py)."""
 import argparse
 import functools
 import json
@@ -15,6 +15,7 @@ from .podman import Podman
 
 
 def cmd_init(s, a):
+    """`ab project init`: scaffold and register a new project (initproj.make)."""
     from . import initproj
     return initproj.make(s, a, out=print, warn=warn)
 
@@ -26,16 +27,11 @@ def _check(name, key, value, **kw):
 
 def _grant_kw(s):
     """check_grant's context: is a path safe in itself? Cross-project overlap is paths.check_overlaps,
-    called once per entry (it compares every grant pair, not just roots).
-
-    It took a registry and an `exclude` name until check_overlaps took that job over; both were ignored,
-    while passing them read as if they still scoped the check (audit F-12)."""
+    called once per entry (it compares every grant pair, not just roots)."""
     return dict(home=HOME, extra_protected=session.protected_extra(s))
 
 
-# All three derive from the one settings table (projectkeys.KEYS), which is where each key's properties are
-# decided: which flag sets it, whether a preset change clears it, whether --unset takes it. They used to be
-# hand-maintained lists, and five audit findings were keys missing from one of them.
+# Derived from the one settings table (projectkeys.KEYS), so no key can be missing from one of these lists.
 SETTING_FLAGS = projectkeys.SETTING_FLAGS
 SECURITY_OVERRIDES = projectkeys.CLEARED_ON_PRESET_CHANGE
 
@@ -71,11 +67,9 @@ def _apply_project_settings(entry, a, grant_kw, presets_map, unset=()):
     value untouched, and giving one replaces it (a list flag replaces the whole list).
 
     Returns [(key, the value it held)] for every override the preset change dropped, so the caller can
-    report what replaced it and whether that loosened the project (audit F7)."""
+    report what replaced it and whether that loosened the project. Raises AgentboxError for an invalid value."""
     cleared = []
-    # Was a preset NEWLY chosen? True for a fresh entry (add/init, nothing to change from) and for a real
-    # switch; False when no --preset was given, or when it names the same preset (an alias included). It
-    # gates both the clearing and the open-egress write.
+    # A fresh entry or a real switch; not the same preset under an alias. Gates the clearing and the open-egress write.
     old_preset = entry.get("preset")
     newly_chosen = bool(a.preset) and not (old_preset
                                            and presets.same_preset(old_preset, a.preset, presets_map))
@@ -90,10 +84,8 @@ def _apply_project_settings(entry, a, grant_kw, presets_map, unset=()):
     if getattr(a, "code", None):
         entry["code"] = a.code
     if newly_chosen and "egress" not in unset:
-        # Only a newly chosen preset may write its open default (audit F1): it used to run on every edit,
-        # so `ab project set p1 --build-memory 4g` on a research project wrote egress=open as a side
-        # effect. `--unset egress` means "no override of my own", so the fail-closed resolution applies
-        # there instead (a preset-sourced open demotes to packages).
+        # Only a newly chosen preset writes its open default, never an unrelated edit. With `--unset egress` the
+        # fail-closed resolution applies instead (a preset-sourced open demotes to packages).
         presets.materialize_open_egress(entry, presets_map)
     if a.data_ro:
         entry["data_ro"] = [check_grant(d, kind="data_ro", **grant_kw) for d in a.data_ro]
@@ -121,16 +113,11 @@ def _apply_project_settings(entry, a, grant_kw, presets_map, unset=()):
     if getattr(a, "reviews", None):
         entry["reviews"] = _check(a.name, "reviews", a.reviews)
     if a.podman:
-        # `--podman TIER` sets the tier component only. `live` is a separate capability (design.md: a set,
-        # not a ladder) that no flag addresses, so it is kept from what the project would otherwise have: its
-        # own stored value, else the preset's (build and operate both carry live = observe). It used to be
-        # dropped silently (audit item 46); `--unset podman` is still the way back to the preset's whole value.
-        # A stored value set against an OLD preset is not carried into a newly chosen one (audit F2): there the
-        # new preset's live applies.
+        # `--podman TIER` sets the tier only; `live` (no flag of its own) is kept from the stored value, else the
+        # preset's. A value stored against an OLD preset is not carried into a newly chosen one.
         stored = None if (newly_chosen and old_preset) else entry.get("podman")
         current = stored or presets_map.get(entry.get("preset"), {}).get("podman") or {}
-        # `--podman none` means no podman access at all: it clears `live` too, so "none" on build, pods or
-        # operate no longer leaves the live stack observable (review 16 Nov; Tim chose this, 17 Nov).
+        # See docs/decisions.md, "2026-11-17 · `--podman none` clears the live-stack component too".
         keep_live = a.podman != "none" and current.get("live")
         entry["podman"] = {"tier": a.podman, **({"live": current["live"]} if keep_live else {})}
     if a.compose_project:
@@ -185,11 +172,9 @@ def precheck_project_settings(s, a):
 
 
 def _print_cleared(cleared, name, entry, presets_map):
-    """What a preset change dropped, as before → after, labelled tightened/loosened/cleared.
-
-    "cleared: egress" did not say that the project had just gone from locked to open (audit F7), so each
-    line now names the value that replaced it: the new preset's for a setting it resolves, its tightest for
-    an ordered project key (observe_logs), (none) otherwise."""
+    """What a preset change dropped, as before → after, labelled tightened/loosened/cleared. The value that
+    replaced each is the new preset's for a setting it resolves, the tightest for an ordered project key
+    (observe_logs), (none) otherwise."""
     if not cleared:
         return
     eff = presets.effective(name, entry, presets_map)
@@ -218,8 +203,8 @@ def _grants_more(name, before, after, presets_map):
 
 
 def _settle_history_secrets(name, entry, a, presets_map, before, found):
-    """What an add/set does about masked file names in git history (audit F-11, and F-5 applied to this
-    acknowledgement too).
+    """What an add/set does about masked file names in git history: record, keep or drop the acknowledgement
+    in `entry`, warn, or raise AgentboxError when the edit grants more and the names are not accepted.
 
     The whole found set is compared, so a name that LEFT the history re-prompts as well; a clean history
     drops the record, so `ab project show` stops listing secrets that are no longer there to rotate; and an
@@ -252,13 +237,10 @@ def _settle_history_secrets(name, entry, a, presets_map, before, found):
 
 
 def _settle_grant_exposure(s, name, entry, a, presets_map, before, exposure):
-    """What an add/set does about a grant exposure (audit F-5).
-
-    `set` used to demand --i-understand-grant-exposure again on EVERY edit to a project with an accepted
-    exposure, including `--egress locked`, which only makes the project safer. The stored acknowledgement is
-    honoured instead, and an edit that grants nothing new is never blocked by one. The session's own check is
-    untouched, so an unacknowledged exposure still refuses to RUN -- this only decides whether the registry
-    may be edited."""
+    """What an add/set does about a grant exposure: the stored acknowledgement is honoured, and an edit that
+    grants nothing new is never blocked by one; otherwise a changed exposure needs
+    --i-understand-grant-exposure (else AgentboxError). This only decides whether the registry may be
+    edited: an unacknowledged exposure still refuses to RUN."""
     from . import grantcheck
     accepted = (before or {}).get("grant_exposure_accepted")
     if not exposure:
@@ -293,8 +275,7 @@ def _check_trust(name, entry, eff):
 def _validate_and_save(s, reg, name, entry, a, presets_map):
     """Validate a registry entry (preset exists, lockdown ceiling, grant overlap, build_memory, grantcheck,
     history secrets) and save it. Shared by `ab project add` and `ab project set`."""
-    # The WHOLE entry, not just what this command touched: unknown keys and every stored value, then the
-    # grants and their overlap (audit F11). All of it before anything is written.
+    # The WHOLE entry, not just what this command touched, all before anything is written.
     entry.update(projectkeys.validate_entry(name, entry, settings=s))
     grant_kw = _grant_kw(s)
     entry["root"] = check_grant(entry["root"], kind=f"project {name} root", **grant_kw)
@@ -317,8 +298,7 @@ def _validate_and_save(s, reg, name, entry, a, presets_map):
 
 
 def _registry_edit(cmd):
-    """A command that loads the registry, changes it and saves it holds registry.locked from the load to the
-    save (22 Nov 2026, review #20)."""
+    """Wrap a command that loads, changes and saves the registry so it holds registry.locked throughout."""
     @functools.wraps(cmd)
     def run(s, a):
         with registry.locked(s.registry_path):
@@ -328,6 +308,8 @@ def _registry_edit(cmd):
 
 @_registry_edit
 def cmd_project_add(s, a):
+    """`ab project add`: register a project (with --reviews, cloning the builder's repo first if needed). A clone
+    made here is removed again if the project ends up unregistered."""
     registry.check_name(a.name)
     reg = registry.load(s.registry_path)
     if a.name in reg:
@@ -351,8 +333,7 @@ def cmd_project_add(s, a):
     try:
         _add_registered(s, a, reg, presets_map, grant_kw)
     except BaseException:
-        # Only while it is not registered: a failure after the save (Ctrl-C during the identity or state
-        # steps) must not delete a registered reviewer's root, as initproj.make checks (22 Nov 2026, review #21).
+        # A failure after the save (Ctrl-C during the identity or state steps) must not delete a registered root.
         try:
             registered = a.name in registry.load(s.registry_path)
         except Exception:
@@ -365,6 +346,8 @@ def cmd_project_add(s, a):
 
 
 def _add_registered(s, a, reg, presets_map, grant_kw):
+    """Build, validate and save the new entry, settle its agent-state identity (keep, --reattach, --fresh)
+    and print the result."""
     entry = {"root": check_grant(a.root, kind="root", **grant_kw)}
     cleared = _apply_project_settings(entry, a, grant_kw, presets_map)
     # `ab project rm` keeps the agent state, so adding the same name back picks it up. Right for the same
@@ -418,8 +401,7 @@ def cmd_project_set(s, a):
     for key in unset:
         if _given(a, key):
             raise AgentboxError(f"--unset {key} and {SETTING_FLAGS[key][1]} in the same command: pick one")
-    # Only the keys that were actually stored are "unset"; the rest had nothing to drop (audit F10: it used
-    # to report every --unset as a change, whether or not the project held that key).
+    # Only the keys that were actually stored are reported as unset.
     dropped = [k for k in unset if k in entry]
     absent = [k for k in unset if k not in entry]
     for key in dropped:
@@ -440,6 +422,7 @@ def cmd_project_set(s, a):
 
 
 def _history_secrets(entry):
+    """Masked file names in the git history of the entry's grants (real env files left out under data_env)."""
     grants = [entry["root"]] + entry.get("data_rw", []) + entry.get("data_ro", [])
     found = session.history_secrets(entry["root"], grants, entry.get("mask_skip", []))
     if entry.get("data_env") == "on":
@@ -511,6 +494,8 @@ def cmd_project_check(s, a):
 
 @_registry_edit
 def cmd_project_accept_grant_exposure(s, a):
+    """`ab project accept-grant-exposure`: show the grant scan's findings and record them as accepted (or drop a
+    stale acknowledgement when there are none). Refused while the project is live."""
     from . import grantcheck
     reg = registry.load(s.registry_path)
     if a.name not in reg:
@@ -525,7 +510,7 @@ def cmd_project_accept_grant_exposure(s, a):
         registry.save(s.registry_path, reg)
         print(f"project {a.name}: no secrets or live data in the grant; nothing to accept")
         return 0
-    # show the full findings before recording the ack, not a count afterwards (audit 6 Oct, M4)
+    # the full findings before the ack is recorded, not a count afterwards
     print(grantcheck.message(a.name, exposure).split("\nTo run anyway")[0])
     reg[a.name]["grant_exposure_accepted"] = [f["sig"] for f in exposure]
     registry.save(s.registry_path, reg)
@@ -535,6 +520,8 @@ def cmd_project_accept_grant_exposure(s, a):
 
 @_registry_edit
 def cmd_project_accept_history_secrets(s, a):
+    """`ab project accept-history-secrets`: record the masked file names now in git history as accepted (or
+    drop a stale acknowledgement). Refused while the project is live."""
     reg = registry.load(s.registry_path)
     if a.name not in reg:
         raise AgentboxError(f"no project named {a.name}")
@@ -552,13 +539,13 @@ def cmd_project_accept_history_secrets(s, a):
 
 
 def cmd_project_show(s, a):
+    """`ab project show`: print the project's effective settings."""
     _print_effective(s, a.name)
 
 
 def _print_granted(name, before, after, presets_map):
-    """What this edit grants that the project did not have (audit F-8: one of the things the settings table's
-    `security` column decides). Only security-relevant settings and grants are listed, so an edit to, say,
-    build_memory says nothing."""
+    """Print what this edit grants that the project did not have. Only security-relevant settings and grants
+    (the settings table's `security` column) are listed, so an edit to, say, build_memory says nothing."""
     gained = _grants_more(name, before, after, presets_map)
     if gained:
         print("  this edit grants more than the project had:")
@@ -570,16 +557,14 @@ def _print_effective(s, name):
     """Every effective setting, where it came from, and whether it actually does anything right now.
 
     Driven by the settings table (projectkeys.KEYS), so a key cannot be forgotten here: every stored key is
-    printed, and one with no effect under the current posture is MARKED `(ignored: ...)` rather than hidden
-    (audit F8 -- the old display gated compose_project/observe_logs/dev_images on the podman tier, which hid
-    a waived live-stack ownership check and a dead image allowlist). Printed by `ab project show`, and after
-    `ab project init` / `ab project add` / `ab project set`."""
+    printed, and one with no effect under the current posture is MARKED `(ignored: ...)` rather than hidden.
+    Printed by `ab project show`, and after `ab project init` / `ab project add` / `ab project set`."""
     p = session.load_project(s, name)
     stored = registry.load(s.registry_path)[name]
     presets_map = presets.load_presets(s.presets_dir)
     ctx = projectkeys.posture(p)
     # The preset's own posture, with none of this project's overrides, so an override that LOOSENS it can be
-    # marked (audit F-8). Only security-relevant keys are compared; the rest are never "looser".
+    # marked. Only security-relevant keys are compared; the rest are never "looser".
     base = presets.effective(name, {"preset": p.preset}, presets_map)
     resolved = {"root": p.root, "preset": p.preset, "data_ro": p.data_ro, "data_rw": p.data_rw,
                 "mask_skip": p.mask_skip, "extra_domains": p.extra_domains, "swap": p.swap,
@@ -599,8 +584,7 @@ def _print_effective(s, name):
         if key.kind == "preset":
             value, source = p.eff[key.name]
         else:
-            # A key missing from `resolved` falls back to the Project field of the same name (a stored
-            # deploy_adopted once printed "(none)" because it was left out of the map above).
+            # A key missing from `resolved` falls back to the Project field of the same name.
             value = resolved[key.name] if key.name in resolved else getattr(p, key.name)
             source = "project" if key.name in stored else "default"
         notes = []
@@ -654,12 +638,11 @@ def _render(key, value):
 
 
 def _refuse_if_live(s, names, what):
-    """No registry edit while anything of one of these projects is running -- or while that cannot be
-    determined. session.project_is_live is the single predicate (see its docstring: three audits got this
-    wrong by trusting one signal and reading "unreadable" as "nothing running").
+    """Raise AgentboxError if anything of one of these projects is running, or that cannot be determined
+    (session.project_is_live is the single predicate). `what` names the refused action.
 
-    There is deliberately no --force: ending live work is `ab session kill`'s job (decisions.md, 6 Oct, on
-    why auto-reaping was rejected)."""
+    There is deliberately no --force: ending live work is `ab session kill`'s job. See docs/decisions.md,
+    "2026-10-06 · Fifth-review H-series confirmed, and the forgotten-session guards (Tim)"."""
     podman = Podman(s.podman)
     blocked = []
     for name in names:
@@ -674,6 +657,8 @@ def _refuse_if_live(s, names, what):
 
 
 def cmd_project_reset_state(s, a):
+    """`ab project reset-state`: after confirmation (or --yes), move every agent's state into the project's
+    backups. Refused while the project is live. Returns 1 if declined."""
     session.load_project(s, a.name)
     _refuse_if_live(s, [a.name], f"reset the agent state of {a.name}")
     src = s.project_dir(a.name)
@@ -685,7 +670,7 @@ def cmd_project_reset_state(s, a):
             answer = input(f"Reset the agent state of {a.name} (memory, settings, transcripts of every agent, "
                            f"in {src})? It is moved to {s.project_backups_dir(a.name)}/agent-state-<stamp>/ "
                            f"first. [y/N] ")
-        except EOFError:              # no terminal (a script, `< /dev/null`): no answer is a no (item 47)
+        except EOFError:              # no terminal (a script, `< /dev/null`): no answer is a no
             print()
             answer = ""
         if answer.strip().lower() not in ("y", "yes"):
@@ -697,6 +682,7 @@ def cmd_project_reset_state(s, a):
 
 
 def cmd_project_ls(s, a):
+    """`ab project ls`: one line per registered project (name, preset, root)."""
     for name, q in sorted(registry.load(s.registry_path).items()):
         print(f"{name:<20} {q.get('preset', '?'):<10} {q.get('root', '?')}")
 
@@ -795,6 +781,8 @@ def cmd_project_clean(s, a):
 
 @_registry_edit
 def cmd_project_rm(s, a):
+    """`ab project rm`: unregister projects, all or none; files, state and backups stay. Refused while one is
+    live or still has a reviewer."""
     reg = registry.load(s.registry_path)
     names = list(dict.fromkeys(a.name))          # de-duplicate (a repeated name would del twice -> KeyError)
     missing = [n for n in names if n not in reg]
@@ -826,6 +814,7 @@ def cmd_project_rm(s, a):
 
 
 def cmd_selftest(s, a):
+    """`ab project selftest`: run the in-session self-test and print (or --json) the verdicts; 1 on any FAIL."""
     from . import selftest
     results, _raw = selftest.run(s, a.agent, a.name, warn=warn)
     fails = [r for r in results if r.verdict == "FAIL"]
@@ -839,11 +828,11 @@ def cmd_selftest(s, a):
     return 1 if fails else 0
 
 
-# The --data-env help's two lists, from the masks' own (22 Nov 2026, review nit): what it unmasks, what it keeps.
+# The --data-env help's two lists, from the masks' own: what it unmasks, what it keeps.
 _ENV_HELP = ", ".join(f"`{p}`" for p in mounts.ENV_FILES)
 _KEPT_HELP = ", ".join([*(f"`{p}`" for p in mounts.MASK_FILES if p not in mounts.ENV_FILES),
                         *(f"`{d}/`" for d in mounts.MASK_DIRS)])
-# The argparse help's form of project.TRUST_WARNING, worded as the user asked for it to appear (19 Nov 2026).
+# The argparse help's form of project.TRUST_WARNING, worded as the user asked.
 _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these secrets; masks are the safety net "
                "you are turning off")
 
@@ -940,8 +929,7 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                         "mounts your checkout, its .git or anything untracked (the default when --toulmin "
                         "is on and the root is a git repository; the clone stays under the project's "
                         "directory until `ab project clean`)")
-    # `ab project init` still parses it, so its refusal can say to use `ab project add`, but does not offer it
-    # (review 23 Nov, #14)
+    # `ab project init` still parses it, so its refusal can say to use `ab project add`, but does not offer it.
     x.add_argument("--reviews", metavar="BUILDER",
                    help=("make this a reviewer of project BUILDER: its root is a clone of BUILDER's repository "
                          "(`ab project add` makes one next to BUILDER's root when no root is given), which "

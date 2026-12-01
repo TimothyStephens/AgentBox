@@ -27,6 +27,7 @@ DOMAIN = re.compile(r"^\.?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 
 
 def check_domains(domains, where):
+    """`domains` lower-cased and stripped; AgentboxError (naming `where`) for anything not a domain name."""
     out = []
     for d in domains:
         d = d.strip().lower()
@@ -66,6 +67,9 @@ def host_addresses():
 
 
 def squid_conf(mode, *, model_domains, model_host, model_port, extra_domains=(), host_addrs=(), dns=None):
+    """The squid.conf text for egress `mode`: model domains always, package registries and `extra_domains` in
+    packages and open, everything public in open; the local model server only when `model_host` is set.
+    Raises AgentboxError for an unknown mode, a bad domain, or no `host_addrs` to refuse."""
     if mode not in MODES:
         raise AgentboxError(f"unknown egress mode {mode!r}")
     if not host_addrs:
@@ -73,10 +77,7 @@ def squid_conf(mode, *, model_domains, model_host, model_port, extra_domains=(),
     host_addrs = [str(ipaddress.ip_address(a)) for a in host_addrs]
     model_domains = check_domains(model_domains, "model domains")
     extra = check_domains(extra_domains, "extra_domains")
-    # `model_host` empty means "no LAN model server rule at all". A session always has one (the local
-    # model endpoint is the reason that single private address is allowed through at all); `ab profile
-    # install` does not -- it fetches packages and has no business reaching a model API -- and the way to
-    # express that is to leave the rule out rather than to point it somewhere harmless.
+    # An empty `model_host` leaves the LAN model server rule out entirely (`ab profile install` reaches no model).
     if model_host:
         ipaddress.ip_address(model_host)
     lines = [
@@ -125,10 +126,10 @@ def squid_conf(mode, *, model_domains, model_host, model_port, extra_domains=(),
         # destinations only (host:port), never URL paths or queries, which can carry data
         "strip_query_terms on",
         # ... then the upstream address squid used, its result, the total time and its DNS time, in ms (the
-        # egress soak and the selftest diagnostics read the last three, 3 Oct)
+        # egress soak and the selftest diagnostics read the last three)
         "logformat agentbox %ts.%03tu %>a %rm %>rd:%>rP %>Hs %<a %Ss/%Sh %tr %dt",
         "access_log stdio:/dev/stdout agentbox",
-        "buffered_logs off",                 # every line written at once: kept logs were missing requests (3 Oct)
+        "buffered_logs off",                 # every line written at once: buffered, kept logs missed requests
         "cache_log stdio:/dev/stderr",
         "pid_filename none",
         "shutdown_lifetime 1 seconds",
@@ -137,6 +138,7 @@ def squid_conf(mode, *, model_domains, model_host, model_port, extra_domains=(),
 
 
 def proxy_env(proxy_host):
+    """The proxy environment variables (both cases) pointing at `proxy_host`, with loopback exempt."""
     url = f"http://{proxy_host}:{PROXY_PORT}"
     no_proxy = "localhost,127.0.0.1,::1"
     env = {}

@@ -28,14 +28,14 @@ REFUSED_KEYS = ("privileged", "cap_add", "devices", "device_cgroup_rules", "secu
 HOST_NS_KEYS = ("pid", "ipc", "uts", "userns_mode")
 REPLACED_KEYS = {"restart": "always", "oom_score_adj": 0, "mem_swappiness": None, "memswap_limit": None}
 CONTRACT_PATH = "/run/agentbox/deploy-contract.json"
-# The compose file at the root, first found wins: ab deploy's order (mounts.COMPOSE_FILES, design.md
-# "Deploy: before anything starts"), copied because this file cannot import the package; a unit test pins
-# the two together (22 Nov 2026, review #12).
+# The compose file at the root, first found wins: a copy of mounts.COMPOSE_FILES (this file cannot import the
+# package); a unit test pins the two together.
 COMPOSE_FILES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
                  "podman-compose.yml", "podman-compose.yaml")
 
 
 def _inside(path, root):
+    """True if posix `path` is `root` or under it."""
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
@@ -47,21 +47,27 @@ def _items(value):
 
 
 class Report:
+    """The check's result: (level, rule, message) lines, level PASS, WARN or FAIL."""
+
     def __init__(self):
         self.lines = []
 
     def add(self, level, rule, msg):
+        """Add one line."""
         self.lines.append((level, rule, msg))
 
     @property
     def failed(self):
+        """True if any line is a FAIL."""
         return any(level == "FAIL" for level, _r, _m in self.lines)
 
     def text(self):
+        """The lines, one per row, for printing."""
         return "\n".join(f"{level:<4}  {rule}: {msg}" for level, rule, msg in self.lines)
 
 
 def _registry(image):
+    """The registry an image reference names (docker.io for a short name)."""
     first = image.split("/", 1)[0]
     if "/" in image and ("." in first or ":" in first or first == "localhost"):
         return first
@@ -123,7 +129,7 @@ def check(doc, ctx, tracked):
             tracked_dirs.add(t)
 
     def committed(rel):
-        # repo_path gives "." for the root; tracked_dirs holds it as "" (22 Nov 2026, review #11)
+        # repo_path gives "." for the root; tracked_dirs holds it as ""
         rel = "" if rel == "." else rel
         return rel in tracked or rel in tracked_dirs
 
@@ -288,6 +294,7 @@ def check(doc, ctx, tracked):
 
 
 def tracked_files(root):
+    """The repo's tracked paths, root-relative (`git ls-files`); raises CalledProcessError if git fails."""
     out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
     return [p for p in out.split("\0") if p]
 

@@ -54,6 +54,7 @@ SHIELDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def deploy_name(settings, project):
+    """The name of a project's deploy run and the prefix of everything it starts."""
     return f"{settings.name_prefix}deploy-{project}"
 
 
@@ -83,10 +84,10 @@ def checked_binds(settings, project):
 
 
 def foreign_objects(settings, podman, project):
-    """Refusals before anything starts (decisions.md, step 2 decisions): containers of the stack's compose
-    project that a deploy did not make (a stack brought up by hand), and named volumes `<compose_project>_*`
-    without the deploy labels, which the gate would refuse mid-run. agentbox never removes or adopts what it did
-    not create; it prints the command for the user."""
+    """Refusals before anything starts: containers of the stack's compose project that a deploy did not make (a
+    stack brought up by hand), and named volumes `<compose_project>_*` without the deploy labels, which the gate
+    would refuse mid-run. agentbox never removes or adopts what it did not create; it prints the command for the
+    user. See docs/decisions.md, "2026-11-17 · `ab deploy`: the shape decided"."""
     cp, problems = project.compose_project, []
     mine = {"agentbox.role": "deploy", "agentbox.deploy": project.name}
     theirs = [c for c in podman.containers_json({sockguard.COMPOSE_LABEL: cp})
@@ -191,7 +192,8 @@ def unlabelled_volumes(podman, project):
 
 
 def store_adopted(settings, project, names):
-    with registry.locked(settings.registry_path):      # 22 Nov 2026, review #20
+    """Add `names` to the project's deploy_adopted in the registry, under the registry lock."""
+    with registry.locked(settings.registry_path):
         reg = registry.load(settings.registry_path)
         entry = dict(reg[project])
         entry["deploy_adopted"] = sorted(set(entry.get("deploy_adopted") or []) | set(names))
@@ -224,6 +226,9 @@ def linger_warnings(user=None, run=subprocess.run):
 
 
 class Deploy:
+    """One `ab deploy` run of `commit`: stage the copy, start the deploy's podman service, sockguard and gate,
+    run podman-compose in a runner container, tear down and record (see the module docstring)."""
+
     def __init__(self, settings, project, *, commit, lan_addr, ports, binds, podman=None, warn=print, out=print):
         self.s, self.p = settings, project
         self.commit, self.lan_addr, self.ports, self.binds = commit, lan_addr, sorted(set(ports)), list(binds)
@@ -269,6 +274,7 @@ class Deploy:
         return f"{self.name}-runner"
 
     def labels(self, role):
+        """The session labels for one of the run's own containers or networks, with role `role`."""
         out = dict(self.s.labels)
         out.update({"agentbox.session": self.name, "agentbox.project": self.p.name,
                     "agentbox.owner": f"{self.p.name}/{self.name}", "agentbox.role": role})
@@ -285,6 +291,7 @@ class Deploy:
 
     # ---- the deploy copy ----
     def prepare_stage(self):
+        """Make the deploy copy of the commit (plus .env and deploy_files) under deploys/; returns its path."""
         base = self.s.deploys_dir(self.p.name)
         os.makedirs(base, mode=0o700, exist_ok=True)
         dst, n = os.path.join(base, self.stamp), 1
@@ -351,11 +358,13 @@ class Deploy:
             "pid": os.getpid(), "pid_start": _start_time(os.getpid()), "started": self.started}))
 
     def leftovers(self):
+        """True if an earlier run of this deploy left a run dir, a service dir or containers behind."""
         if os.path.isdir(self.run_dir) or os.path.isdir(self.service_dir):
             return True
         return bool(self.podman.ids("container", {"agentbox.session": self.name, **self.s.labels}))
 
     def start_sockguard(self, service):
+        """Start the deploy-profile sockguard in front of `service` and wait for its socket."""
         os.makedirs(os.path.dirname(self.sockguard_socket), mode=0o700, exist_ok=True)
         conf = os.path.join(self.run_dir, "sockguard-dev.yaml")
         write_private(conf, self.sockguard_config())
@@ -374,6 +383,7 @@ class Deploy:
                 ((logs.stderr or "") + (logs.stdout or "")).strip().splitlines()[-3:]))
 
     def start_infra(self):
+        """Start the podman service (outside the slice), sockguard, the build network and holder, and the gate."""
         s = self.s
         timeout = float(s.ready_timeout)
         service, _proc = sockguard.start_service(s.podman, self.service_dir, timeout, slice_name="",
@@ -388,6 +398,7 @@ class Deploy:
         sockguard.start_gate(cfg, self.service_dir, self.gate_socket, timeout, slice_name="")
 
     def teardown(self, reason):
+        """lifecycle.teardown of the run, with SIGINT, SIGTERM and SIGHUP ignored while it runs."""
         old = {sig: signal.getsignal(sig) for sig in SHIELDED}
         for sig in SHIELDED:
             signal.signal(sig, signal.SIG_IGN)
@@ -443,6 +454,7 @@ class Deploy:
         return result
 
     def stack(self):
+        """The live stack's containers (podman's JSON); [] with a warning when they cannot be listed."""
         try:
             return self.podman.containers_json({"agentbox.deploy": self.p.name, "agentbox.role": "deploy"})
         except AgentboxError as e:
@@ -450,9 +462,11 @@ class Deploy:
             return []
 
     def images(self):
+        """The image IDs the live stack's containers run."""
         return sorted({c.get("ImageID") or c.get("Image") or "" for c in self.stack()} - {""})
 
     def report(self):
+        """Print what is running for the project, then the linger warnings."""
         rows = self.stack()
         if rows:
             self.out(f"running for {self.p.name} (label agentbox.deploy={self.p.name}):")

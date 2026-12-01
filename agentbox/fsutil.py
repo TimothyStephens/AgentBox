@@ -43,8 +43,7 @@ def write_private(path, data, mode=0o600, atomic=True, tmp_suffix=".tmp"):
 def rmtree(path, ignore_errors=False):
     """shutil.rmtree that also removes a tree holding read-only folders. rsync -a and a clone keep a folder's
     mode, so a toolchain's 0555 `bin/` in a project lands read-only in its snapshot, and a plain rmtree
-    cannot unlink anything inside it: snapshot pruning then silently kept every snapshot of such a project
-    (toulmin-build, 17 Nov). On a permission error the folder that holds the entry is made writable by its
+    cannot unlink anything inside it. On a permission error the folder that holds the entry is made writable by its
     owner (and the entry itself, when it is a folder rmtree could not list) and the step is retried once.
     Symlinks are never followed: rmtree does not enter them, and only folders inside the tree are chmod'ed."""
     def retry(func, p, exc):

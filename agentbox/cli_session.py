@@ -1,5 +1,4 @@
-"""`ab session`: the live runs -- start, attach, ls, preview, kill, gc (split out of cli.py; the parser scaffolding
-stays there)."""
+"""`ab session`: the live runs -- start, attach, ls, preview, kill, gc (the parser scaffolding is in cli.py)."""
 import os
 import sys
 
@@ -10,6 +9,7 @@ from .podman import Podman
 
 
 def _dur(seconds):
+    """A duration in seconds as `3d4h`, `2h5m`, `7m` or `40s`; "?" for None."""
     if seconds is None:
         return "?"
     seconds = int(seconds)
@@ -74,7 +74,7 @@ def cmd_attach(s, a):
     The agent is a container the launcher started, so this is `podman attach` on it: the same stdio the
     launcher has. If the launcher's own terminal is still open, both are attached to the one agent -- which
     is the honest shape of re-attaching to a process rather than to a multiplexer. Detach with ctrl-p ctrl-q
-    (`ab screen`, the tmux workspace, is the planned version of this; design.md)."""
+    (`ab screen` is the tmux workspace). Raises AgentboxError when there is nothing running to attach to."""
     podman = Podman(s.podman)
     name = a.project
     known = session.sessions(s, podman)
@@ -112,6 +112,8 @@ def cmd_attach(s, a):
 
 
 def cmd_ls(s, a):
+    """`ab session ls`: one line per session on disk (project, state, agent, age, idle), and a warning for
+    each one idle past session_idle_warn_hours."""
     import time
     podman = Podman(s.podman)
     rows = session.sessions(s, podman)
@@ -144,6 +146,7 @@ def cmd_ls(s, a):
 
 
 def cmd_preview(s, a):
+    """`ab session preview`: forward a session service's port to this host, or remove the previews (--stop)."""
     from . import preview
     podman = Podman(s.podman)
     sid = _resolve_session(s, podman, a.session)       # a project name or a session id, as kill and attach
@@ -161,8 +164,8 @@ def cmd_preview(s, a):
 
 
 def _resolve_session(s, podman, name):
-    """A session id or a project name. One session per project, so a project name is unambiguous -- and it
-    is what the user sees everywhere else."""
+    """The session id for `name`, a session id or a project name (one session per project, so a project name
+    is unambiguous). Raises AgentboxError for none or several."""
     known = session.sessions(s, podman)
     if name in known:
         return name
@@ -181,6 +184,7 @@ def _resolve_session(s, podman, name):
 
 
 def cmd_kill(s, a):
+    """`ab session kill`: end a session (and any teardown already running for it) and tear it down."""
     podman = Podman(s.podman)
     sid = _resolve_session(s, podman, a.session)
     # a teardown already running (stuck, or just slow) ignores SIGTERM: end it, then finish the job here
@@ -190,6 +194,7 @@ def cmd_kill(s, a):
 
 
 def cmd_gc(s, a):
+    """`ab session gc`: remove what dead sessions left (session.gc) and print it."""
     removed = session.gc(s, Podman(s.podman), warn=warn)
     print("removed: " + (" ".join(removed) if removed else "nothing"))
 

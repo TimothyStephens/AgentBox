@@ -9,7 +9,8 @@ Every path can be moved with an environment variable so tests never touch the re
   AB_PODMAN       default podman
   AB_REPOS_DIR    default ~/repos                   (where `ab project init` scaffolds new projects)
 
-The data directory (decisions.md, 9 Nov 2026):
+The data directory (see docs/decisions.md, "2026-11-09 · One project is one directory under `projects/`; a
+project's state knows its root"):
 
   projects/<name>/            everything one project owns -- `ab project purge` removes this and nothing else
       project.json            the project's identity: the root it was registered with (layout.py)
@@ -23,8 +24,7 @@ The data directory (decisions.md, 9 Nov 2026):
   ephemeral/<session>/        a lockdown session's agent state     (keyed by session)
   profiles/<agent>/<digest>/  read-only snapshots of the profiles  (keyed by agent)
 
-Project state used to sit directly in the data dir, beside `logs/` and `backups/`, so a project named `logs`
-would have put its transcripts inside the kept logs; `layout.migrate` moves a flat layout into projects/ once.
+`layout.migrate` moves an older flat layout (project state directly in the data dir) into projects/ once.
 """
 import os
 import sys
@@ -56,36 +56,36 @@ def project_dir(data_dir, project):
     """One project's directory. Module-level so builtrec, which is handed a data dir, agrees with Settings.
 
     The name is checked where the CLI takes it (registry.check_name); this is the backstop under every
-    reader and every rmtree, so no caller can compose a path that leaves projects/ (item 14)."""
+    reader and every rmtree, so no caller can compose a path that leaves projects/. Raises AgentboxError."""
     if not project or project in (".", "..") or "/" in project or "\0" in project:
         raise AgentboxError(f"bad project name {project!r}")
     return os.path.join(data_dir, PROJECTS, project)
 
 DEFAULTS = {
-    "name_prefix": "ab-",
-    "labels": {"agentbox": "1"},
-    "cgroup_parent": "agentbox.slice",
-    "agent_memory": "4g",
+    "name_prefix": "ab-",          # prefix of every container, network and volume name agentbox creates
+    "labels": {"agentbox": "1"},   # labels on everything agentbox creates
+    "cgroup_parent": "agentbox.slice",   # the slice every container runs in ("" = none)
+    "agent_memory": "4g",          # the agent container's memory limit
     "agent_cpus": "3",
     "agent_pids": 4096,
     "oom_score_adj": 500,          # agent and proxy; containers the gate creates get 1000 (decisions.md: OOM order)
     "preview_image": "docker.io/library/busybox:1.36",   # ab session preview's forwarder (nc -lk -e)
     "squid_image": "docker.io/ubuntu/squid@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029",  # 6.13
-    "squid_memory": "256m",
+    "squid_memory": "256m",        # the session proxy's memory limit
     "sockguard_image": "docker.io/codeswhat/sockguard@sha256:3ae41b2fd646132de4fe212326d72fe3786ffd89f65e4500eff1124ac34587ef",  # 2.2.1
-    "sockguard_memory": "64m",
+    "sockguard_memory": "64m",     # the podman socket filter's memory limit
     # Host facts with no committed default (they are the user's network, not agentbox's): set them in
     # ~/.config/agentbox/agentbox.toml. model_host: the LAN model server sessions may reach ("" = none).
     "model_host": "",
-    "model_port": 8080,
+    "model_port": 8080,            # model_host's port
     "build_memory": "2g",   # per-build memory limit the gate sets (step 5); a project may override it
     "host_addrs": [],    # the host's own addresses, always refused by the proxy, besides those found at start
     "lan_targets": [],   # selftest: live LAN services (host:port) that must be refused, proxied and direct
-    "backup_keep": 5,
+    "backup_keep": 5,              # snapshots kept per project, plus the newest of each of backup_daily_days days
     "backup_daily_days": 7,
-    "backup_warn_mb": 2048,
-    "slice_warn_fraction": 0.75,
-    "ready_timeout": 60,
+    "backup_warn_mb": 2048,        # warn when one snapshot is larger than this
+    "slice_warn_fraction": 0.75,   # warn at session start when the slice's memory or tasks are above this share
+    "ready_timeout": 60,           # seconds to wait for a session's services to come up
     "token_dir": "",       # empty: the config dir. Where the <agent>-oauth-token files live.
     "git_name": "",        # empty: taken from the host's global git config
     "git_email": "",
@@ -97,16 +97,17 @@ DEFAULTS = {
     "repos_dir": "~/repos",  # where `ab project init` scaffolds new projects (AB_REPOS_DIR overrides)
     "session_idle_warn_hours": 6,  # ab session ls flags, and warns about, a running session idle longer than this
     "toulmin_tm_path": "",   # Toulmin's `tm` (docs/agentbox_toulmin_integration.md); empty: `tm` on PATH
-    # Build-time, read by `make base-image` (agentbox/imageopts.py), not by a session: true puts Python
-    # Playwright and its headless Chromium into agentbox-base, and so into every agent image (decisions.md,
-    # 19 Nov). Off by default: a few hundred MB that only someone testing web UIs needs. A session learns what
-    # the image actually has from its `agentbox.playwright` label, never from this setting.
+    # Build-time, read by `make base-image` (agentbox/imageopts.py), never by a session: true puts Python
+    # Playwright and its headless Chromium into agentbox-base. See docs/decisions.md, "19 Nov 2026: Playwright
+    # in agentbox-base, opt-in; `python` in every image".
     "image_playwright": False,
 }
 
 
 @dataclass
 class Settings:
+    """The launcher's directories and settings: DEFAULTS merged with agentbox.toml, read as attributes
+    (`settings.agent_memory`), plus the paths derived from the directories."""
     config_dir: str
     data_dir: str
     run_dir: str
@@ -133,6 +134,7 @@ class Settings:
         return os.path.join(self.data_dir, PROJECTS)
 
     def project_dir(self, project):
+        """One project's directory (module-level `project_dir`)."""
         return project_dir(self.data_dir, project)
 
     def project_file(self, project):
@@ -144,6 +146,7 @@ class Settings:
         return os.path.join(self.project_dir(project), BACKUPS)
 
     def built_record(self, project):
+        """The gate's record of the images this project's sessions built (builtrec.py)."""
         return os.path.join(self.project_dir(project), BUILT_RECORD)
 
     def deploy_built_record(self, project):
@@ -152,6 +155,7 @@ class Settings:
         return os.path.join(self.project_dir(project), DEPLOY_BUILT_RECORD)
 
     def deploys_dir(self, project):
+        """`ab deploy`'s staging copies for this project (deployrun.py)."""
         return os.path.join(self.project_dir(project), DEPLOYS)
 
     def clones_dir(self, project):
@@ -194,13 +198,16 @@ class Settings:
         return os.path.join(self.state_dir(project, agent), "inbox")
 
     def token_file(self, agent):
+        """The agent's subscription token file, under token_dir (default the config dir)."""
         base = os.path.expanduser(self.values.get("token_dir") or "") or self.config_dir
         return os.path.join(base, f"{agent}-oauth-token")
 
     def seed_dir(self, agent):
+        """The user's per-agent files under the config dir (models.yml, config.yml, mcp.json, settings.json)."""
         return os.path.join(self.config_dir, agent)
 
     def state_dir(self, project, agent):
+        """One agent's per-project state directory."""
         return os.path.join(self.project_dir(project), agent)
 
     def service_dir(self, session):
@@ -209,6 +216,7 @@ class Settings:
         return os.path.join(self.run_dir, "services", session)
 
     def session_run_dir(self, session):
+        """A session's generated files (some mounted into the sandbox), on the run dir's tmpfs."""
         return os.path.join(self.run_dir, "sessions", session)
 
 
@@ -222,7 +230,7 @@ RETIRED = {
 
 def load_toml(path):
     """A TOML file as a dict, or a refusal that names the file: the launcher's three config files are hand
-    editable, and a typo in one is the user's mistake to fix, not a tomllib traceback (item 29)."""
+    editable, and a typo in one is the user's mistake to fix, not a tomllib traceback."""
     try:
         with open(path, "rb") as f:
             return tomllib.load(f)
@@ -231,10 +239,8 @@ def load_toml(path):
 
 
 def _typed(path, key, value):
-    """A hand-written setting of the type its default has, or a refusal naming it: `host_addrs = "1.2.3.4"`
-    was iterated character by character, `keys_dir = 5` a traceback (22 Nov 2026, review #22). A number
-    stands for a number of either kind; the sizes and counts with string defaults ("4g", "3") take a number
-    too, as podman does."""
+    """`value` if it has the type of `key`'s default, else AgentboxError naming it. A number stands for a number
+    of either kind; the sizes and counts with string defaults ("4g", "3") take a number too, as podman does."""
     default = DEFAULTS[key]
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     if isinstance(default, bool):
@@ -257,6 +263,8 @@ def _typed(path, key, value):
 
 
 def load():
+    """The Settings from the environment (AB_* overrides) and agentbox.toml. Raises AgentboxError for a bad
+    file, an unknown setting or a value of the wrong type; a retired setting is a warning."""
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     config_dir = os.environ.get("AB_CONFIG_DIR") or os.path.join(HOME, ".config", "agentbox")
     data_dir = os.environ.get("AB_DATA_DIR") or os.path.join(HOME, ".local", "share", "agentbox")
@@ -268,9 +276,7 @@ def load():
         user = load_toml(path)
         for k, v in user.items():
             if k in RETIRED:
-                # A setting that used to exist is not an unknown setting. Refusing to start over one would
-                # punish whoever was using the feature we removed; ignoring it silently would leave them
-                # believing it still does something. So: say what replaced it, and carry on.
+                # Neither refused nor silently ignored: say what replaced it, and carry on.
                 print(f"ab: {path}: {k} is no longer used -- {RETIRED[k]}. Remove the line.",
                       file=sys.stderr)
                 continue

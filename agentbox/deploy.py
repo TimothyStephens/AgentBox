@@ -1,5 +1,5 @@
-"""`ab deploy`: start a project's live stack from a reviewed commit (docs/design.md "Preview and deploy"; decisions.md,
-17 Nov 2026).
+"""`ab deploy`: start a project's live stack from a reviewed commit (docs/design.md "Preview and deploy";
+docs/decisions.md, "2026-11-17 · `ab deploy`: the shape decided").
 
 This module is the part that needs no podman: what would be deployed and whether it may be. A deploy is a
 COMMIT, never the working tree (D2): the tracked tree must be clean, the commit is copied out with
@@ -31,8 +31,7 @@ KEY_FILES = (*mounts.COMPOSE_FILES, "compose.*.yml", "compose.*.yaml", "Containe
              "*.Containerfile", "*.Dockerfile", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock",
              "pnpm-lock.yaml", "bun.lock", "requirements*.txt", "poetry.lock", "uv.lock", "Pipfile.lock",
              "Cargo.lock", "go.sum", "Gemfile.lock", "composer.lock", ".env.dev",
-             # 22 Nov 2026 (review #9): a `.gitattributes` decides how git shows the rest (`-diff`, `binary`),
-             # so a change to it is shown in full too.
+             # decides how git shows the rest (`-diff`, `binary`)
              ".gitattributes")
 RECORDS = "deploys.jsonl"
 REVIEW_FULL_LINES = 4000            # a key file's diff past this is cut, and the review says so
@@ -60,6 +59,7 @@ def env_check(root):
 
 
 def _git(root, *args):
+    """stdout of `scan.git(root, *args)`; AgentboxError when it fails."""
     p = scan.git(root, *args)
     if p.returncode != 0:
         raise AgentboxError(f"git {' '.join(args[:2])} in {root} failed: {(p.stderr or '').strip()[-300:]}")
@@ -67,6 +67,7 @@ def _git(root, *args):
 
 
 def resolve_commit(root, ref="HEAD"):
+    """The full sha of commit `ref` in `root`. Raises AgentboxError when `root` is no repository or `ref` no commit."""
     if not os.path.isdir(os.path.join(root, ".git")) and not os.path.isfile(os.path.join(root, ".git")):
         raise AgentboxError(f"{root} is not a git repository; `ab deploy` deploys a commit")
     if ref.startswith("-"):
@@ -86,10 +87,12 @@ def dirty(root):
 
 
 def records_path(settings, project):
+    """The project's deploy log (one JSON object per line)."""
     return os.path.join(settings.project_dir(project), RECORDS)
 
 
 def records(settings, project):
+    """Every readable record in the project's deploy log, oldest first."""
     path = records_path(settings, project)
     out = []
     if os.path.isfile(path):
@@ -109,6 +112,7 @@ def last_deployed(settings, project):
 
 
 def record(settings, project, doc):
+    """Append `doc`, stamped with the current time, to the project's deploy log."""
     os.makedirs(settings.project_dir(project), mode=0o700, exist_ok=True)
     line = json.dumps(dict(doc, time=datetime.datetime.now().isoformat(timespec="seconds")), sort_keys=True)
     fd = os.open(records_path(settings, project), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
@@ -122,6 +126,7 @@ def _is_key_file(path):
 
 
 def _cut(text, limit=REVIEW_FULL_LINES):
+    """`text` cut to `limit` lines, with a note saying how many were left out."""
     lines = text.splitlines()
     if len(lines) <= limit:
         return text.rstrip("\n")
@@ -130,8 +135,8 @@ def _cut(text, limit=REVIEW_FULL_LINES):
 
 def _name_status(out):
     """[(status, path)] from `git diff --name-status -z`: NUL-separated, so a path is never quoted (a quoted
-    `"caf\\303\\251/compose.yaml"` matched no key file and got no diff; 22 Nov 2026, review #26). A rename
-    or copy (R100, C75) carries two paths; each is listed."""
+    `"caf\\303\\251/compose.yaml"` would match no key file). A rename or copy (R100, C75) carries two paths;
+    each is listed."""
     fields = out.split("\0")
     if fields and fields[-1] == "":
         fields.pop()
@@ -148,7 +153,7 @@ def review(root, last, commit):
     """The text to review before a deploy: what changed since `last` (None: the first deploy), the files that
     decide what runs in full, then the rest as a list."""
     # --text: a `-diff`/`binary` attribute from the agent-written .gitattributes must not turn a key file's
-    # diff into "Binary files ... differ" (22 Nov 2026, review #9).
+    # diff into "Binary files ... differ".
     nodiff = ["--no-ext-diff", "--no-textconv", "--no-color", "--text"]
     if last and scan.git(root, "cat-file", "-e", f"{last}^{{commit}}").returncode != 0:
         head = [f"The last deploy ({last[:12]}) is not in this repository any more (history rewritten?); "
