@@ -576,6 +576,23 @@ class GitConfigEscapes(TempCase):
         self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}", joined)
         self.assertFalse(any("was not checked" in w for w in warnings), warnings)
 
+    @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 file")
+    def test_an_unreadable_git_file_in_a_read_only_grant_refuses_beside_a_writable_one(self):
+        """The git dir it names may have a config pointing into the writable root, which the plan could not
+        cover: a finding, not a read-only-grant warning. With no writable grant it stays a warning."""
+        ref = self.mkdir("ref")
+        gitfile = os.path.join(self.mkdir("ref", "sub"), ".git")
+        with open(gitfile, "w") as f:
+            f.write("gitdir: ../elsewhere\n")
+        os.chmod(gitfile, 0)
+        self.addCleanup(os.chmod, gitfile, 0o644)
+        findings, warnings = grantcheck.scan(self.root, [self.root], warn_grants=[ref])
+        self.assertIn(gitfile, "\n".join(texts(findings)))
+        self.assertFalse(any(gitfile in w for w in warnings), warnings)
+        findings, warnings = grantcheck.scan(ref, [], warn_grants=[ref])
+        self.assertNotIn(gitfile, "\n".join(texts(findings)))
+        self.assertTrue(any(gitfile in w for w in warnings), warnings)
+
     def test_a_non_utf8_git_file_does_not_crash_the_scan(self):
         """A `.git` file that is not UTF-8 must not raise UnicodeDecodeError out of the scan."""
         sub = self.mkdir("proj", "sub")
@@ -604,8 +621,8 @@ class GitConfigEscapes(TempCase):
         self.assertIn(f"points outside the grant, so it is not covered read-only: {outside}", joined)
 
     def test_a_relative_hooks_path_of_a_separate_git_dir_is_resolved_against_its_work_tree(self):
-        """The same helper as the plan. `../../hk` from the work tree
-        `proj/w` is outside the grant; from the git dir `proj/gd/repo.git` it would be `proj/hk`, inside."""
+        """grantcheck resolves it with the plan's own helper: `../../hk` from the work tree `other/w` is outside
+        the grant; from the git dir `other/gd/repo.git` it would be `other/hk`, inside."""
         other = self.mkdir("other")
         work, gd = os.path.join(other, "w"), os.path.join(self.mkdir("other", "gd"), "repo.git")
         subprocess.run(["git", "init", "-q", "--separate-git-dir", gd, work], check=True, capture_output=True)

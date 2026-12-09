@@ -219,7 +219,7 @@ def mask_is_path(entry):
     return entry.startswith("./") or "/" in entry
 
 
-def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None):
+def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None, grants=()):
     """The project's own masks (the `mask` setting) in one grant. Returns (mounts, dirs_to_create).
 
     A NAME covers every file or directory of that name the walk finds -- the secret masks' own walk, so
@@ -227,7 +227,9 @@ def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None):
     the ROOT, when it lies in this grant. A directory becomes an empty read-only tmpfs, anything else the
     empty mask file. A path that does not exist yet is created as a directory and covered, so a mask added
     ahead of the data does not silently do nothing (docs/agentbox-masked-paths.md §4). A grant root itself
-    is never masked: that would hide the whole grant."""
+    is never masked: that would hide the whole grant. A PATH whose parent is a symlink out of this grant is
+    masked at its real path when that exists inside one of `grants` (every grant of the session); otherwise
+    it is skipped with a note, and nothing is ever created through such a link."""
     notes = notes if notes is not None else []
     names = {m for m in mask if not mask_is_path(m)}
     out, create = [], []
@@ -238,8 +240,15 @@ def user_masks(grant, *, root, mask, skip_rel=(), notes=None, tree=None):
         # `inside` is lexical: through a symlinked parent the path may be outside the grant; never create there.
         real_parent = os.path.realpath(os.path.dirname(full))
         if not inside(real_parent, os.path.realpath(grant)):
-            notes.append(f"mask {rel}: {os.path.dirname(full)} is a symlink to {real_parent}, outside the grant; "
-                         "not masked and nothing created (mask the real path instead)")
+            real = os.path.join(real_parent, os.path.basename(full))
+            if any(inside(real, os.path.realpath(g)) for g in grants) and os.path.lexists(real):
+                # a mask entry cannot name the real path (root-relative, no `..`), so it is masked there
+                out.append(Mount("tmpfs", real, ro=True) if os.path.isdir(real) and not os.path.islink(real)
+                           else Mount("mask", real))
+                notes.append(f"mask {rel}: {os.path.dirname(full)} is a symlink to {real_parent}; masked at {real}")
+            else:
+                notes.append(f"mask {rel}: {os.path.dirname(full)} is a symlink to {real_parent}, outside the "
+                             "grant; nothing there to mask in a grant, and nothing created")
             continue
         if os.path.islink(full):
             notes.append(f"{full} is a symlink; the mask covers this path, not what it points to")
@@ -466,14 +475,16 @@ def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
     it, so the session refuses until it is accepted or the config is changed. A git dir outside every grant
     is not mounted, so the agent cannot reach it at all.
 
-    `ro_git_dirs` are git dirs in READ-ONLY grants: they get no covers of their own (nothing there is
-    writable), but their configs are read the same way, and a target they name inside a writable grant is
+    `ro_git_dirs` are git dirs found from READ-ONLY grants. One that itself lies inside a writable grant (a
+    linked worktree of the root's repo checked out in a nested read-only grant) is covered like `git_dirs`.
+    The rest get no covers of their own (nothing there is writable), but their configs are read the same way, and a target they name inside a writable grant is
     covered. A config there that cannot be read raises AgentboxError, as in a writable grant. With no
     writable grant at all there is nothing it could name, so it is not read. See docs/decisions.md, "19 Nov
     2026: an unreadable git config in a read-only grant refuses the session".
 
     Returns (mounts, dirs to create, files to create)."""
     mounts, create_dirs, create_files = [], [], []
+    git_dirs = set(git_dirs) | {g for g in ro_git_dirs if any(inside(g, gr) for gr in grants)}
     todo = [(g, False) for g in sorted(git_dirs)] + [(g, True) for g in sorted(ro_git_dirs)]
     for g, in_ro in todo:
         if in_ro:
@@ -530,8 +541,9 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     and a mask over it is refused when the setting is stored (project.check_trust).
 
     Every walk here reads one shared Tree, and the plan carries it (`Plan.tree`) so grantcheck.preflight's
-    scan walks the same listings. Returns a Plan; raises AgentboxError on an unreadable git config or a
-    covered file that cannot be stat'ed."""
+    scan walks the same listings. Returns a Plan; raises AgentboxError on an unreadable git config, an
+    unreadable `.git` file in a writable grant, or a file the hard-link check cannot stat. An unreadable `.git`
+    file in a read-only grant is a note (grantcheck refuses it when a writable grant exists)."""
     tree = Tree()
     mounts, dirs, files, notes = [], [], [], []
     ro_root = code == "ro"
@@ -562,10 +574,11 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
                              "there, and its hooks are out of the agent's reach)")
     ro_git_dirs = set()
     for g in data_ro:                            # their configs may name a path in a writable grant
-        try:
-            ro_git_dirs |= find_git_dirs(g, skips(g), tree, work_trees)[0]
-        except AgentboxError as e:
-            notes.append(f"{e}; a hooks path its repository names in a writable grant is not covered")
+        errs = []
+        ro_git_dirs |= find_git_dirs(g, skips(g), tree, work_trees, errs)[0]
+        for _path, text in errs:
+            # grantcheck refuses it wherever a writable grant exists; the grant's other repos are still read
+            notes.append(f"{text}; a hooks path its repository names in a writable grant is not covered")
     m, d, f = git_overlays(git_dirs, rw_grants, ro_git_dirs, work_trees)
     mounts += m
     dirs += d
@@ -580,7 +593,8 @@ def plan(*, root, data_ro=(), data_rw=(), compose="rw", mask_skip=(), swap=None,
     # The project's own masks come AFTER the secret masks and the swap: one mount per destination and the
     # later entry wins, so a masked path that is also a swap target ends up masked, never substituted.
     for g in rw_grants + list(data_ro):
-        m, d = user_masks(g, root=root, mask=mask, skip_rel=skips(g), notes=notes, tree=tree)
+        m, d = user_masks(g, root=root, mask=mask, skip_rel=skips(g), notes=notes, tree=tree,
+                          grants=rw_grants + list(data_ro))
         mounts += m
         dirs += d
 

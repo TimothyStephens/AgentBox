@@ -593,3 +593,69 @@ class MaskUnderASymlinkedParent(TempCase):
         os.symlink("real", os.path.join(root, "link"))
         p = mounts.plan(root=root, mask=["link/sub"])
         self.assertIn(os.path.join(root, "link", "sub"), p.create_dirs)
+
+
+class WorktreeInANestedReadOnlyGrant(TempCase):
+    """A linked worktree of the root's repo checked out in a data_ro grant nested in the root: its git dir
+    (`<root>/.git/worktrees/<name>`) lies in the WRITABLE root, so its `config.worktree` must be covered
+    read-only (and made, when git reads it) like any worktree's, even though only the read-only walk finds it.
+    Otherwise the session writes a `core.hooksPath` there and the owner's git runs the hooks."""
+
+    def test_its_config_worktree_is_covered(self):
+        root = self.mkdir("proj")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        _git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        _git(root, "config", "extensions.worktreeConfig", "true")
+        wt = os.path.join(root, "wt")
+        _git(root, "worktree", "add", "-q", wt)
+        cfg = os.path.join(root, ".git", "worktrees", "wt", "config.worktree")
+        p = mounts.plan(root=root, data_ro=[wt])
+        m = {x.dst: x for x in p.mounts}
+        self.assertIn(cfg, m, sorted(m))
+        self.assertTrue(m[cfg].ro)
+        self.assertIn(cfg, p.create_files)
+
+
+class UnreadableGitFileInAReadOnlyGrant(TempCase):
+    """One unreadable `.git` file in a data_ro grant must not drop the read-only pass for every other repo in
+    that grant: their configs may still name a hooks path in the writable root, which must be covered."""
+
+    @unittest.skipIf(os.getuid() == 0, "root reads a mode-000 file")
+    def test_the_other_repos_are_still_read(self):
+        root, ref = self.mkdir("proj"), self.mkdir("ref")
+        repo = os.path.join(ref, "repo")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        hooks = os.path.join(root, ".githooks")
+        _git(repo, "config", "core.hooksPath", hooks)
+        gitfile = os.path.join(self.mkdir("ref", "broken"), ".git")
+        with open(gitfile, "w") as f:
+            f.write("gitdir: ../elsewhere\n")
+        os.chmod(gitfile, 0)
+        self.addCleanup(os.chmod, gitfile, 0o644)
+        p = mounts.plan(root=root, data_ro=[ref])
+        m = {x.dst: x for x in p.mounts}
+        self.assertIn(hooks, m, sorted(m))
+        self.assertTrue(m[hooks].ro)
+        self.assertTrue(any(gitfile in n for n in p.notes), p.notes)
+
+
+class MaskThroughALinkIntoAnotherGrant(TempCase):
+    """A mask PATH whose parent is a symlink into ANOTHER grant still masks the file, at its real path in
+    that grant: `mask` entries are root-relative and may not use `..`, so the real path cannot be named
+    instead. Nothing is created through the link."""
+
+    def test_an_existing_file_is_masked_at_its_real_path(self):
+        root, shared = self.mkdir("proj"), self.mkdir("shared-data")
+        self.write("shared-data/credentials.json", "{}")
+        os.symlink("../shared-data", os.path.join(root, "shared"))
+        p = mounts.plan(root=root, data_ro=[shared], mask=["shared/credentials.json"])
+        real = os.path.join(shared, "credentials.json")
+        self.assertIn(real, mounts.hidden(p))
+        self.assertEqual(p.create_dirs + p.create_files, [])
+
+    def test_a_missing_one_is_not_created_there(self):
+        root, shared = self.mkdir("proj"), self.mkdir("shared-data")
+        os.symlink("../shared-data", os.path.join(root, "shared"))
+        p = mounts.plan(root=root, data_rw=[shared], mask=["shared/later"])
+        self.assertFalse([d for d in p.create_dirs if "later" in d], p.create_dirs)
+        self.assertTrue(any("shared/later" in n for n in p.notes), p.notes)
