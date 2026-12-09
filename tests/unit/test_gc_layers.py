@@ -16,9 +16,9 @@ The two assertions that matter are not "it deletes things". They are:
     is loaded), so the question cannot be answered, and the sweep refuses an unanswerable question rather
     than guess.
 
-The keep window (`image_keep_days`) is the third: a superseded layer stays for it, because the documented
-rollback is `podman tag` onto the previous layer and a sweep that ran first would take the thing being
-rolled back to.
+The keep window (`image_keep_days`) is the third: a superseded layer stays for it, counted from the first
+sweep that saw it superseded, because the documented rollback is `podman tag` onto the previous layer and a
+sweep that ran first would take the thing being rolled back to.
 """
 import json
 import os
@@ -61,8 +61,13 @@ class Layers(SettingsCase):
         os.environ["FAKE_PODMAN_IMAGES"] = json.dumps(list(imgs))
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_IMAGES", None)
 
-    def sweep(self, **kw):
-        return session.gc_user_layers(self.settings, Podman(self.settings.podman), now=self.now, **kw)
+    def sweep(self, now=None, **kw):
+        return session.gc_user_layers(self.settings, Podman(self.settings.podman),
+                                      now=self.now if now is None else now, **kw)
+
+    def superseded_since(self, days):
+        """A sweep `days` ago, which first saw the superseded layers there are now."""
+        self.assertEqual(self.sweep(now=self.now - days * DAY), [])
 
     def rmi(self):
         return [c[1] for c in self.podman_calls() if c[:1] == ["rmi"]]
@@ -72,6 +77,7 @@ class Layers(SettingsCase):
         stale = "localhost/agentbox-claude-user:0123456789abcdef"
         self.images(layer(current, "claude", self.now - 60 * DAY),
                     layer(stale, "claude", self.now - 60 * DAY))
+        self.superseded_since(60)
         removed = self.sweep()
         self.assertEqual(self.rmi(), [layer(stale, "claude", 0)["Id"]])
         self.assertEqual(len(removed), 1)
@@ -94,6 +100,18 @@ class Layers(SettingsCase):
         self.assertEqual(self.sweep(), [])
         self.assertEqual(self.rmi(), [])
 
+    def test_an_old_layer_just_superseded_stays_for_the_whole_window(self):
+        """The window counts from supersession, not from the build: a layer built 60 days ago that a rebuild
+        replaced today is the rollback target for the next image_keep_days, and goes after that."""
+        current = self.recipe()
+        old = "localhost/agentbox-claude-user:cafecafecafecafe"
+        self.images(layer(current, "claude", self.now), layer(old, "claude", self.now - 60 * DAY))
+        self.assertEqual(self.sweep(), [])
+        self.assertEqual(self.sweep(now=self.now + 6 * DAY), [])
+        self.assertEqual(self.rmi(), [])
+        self.assertEqual(len(self.sweep(now=self.now + 8 * DAY)), 1)
+        self.assertEqual(self.rmi(), [layer(old, "claude", 0)["Id"]])
+
     def test_one_agents_key_never_decides_another_agents_layers(self):
         """The keys are per agent. Sweeping with claude's current key in hand must not make omp's current
         layer look superseded -- the shape of bug that a single flat list of images invites."""
@@ -101,6 +119,7 @@ class Layers(SettingsCase):
         omp_current = self.recipe("omp", RECIPE + b"RUN echo omp\n")
         self.images(layer(omp_current, "omp", self.now - 60 * DAY),
                     layer("localhost/agentbox-omp-user:aaaaaaaaaaaaaaaa", "omp", self.now - 60 * DAY))
+        self.superseded_since(60)
         removed = self.sweep()
         self.assertEqual(len(removed), 1, removed)
         self.assertIn("aaaaaaaaaaaaaaaa", removed[0])
@@ -123,6 +142,7 @@ class Layers(SettingsCase):
         stale = "localhost/agentbox-claude-user:0123456789abcdef"
         self.images(layer(current, "claude", self.now - 60 * DAY),
                     layer(stale, "claude", self.now - 60 * DAY))
+        self.superseded_since(60)
         os.environ["FAKE_PODMAN_FAIL"] = layer(stale, "claude", 0)["Id"]
         self.addCleanup(os.environ.pop, "FAKE_PODMAN_FAIL", None)
         said = []

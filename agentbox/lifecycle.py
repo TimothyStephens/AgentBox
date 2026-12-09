@@ -560,31 +560,65 @@ def _current_user_layer(settings, podman, agent):
     return profile.user_image_ref(agent, harness_id, recipe) if harness_id else None
 
 
-def gc_user_layers(settings, podman, now=None, warn=lambda m: None):
-    """Personal image layers (`ab image build`, labelled agentbox.user-layer=<agent>) that are superseded
-    and past the keep window.
+SUPERSEDED_LAYERS = "superseded-layers.json"   # in the data dir: {image id: {"agent", "since"}}
 
-    The current key is never removed, however old; a superseded layer stays for image_keep_days so the
-    `podman tag` rollback still has it. Never forced: a layer a container uses is reported and kept.
+
+def _superseded_record(settings):
+    """{image id: {"agent": agent, "since": epoch seconds}}: when each personal layer was first seen
+    superseded. {} when the record is missing or unreadable (every superseded layer then starts its window)."""
+    try:
+        with open(os.path.join(settings.data_dir, SUPERSEDED_LAYERS)) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    return {k: v for k, v in doc.items() if isinstance(v, dict) and isinstance(v.get("since"), (int, float))}
+
+
+def gc_user_layers(settings, podman, now=None, warn=lambda m: None):
+    """Personal image layers (`ab image build`, labelled agentbox.user-layer=<agent>) that have been
+    superseded for longer than the keep window.
+
+    The current key is never removed, however old. The window counts from the first sweep that found a
+    layer superseded (recorded in `<data>/superseded-layers.json`), not from its build, so the `podman tag`
+    rollback has it for image_keep_days after the rebuild (while the record cannot be written, every sweep
+    starts the window again, so nothing is removed). Never forced: a layer a container uses is reported and kept.
     Returns the removed layers as lines. See docs/decisions.md, "5 November 2026 -- `ab session gc` sweeps
     personal image layers and profile snapshots"."""
     now = time.time() if now is None else now
     cutoff = now - float(settings.image_keep_days) * 86400
     removed = []
+    seen = _superseded_record(settings)
+    record, swept = {}, set()
     for agent in adapters.NAMES:
         current = _current_user_layer(settings, podman, agent)
         if current is None:
             continue
+        swept.add(agent)
         for img in podman.images_json({userimage.USER_LAYER_LABEL: agent}):
             names = img.get("Names") or []
-            if current in names or img.get("Created", now) >= cutoff:
+            if current in names or not img.get("Id"):
                 continue
-            shown = names[0] if names else (img.get("Id") or "")[:19]
+            since = (seen.get(img["Id"]) or {}).get("since", now)
+            record[img["Id"]] = {"agent": agent, "since": since}
+            if since > cutoff:
+                continue
+            shown = names[0] if names else img["Id"][:19]
             r = podman.run(["rmi", img["Id"]], check=False)
             if r.returncode == 0:
                 removed.append(f"layer {shown}")
+                del record[img["Id"]]
             else:
                 warn(f"agentbox: kept {shown}: {(r.stderr or '').strip()[-120:]}")
+    # An agent not swept this time (no current key) keeps its entries; gone or current layers drop out.
+    record.update({k: v for k, v in seen.items() if v.get("agent") not in swept})
+    if record != seen:
+        try:
+            os.makedirs(settings.data_dir, mode=0o700, exist_ok=True)
+            write_private(os.path.join(settings.data_dir, SUPERSEDED_LAYERS), json.dumps(record, sort_keys=True))
+        except OSError as e:
+            warn(f"agentbox: could not record superseded image layers ({e}); they are kept until it can")
     return removed
 
 
