@@ -58,9 +58,9 @@ def env_check(root):
     return sorted(want - have), sorted(have - want)
 
 
-def _git(root, *args):
-    """stdout of `scan.git(root, *args)`; AgentboxError when it fails."""
-    p = scan.git(root, *args)
+def _git(root, *args, errors="replace"):
+    """stdout of `scan.git(root, *args)`, decoded with `errors`; AgentboxError when it fails."""
+    p = scan.git(root, *args, errors=errors)
     if p.returncode != 0:
         raise AgentboxError(f"git {' '.join(args[:2])} in {root} failed: {(p.stderr or '').strip()[-300:]}")
     return p.stdout
@@ -125,6 +125,13 @@ def _is_key_file(path):
     return any(fnmatch.fnmatchcase(base, p) for p in KEY_FILES)
 
 
+def _shown(text, keep=""):
+    """`text` safe to print: bytes that are not UTF-8 as `\\xNN`, and every non-printable character except
+    those in `keep` escaped, so a committed file name or line cannot move the cursor or forge review lines."""
+    text = text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    return "".join(c if c.isprintable() or c in keep else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
 def _cut(text, limit=REVIEW_FULL_LINES):
     """`text` cut to `limit` lines, with a note saying how many were left out."""
     lines = text.splitlines()
@@ -151,10 +158,12 @@ def _name_status(out):
 
 def review(root, last, commit):
     """The text to review before a deploy: what changed since `last` (None: the first deploy), the files that
-    decide what runs in full, then the rest as a list."""
+    decide what runs in full, then the rest as a list. Returns (text, changed paths); in the text, control
+    characters and non-UTF-8 bytes are escaped (`_shown`), the paths are as git names them."""
     # --text: a `-diff`/`binary` attribute from the agent-written .gitattributes must not turn a key file's
     # diff into "Binary files ... differ".
     nodiff = ["--no-ext-diff", "--no-textconv", "--no-color", "--text"]
+    raw = "surrogateescape"          # a non-UTF-8 path read from git must reach `git diff -- <path>` unchanged
     if last and scan.git(root, "cat-file", "-e", f"{last}^{{commit}}").returncode != 0:
         head = [f"The last deploy ({last[:12]}) is not in this repository any more (history rewritten?); "
                 "showing the commit as a first deploy."]
@@ -164,21 +173,21 @@ def review(root, last, commit):
     if last == commit:
         return "\n".join(head + [f"No change: {commit[:12]} is what was deployed last."]), []
     if last:
-        names = _name_status(_git(root, "diff", "--name-status", "--no-renames", "-z", f"{last}..{commit}"))
+        names = _name_status(_git(root, "diff", "--name-status", "--no-renames", "-z", f"{last}..{commit}", errors=raw))
         head.append(f"Changes since the last deploy ({last[:12]} -> {commit[:12]}):")
         key = [p for _s, p in names if _is_key_file(p)]
-        parts = head + [f"  {s} {p}" for s, p in names]
+        parts = head + [f"  {s} {_shown(p)}" for s, p in names]
         for p in key:
-            parts += ["", f"--- {p} (full diff) ---",
-                      _cut(_git(root, "diff", *nodiff, f"{last}..{commit}", "--", p))]
+            parts += ["", f"--- {_shown(p)} (full diff) ---",
+                      _cut(_shown(_git(root, "diff", *nodiff, f"{last}..{commit}", "--", p, errors=raw), "\n\t"))]
         return "\n".join(parts), [p for _s, p in names]
-    files = [f for f in _git(root, "ls-tree", "-r", "-z", "--name-only", commit).split("\0") if f]
+    files = [f for f in _git(root, "ls-tree", "-r", "-z", "--name-only", commit, errors=raw).split("\0") if f]
     key = [p for p in files if _is_key_file(p)]
     parts = head + [f"First deploy of {commit[:12]}: {len(files)} file(s)."]
     for p in key:
-        parts += ["", f"--- {p} ---", _cut(_git(root, "show", f"{commit}:{p}"))]
+        parts += ["", f"--- {_shown(p)} ---", _cut(_shown(_git(root, "show", f"{commit}:{p}", errors=raw), "\n\t"))]
     others = [p for p in files if p not in key]
-    parts += ["", "Other files:"] + [f"  {p}" for p in others[:300]]
+    parts += ["", "Other files:"] + [f"  {_shown(p)}" for p in others[:300]]
     if len(others) > 300:
         parts.append(f"  … and {len(others) - 300} more")
     return "\n".join(parts), files

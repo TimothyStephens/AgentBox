@@ -477,8 +477,8 @@ def git_overlays(git_dirs, grants, ro_git_dirs=(), work_trees=None):
 
     `ro_git_dirs` are git dirs found from READ-ONLY grants. One that itself lies inside a writable grant (a
     linked worktree of the root's repo checked out in a nested read-only grant) is covered like `git_dirs`.
-    The rest get no covers of their own (nothing there is writable), but their configs are read the same way, and a target they name inside a writable grant is
-    covered. A config there that cannot be read raises AgentboxError, as in a writable grant. With no
+    The rest get no covers of their own (nothing there is writable), but their configs are read the same
+    way, and a target they name inside a writable grant is covered. A config there that cannot be read raises AgentboxError, as in a writable grant. With no
     writable grant at all there is nothing it could name, so it is not read. See docs/decisions.md, "19 Nov
     2026: an unreadable git config in a read-only grant refuses the session".
 

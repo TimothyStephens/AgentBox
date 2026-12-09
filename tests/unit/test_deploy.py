@@ -183,6 +183,36 @@ class TheReview(DeployCase):
         self.assertIn("+    privileged: true", text)
 
 
+    def test_a_non_utf8_path_gets_its_full_diff(self):
+        """A path that is not UTF-8 must reach `git diff -- <path>` byte for byte, or the key file's diff is
+        silently empty."""
+        d = os.path.join(os.fsencode(self.root), b"caf\xe9")
+        os.makedirs(d)
+        with open(os.path.join(d, b"compose.yaml"), "w") as f:
+            f.write(COMPOSE)
+        first = self.commit("sub")
+        with open(os.path.join(d, b"compose.yaml"), "a") as f:
+            f.write("    privileged: true\n")
+        second = self.commit("v2")
+        text, _ = deploy.review(self.root, first, second)
+        self.assertIn("+    privileged: true", text)
+        self.assertIn("caf\\xe9/compose.yaml (full diff)", text)
+
+    def test_control_characters_in_names_and_diffs_are_escaped(self):
+        """A committed file name or key-file line with an escape sequence or a newline must not forge or erase
+        lines of the review on the terminal."""
+        first = self.git("rev-parse", "HEAD")
+        self.write("projects/web/x\x1b[2Ky\nM fake.txt", "x")
+        self.write("projects/web/compose.yaml", COMPOSE + "# \x1b[1A\x1b[2K\n")
+        second = self.commit("v2")
+        text, files = deploy.review(self.root, first, second)
+        self.assertNotIn("\x1b", text)
+        self.assertIn("A x\\x1b[2Ky\\nM fake.txt", text)
+        self.assertNotIn("\nM fake.txt", text)
+        self.assertIn("x\x1b[2Ky\nM fake.txt", files)
+        text, _ = deploy.review(self.root, None, second)
+        self.assertNotIn("\x1b", text)
+
     def test_name_status_reads_renames_as_two_paths(self):
         self.assertEqual(deploy._name_status("M\0a b\0R100\0old\0new\0A\0caf\u00e9\0"),
                          [("M", "a b"), ("R100", "old"), ("R100", "new"), ("A", "caf\u00e9")])

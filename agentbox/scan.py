@@ -64,11 +64,12 @@ GIT_SAFE = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c"
             "-c", "submodule.recurse=false"]
 
 
-def git(work, *args, timeout=60, input=None):
-    """git with the repo's own config as the only one, and nothing in it that runs a command."""
+def git(work, *args, timeout=60, input=None, errors="replace"):
+    """git with the repo's own config as the only one, and nothing in it that runs a command. Output is decoded
+    as UTF-8 with `errors` (`surrogateescape` keeps a non-UTF-8 path usable as an argument again)."""
     env = dict(os.environ, **GIT_ENV)
     return subprocess.run(["git", "--no-pager", "-C", work, *GIT_SAFE, *args], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=timeout, env=env, input=input)
+                          encoding="utf-8", errors=errors, timeout=timeout, env=env, input=input)
 
 
 def host_secret_regex():
