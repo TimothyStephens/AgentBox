@@ -168,7 +168,7 @@ def _validate(values, where):
 
 def effective(project_name, project, presets):
     """Return {setting: (value, source)} for a project. Raises AgentboxError for an unknown preset, an
-    invalid override, or an override that loosens a ceiling preset."""
+    invalid override, an override that loosens a ceiling preset, or a data_rw grant under `data = ro-only`."""
     preset_name = project.get("preset")
     if preset_name not in presets:
         raise AgentboxError(f"project {project_name}: unknown preset {preset_name!r}; choose one of:\n  "

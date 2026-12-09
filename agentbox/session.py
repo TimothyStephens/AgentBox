@@ -1248,7 +1248,8 @@ class Session:
         if not self.name:
             return
         teardown(self.settings, self.podman, self.name, warn=self.warn, exit_reason=exit_reason)
-        # stop_service already reaped these; polling again is harmless.
+        # Marks each Popen done (stop_service reaped the gate and service, toulmin.stop_serve the serve child), so
+        # its destructor does not warn "subprocess still running".
         for proc in (self._service_proc, self._gate_proc, self._serve_proc):
             if proc:
                 proc.poll()

@@ -122,7 +122,8 @@ class MountsMixin:
                        "binds only paths you own; move it out of the project")
 
     def _refuse_if_covered(self, real, src):
-        """Deny a bind source that is foreign-owned, overlaps a cover, or comes after a cover was moved."""
+        """Deny a bind source that is foreign-owned, overlaps a cover, comes after a cover was moved, or holds a
+        secret-named (or project-masked) file that appeared after the session started."""
         self._refuse_if_foreign(real, src)
         moved = self.covers_intact()
         if moved is not None:

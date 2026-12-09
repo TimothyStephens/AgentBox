@@ -389,7 +389,8 @@ def check_git(toks):
 
 
 def check_compose(toks):
-    """Block a compose command that changes state unless it names an abt-* project with -p."""
+    """Block every compose command that does not name a test project (is_test_name: abt-*, abt_*, spike*)
+    with -p or --project-name; only version, config and help, with no state-changing verb, pass without."""
     args = toks[1:]
     proj = None
     for i, a in enumerate(args):

@@ -161,7 +161,7 @@ def strict_loads(body, kind=None):
                 raise Deny(f"ambiguous request: keys {a!r} and {b!r} differ only in case")
             for k, v in obj.items():
                 # Field names are ASCII. Go's decoder folds U+017F (long s) onto s and U+212A (Kelvin) onto k,
-                # which str.lower does not, so a field spelt that way would reach podman unread by the gate
+                # which str.lower does not, so a field spelt that way would reach podman unread by the gate.
                 # Data maps keep their keys as they are.
                 if not data and not k.isascii():
                     raise Deny(f"request field {k!r} is not ASCII; refused")

@@ -726,12 +726,12 @@ class Gate(MountsMixin, ImagesMixin):
 
     @property
     def memory_max(self):
-        """The highest memory limit a container may ask for (default 4x the session's)."""
+        """The highest memory limit a container may ask for (default 4x the gate's per-container default)."""
         return int(self.cfg.get("memory_max", 4 * self.cfg["memory"]))
 
     @property
     def pids_max(self):
-        """The highest pids limit a container may ask for (default 4x the session's)."""
+        """The highest pids limit a container may ask for (default 4x the gate's per-container default)."""
         return int(self.cfg.get("pids_max", 4 * self.cfg["pids"]))
 
     def pod_doc(self, ref):

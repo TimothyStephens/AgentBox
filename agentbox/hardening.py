@@ -16,15 +16,17 @@ from .fsutil import inside
 # drift. Not a setting: a project's own knob is `build_memory`.
 GATE_LIMITS = {"memory": 1 << 30, "pids": 1024, "memory_max": 4 << 30, "pids_max": 4096}
 
-# /dev/shm, writable and small: `--read-only` leaves podman's own one read-only, which breaks POSIX shared memory.
+# /dev/shm, writable and small: with `--read-only` and `--read-only-tmpfs=false` podman's own one is read-only,
+# which breaks POSIX shared memory.
 # The audit accepts exactly this spec. See docs/decisions.md, "30 Nov 2026: /dev/shm is a small writable tmpfs
 # (review 30 Nov, launcher #9)".
 SHM_TMPFS = "--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=64m,notmpcopyup"
 
 
 def fixed_flags(settings, *, cgroup_parent):
-    """The hardening flags every agentbox container gets (caps, read-only root, tmpfs, keep-id, limits from
-    `settings`), plus `--cgroup-parent` when one is given."""
+    """The hardening flags of the containers that run agent or project code (the agent, `ab profile install`,
+    the deploy runner and check): caps, read-only root, tmpfs, keep-id, limits from `settings`, plus
+    `--cgroup-parent` when one is given. The sidecars (proxy, sockguard, holder) get their own in infra.py."""
     flags = [
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",

@@ -54,7 +54,8 @@ SHIELDED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def deploy_name(settings, project):
-    """The name of a project's deploy run and the prefix of everything it starts."""
+    """The name of a project's deploy run: the prefix of its runner, sidecars, check container and run dirs.
+    The live stack it brings up is named by the compose project, not by this."""
     return f"{settings.name_prefix}deploy-{project}"
 
 

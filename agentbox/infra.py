@@ -13,8 +13,8 @@ SQUID_READY = "Accepting HTTP Socket connections"
 def net_create_argv(settings, labels, name, *, internal, dev_owner=""):
     """`podman network create` for a session (or an install) network.
 
-    IPv4 only: no IPv6 destination is routable from the session (docs/decisions.md, "2026-09-29 · Step 2: session
-    network and squid, as built", IPv6).
+    IPv4 only: no IPv6 destination is routable from the session (docs/decisions.md, "2026-09-30 · Review of
+    steps 1-2: what changed", IPv6).
     `dev_owner` marks the network as owned, which is what the dev tier's sockguard checks before it lets a
     container join one."""
     args = ["network", "create", "--ipv6=false", "--opt", "isolate=strict"]

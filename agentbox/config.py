@@ -64,7 +64,7 @@ def project_dir(data_dir, project):
 DEFAULTS = {
     "name_prefix": "ab-",          # prefix of every container, network and volume name agentbox creates
     "labels": {"agentbox": "1"},   # labels on everything agentbox creates
-    "cgroup_parent": "agentbox.slice",   # the slice every container runs in ("" = none)
+    "cgroup_parent": "agentbox.slice",   # the slice session and install containers run in; deploys do not ("" = none)
     "agent_memory": "4g",          # the agent container's memory limit
     "agent_cpus": "3",
     "agent_pids": 4096,

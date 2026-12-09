@@ -176,7 +176,8 @@ GC_ON_FIRST_USE = {"cmd_run", "cmd_selftest", "cmd_ls"}
 
 def gc_once_per_boot(s):
     """Run `session.gc` on the launcher's first use after boot, tracked by a marker named after the kernel's
-    boot id in the run dir. Returns True if it ran. A gc failure is a warning, never an error."""
+    boot id in the run dir. Returns True if it ran. A gc failure agentbox reports (AgentboxError, such as a
+    podman timeout) is a warning, not an error; anything else propagates."""
     try:
         with open("/proc/sys/kernel/random/boot_id") as f:
             boot = f.read().strip()
