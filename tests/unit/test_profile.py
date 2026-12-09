@@ -972,7 +972,8 @@ class SnapshotAndContent30(SettingsCase):
                    "ADD --checksum=sha256:00 https://example.org/x.tar /opt", "RUN true",
                    "COPY <<EOF /etc/motd\nCopy files to /data before you start.\nEOF",
                    "COPY <<-'EOT' /etc/a\nAdd this line\n\tEOT\nRUN true",
-                   "RUN <<EOF\nadd x y\nEOF"):
+                   "RUN <<EOF\nadd x y\nEOF",
+                   "RUN apt-get update && \\\n\n    apt-get install -y \\\n\n  copy a /b"):
             with self.subTest(ok=ok):
                 profile.check_user_containerfile((head + ok + "\n").encode())
 

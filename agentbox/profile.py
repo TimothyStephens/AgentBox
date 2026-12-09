@@ -517,8 +517,8 @@ _HEREDOC = re.compile(r"<<(-?)([\"']?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
 def _directives(recipe):
-    """(KEYWORD, rest) for each Containerfile instruction, continuations joined, comments and heredoc bodies
-    (`COPY <<EOF /dst` ... `EOF`) dropped."""
+    """(KEYWORD, rest) for each Containerfile instruction, continuations joined (blank lines inside one
+    ignored), comments and heredoc bodies (`COPY <<EOF /dst` ... `EOF`) dropped."""
     out, buf = [], ""
     lines = iter(recipe.decode("utf-8", errors="replace").splitlines())
 
@@ -532,8 +532,8 @@ def _directives(recipe):
                     break
 
     for raw in lines:
-        if raw.lstrip().startswith("#"):
-            continue
+        if raw.lstrip().startswith("#") or (buf and not raw.strip()):
+            continue                         # a blank line inside a continuation does not end it
         stripped = raw.rstrip()
         if stripped.endswith("\\"):
             buf += stripped[:-1] + " "
