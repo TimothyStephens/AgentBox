@@ -339,18 +339,19 @@ def stop_serve(run_dir, session_id):
     except OSError:
         return False
     for _ in range(50):
-        if not _cmdline(pid):                        # [] is a zombie: our own exited child, not yet reaped
-            break
+        try:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:  # our own child, exited and now reaped
+                break
+        except ChildProcessError:
+            if not _cmdline(pid):                    # not ours: gone, or a zombie its own parent reaps
+                break
         time.sleep(0.1)
     else:
         try:
             os.kill(pid, signal.SIGKILL)
-        except OSError:
+            os.waitpid(pid, 0)                       # ours to reap after the kill
+        except (OSError, ChildProcessError):
             pass
-    try:
-        os.waitpid(pid, os.WNOHANG)                  # ours to reap if we started it; harmless otherwise
-    except ChildProcessError:
-        pass
     return True
 
 
