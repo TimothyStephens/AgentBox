@@ -164,6 +164,25 @@ class PiAndOmpSteering(OmpSessionBase):
                 self.assertTrue(os.path.exists(os.path.join(d, "settings.json")), "the user's choice is kept")
                 s3.teardown()
 
+    def test_an_unmovable_loaded_dir_is_reported_not_crashed_on(self):
+        """A directory a container left at 0555 cannot be renamed into the inbox."""
+        s = self.make_agent("pi")
+        themes = os.path.join(s.state_dir, "agent", "themes")
+        os.makedirs(themes, exist_ok=True)
+        with open(os.path.join(themes, "t.json"), "w") as f:
+            f.write("{}")
+        os.chmod(themes, 0o555)
+        self.addCleanup(os.chmod, themes, 0o755)
+        s.teardown()
+        self.warned.clear()
+        self.make_agent("pi")
+        self.assertTrue([w for w in self.warned if "could not move" in w and "themes" in w], self.warned)
+
+    def test_a_fifo_at_the_context_prune_settings_does_not_hang(self):
+        d = self.mkdir("agent", "context-prune")
+        os.mkfifo(os.path.join(d, "settings.json"))
+        self.assertIsNone(omp.context_prune_note(os.path.dirname(d), "Pi"))
+
     def test_pi_covers_the_repos_claude_rules(self):
         root = self.project("p1", preset="python")
         os.makedirs(os.path.join(root, ".claude", "rules"))
@@ -181,7 +200,8 @@ class PiSeedResources(SettingsCase):
 
     def test_resource_lists_into_the_agent_dir_are_refused(self):
         for key in ("skills", "prompts", "themes"):
-            for entry in ("my-skills", "~/.pi/agent/skills2", f"{pi.C_AGENT}/x", f"!{pi.C_AGENT}/x", "./x"):
+            for entry in ("my-skills", "~/.pi/agent/skills2", f"{pi.C_AGENT}/x", f"!{pi.C_AGENT}/x", "./x",
+                          "~/.pi", "~", "/"):
                 with self.subTest(key=key, entry=entry), self.assertRaises(AgentboxError):
                     pi.settings_doc(self.write_seed({key: [entry]}))
 

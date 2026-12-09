@@ -44,7 +44,7 @@ from .. import keys as keysmod
 from .. import miniyaml
 from ..config import HOME
 from ..errors import AgentboxError
-from ..fsutil import write_private
+from ..fsutil import inside, write_private
 from . import Adapter, SessionSetup
 from .omp import (PI_LENS_NO_INSTALL, _host_of, _ip, _prepare_file, build_models, context_prune_note,
                   missing_models_note, move_loaded_files, profile_instructions)
@@ -116,7 +116,8 @@ def settings_doc(seed_dir):
 
 
 def _in_agent_dir(entry):
-    """Would Pi resolve this resource path into its agent dir? Relative paths are taken against it."""
+    """Would Pi resolve this resource path into its agent dir, or to a directory holding it (Pi discovers
+    skills recursively)? Relative paths are taken against it."""
     e = entry.strip()
     if e.startswith("!"):
         e = e[1:]                    # an exclusion pattern names a path all the same
@@ -125,7 +126,7 @@ def _in_agent_dir(entry):
     if not os.path.isabs(e):
         return True
     e = os.path.normpath(e)
-    return e == C_AGENT or e.startswith(C_AGENT + "/")
+    return inside(e, C_AGENT) or inside(C_AGENT, e)
 
 
 def pi_models(doc, warn, discover=None, seed="~/.config/agentbox/omp/models.yml"):

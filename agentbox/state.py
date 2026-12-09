@@ -19,10 +19,11 @@ def migrate_state_to_inbox(settings, project, adapter, warn):
     """Move what earlier sessions accumulated in the per-project state into the project's inbox, once.
 
     Those paths (`skills/`, `agents/`, and Claude's state `CLAUDE.md`) are read-only mounts now, so
-    whatever is under them would be shadowed and invisible rather than loaded. Nothing is deleted: it is
-    moved to the inbox, where `ab profile harvest` can promote it into the shared profile or dismiss it.
-    Empty leftovers are removed, and a copy identical to the profile's is deleted; each outcome is reported
-    through `warn`. Returns the names moved."""
+    whatever is under them would be shadowed and invisible rather than loaded. Content is moved to the inbox,
+    with a ledger record saying where it came from, where `ab profile harvest` can promote it into the shared
+    profile or dismiss it. Two things are deleted instead: an empty file or directory (a mount point the
+    runtime made, removed silently) and a copy identical to the profile's (reported through `warn`, as the
+    moves and what could not be moved are). Returns the names moved."""
     src_dir = settings.state_dir(project, adapter.name)
     inbox = settings.inbox_dir(project, adapter.name)
     moved, removed, unreadable, stuck = [], [], [], []
@@ -59,6 +60,11 @@ def migrate_state_to_inbox(settings, project, adapter, warn):
             # so: the read-only profile mount covers it, so nothing loads it and the session is unaffected.
             stuck.append(f"{src} ({e.strerror or e})")
             continue
+        from . import profile
+        profile.write_sidecar(inbox, os.path.basename(dst), {
+            "project": project, "agent": adapter.name, "session": "(an earlier session)",
+            "from": f"state {name}", "preset": "?", "egress": "?", "reviewed": False,
+            "added": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
         if not readable:
             # Preserved, not judged: we cannot tell whether it holds anything worth keeping.
             unreadable.append(name)

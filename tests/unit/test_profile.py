@@ -483,6 +483,9 @@ class StateMigratedToInbox(SettingsCase):
         self.assertEqual(os.listdir(os.path.join(self.state, "skills")), [],
                          "what is left is the empty mount point, not the old content")
         self.assertTrue(any("moved" in w and "inbox" in w for w in warnings), warnings)
+        doc = profile.read_sidecar(inbox, "from-state-skills")
+        self.assertEqual((doc["from"], doc["project"]), ("state skills", "p1"))
+        self.assertFalse(doc.get("unverified"))
 
     def test_a_state_claude_md_that_only_copies_the_seed_is_removed_not_queued(self):
         """An inbox full of copies of the seed is noise, and noise is what stops a queue being read. A state

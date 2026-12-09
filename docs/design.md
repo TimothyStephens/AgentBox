@@ -692,7 +692,10 @@ only the host writes it. At session start the tree is hashed, snapshotted to
 under `CLAUDE_CONFIG_DIR`: `skills/`, `agents/`, `commands/`, `rules/`, and a `CLAUDE.md` generated per session as
 the sandbox notes followed by the profile's own). Every load directory an adapter declares is mounted: the
 profile's when it has one with files in it, otherwise an empty read-only cover (`profile.empty_cover`), so the
-agent never loads that path from its writable per-project state (30 Nov 2026). Four properties follow:
+agent never loads that path from its writable per-project state (30 Nov 2026). With the profile off
+(`--no-profile`, `profile = "off"`) nothing is mounted there, covers included: such a session loads those paths
+from the per-project state, which an earlier profile-off session of the same project can have written. A
+profile-on session covers them again, so it never loads what such a session left. Four properties follow:
 
 - **Host-owned is trusted**, so it loads under *every* preset including `lockdown`, where a repo's own
   `.claude`/`.omp` are covered empty. The threat model separates what the user writes on the host from code

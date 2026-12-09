@@ -30,6 +30,7 @@ import ipaddress
 import json
 import os
 import re
+import stat
 from urllib.parse import urlsplit
 
 from .. import keys as keysmod
@@ -66,8 +67,9 @@ CONFIG_FILES_ENV = "PI_CONFIG_FILES"
 # Places in the per-project agent dir OMP loads code from, covered empty and read-only so one session cannot
 # plant something every later session runs. The prompt dirs are PROFILE_DIRS.
 CODE_DIRS = ("agent/extensions", "agent/hooks", "agent/tools")
-# The only place autolearn writes learned skills, which is what makes a read-only profile at agent/skills safe.
-# See docs/decisions.md, "2026-10-29 — The host-owned agent profile, and the inbox".
+# The only place autolearn writes learned skills, which is what makes a read-only profile at agent/skills safe
+# (oh-my-pi: packages/coding-agent/src/autolearn/managed-skills.ts, discovery/builtin.ts). See
+# docs/decisions.md, "2026-10-29 (later) — OMP loads the profile; autolearn keeps its own directory".
 AUTOLEARN_DIR = "agent/managed-skills"
 PROFILE_DIRS = ("skills", "rules", "prompts", "agents", "commands")
 CODE_FILES = ("agent/.mcp.json", "agent/mcp.json", "agent/settings.json")
@@ -129,7 +131,7 @@ def plugin_notes(settings, warn, image_labels, plugins=True):
 
 
 def _walk_strings(obj):
-    """Every string in a nested dict/list structure."""
+    """Every string VALUE in a nested dict/list structure (mapping keys are not yielded)."""
     if isinstance(obj, dict):
         for v in obj.values():
             yield from _walk_strings(v)
@@ -270,11 +272,12 @@ LOADED_AT_START = ("SYSTEM.md", "SYSTEM_TEMPLATE.md", "RULES.md", "APPEND_SYSTEM
 
 def move_loaded_files(sess, agent_dir, names, label):
     """Move each of `names` present in `agent_dir` into the session's inbox, each with a provenance sidecar
-    saying it was moved at start, and warn once. Returns the names moved."""
+    saying it was moved at start, and warn once. One that cannot be moved is left and warned about. Returns
+    the names moved."""
     import time
     from .. import profile
     inbox = sess.inbox
-    moved = []
+    moved, stuck = [], []
     for name in names:
         src = os.path.join(agent_dir, name)
         if not os.path.lexists(src):
@@ -285,7 +288,13 @@ def move_loaded_files(sess, agent_dir, names, label):
         while os.path.lexists(dst) or os.path.lexists(profile.sidecar_path(inbox, os.path.basename(dst))):
             n += 1
             dst = os.path.join(inbox, f"{base}.{n}")
-        os.rename(src, dst)
+        try:
+            os.rename(src, dst)
+        except OSError as e:
+            # A directory needs write access to itself to be moved (its `..` changes), which one a container
+            # made read-only does not give; the session still starts, and is told.
+            stuck.append(f"{src} ({e.strerror or e})")
+            continue
         profile.write_sidecar(inbox, os.path.basename(dst), {
             "project": sess.project.name, "agent": sess.adapter.name, "session": "(an earlier session)",
             "moved_at_start_by": sess.name or "", "from": f"agent dir {name}",
@@ -296,6 +305,10 @@ def move_loaded_files(sess, agent_dir, names, label):
         sess.warn(f"agentbox: moved {', '.join(moved)} from {label}'s per-project agent dir to the inbox ({inbox}): "
                   f"{label} would have loaded {'it' if len(moved) == 1 else 'them'} at this start, so an earlier "
                   "session could steer this one. Review them there (`ab profile harvest`)")
+    if stuck:
+        sess.warn(f"agentbox: could not move {'; '.join(stuck)} out of {label}'s per-project agent dir: {label} "
+                  "may load it at this start. Clearing it needs the privileges that made it unmovable (it was "
+                  "most likely written from inside a container).")
     return moved
 
 
@@ -305,11 +318,14 @@ def context_prune_note(agent_dir, label):
     session's own model) or unreadable. Reported rather than moved aside, so a real choice survives."""
     path = os.path.join(agent_dir, "context-prune", "settings.json")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        # Non-blocking and regular files only: a FIFO a session left here would otherwise hang every start.
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
         with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
             doc = json.loads(f.read(1 << 16) or b"{}")
     except (OSError, ValueError):
         return None

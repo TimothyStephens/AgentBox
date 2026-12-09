@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 @dataclass
 class Adapter:
     """What one agent needs from a session: image, argv, model domains, state and profile layout. Subclasses
-    override the hook methods below; the defaults do nothing."""
+    override the hook methods below; the defaults do nothing, except `mcp_server`, which raises
+    AgentboxError (an agent with no way to take a per-session MCP server)."""
     name: str
     image: str
     command: list                     # argv of the agent itself
