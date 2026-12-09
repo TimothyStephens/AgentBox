@@ -46,6 +46,25 @@ def grants_holding(repo, registry_path):
     return out
 
 
+def interpreter_root(python):
+    """What a pinned interpreter imports from beyond the standard library even under `-P -s`: its virtual
+    environment's directory (site-packages and their `.pth` files) when it is a venv's, else the binary."""
+    venv = os.path.dirname(os.path.dirname(os.path.abspath(python)))
+    return venv if os.path.isfile(os.path.join(venv, "pyvenv.cfg")) else os.path.abspath(python)
+
+
+def runtime_note(flags=None, env=None):
+    """A line for stderr when `ab` runs on the host without `-P -s` (a launcher from before they were added, or
+    `python3 -m agentbox` by hand): the current directory and user site-packages are then importable. None
+    inside a session or when both flags are set."""
+    flags = sys.flags if flags is None else flags
+    env = os.environ if env is None else env
+    if env.get("AGENTBOX_SESSION") or (flags.safe_path and flags.no_user_site):
+        return None
+    return ("agentbox: note: running without `-P -s`, so a module in the current directory or user site-packages "
+            "can be imported on the host; `make install` writes a launcher that runs with both")
+
+
 def ours(path, bindir):
     """True if `path` is our launcher, or a symlink to our launcher in bindir."""
     if os.path.islink(path):
@@ -99,6 +118,12 @@ def install(bindir, repo, out=sys.stdout, path_env=None, python=None, registry_p
               "edit this checkout, and whatever it leaves there, committed or not, runs on the host the next "
               "time you run `ab`. Install from a checkout no project's grant holds (a clone you pull into).",
               file=out)
+    interp = interpreter_root(python)
+    for name, grant in grants_holding(interp, registry_path) if registry_path else []:
+        print(f"WARNING: the interpreter {python} ({interp}) is inside the grant {grant} of project {name!r}. A "
+              "session of that project can change what it imports (a .pth file in its site-packages runs even "
+              "under -P -s), and that runs on the host at every `ab`. Install with an interpreter outside every "
+              "grant, e.g. run `make install` with no virtual environment active.", file=out)
     path_env = os.environ.get("PATH", "") if path_env is None else path_env
     dirs = [os.path.abspath(os.path.expanduser(d)) for d in path_env.split(os.pathsep) if d]
     if bindir not in dirs:

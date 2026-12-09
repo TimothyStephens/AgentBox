@@ -73,6 +73,38 @@ class Install(TempCase):
             f.write(f'[project.other]\nroot = "{self.tmp}"\n')
         self.assertNotIn("WARNING", self.run_install(b, registry_path=reg))
 
+    def test_warns_when_a_grant_holds_the_interpreters_venv(self):
+        """A venv's site-packages `.pth` files run even under -P -s."""
+        b = self.mkdir("bin")
+        venv = self.mkdir("grant", ".venv")
+        self.write("grant/.venv/pyvenv.cfg", "home = /usr/bin\n")
+        os.makedirs(os.path.join(venv, "bin"))
+        python = os.path.join(venv, "bin", "python3")
+        reg = os.path.join(self.tmp, "projects.toml")
+        with open(reg, "w") as f:
+            f.write(f'[project.dev]\nroot = "{os.path.join(self.tmp, "grant")}"\n')
+        out = io.StringIO()
+        install.install(b, REPO, out=out, path_env=b, registry_path=reg, python=python)
+        self.assertIn(f"the interpreter {python}", out.getvalue())
+        self.assertIn("'dev'", out.getvalue())
+        out = io.StringIO()
+        install.install(b, REPO, out=out, path_env=b, registry_path=reg)
+        self.assertNotIn("the interpreter", out.getvalue())
+
+    def test_a_host_run_without_safe_path_is_noted(self):
+        from types import SimpleNamespace as F
+        self.assertIn("-P -s", install.runtime_note(F(safe_path=0, no_user_site=1), {}))
+        self.assertIn("-P -s", install.runtime_note(F(safe_path=1, no_user_site=0), {}))
+        self.assertIsNone(install.runtime_note(F(safe_path=1, no_user_site=1), {}))
+        self.assertIsNone(install.runtime_note(F(safe_path=0, no_user_site=0), {"AGENTBOX_SESSION": "s"}))
+        b = self.mkdir("bin")
+        self.run_install(b)
+        p = subprocess.run([os.path.join(b, "ab"), "--help"], capture_output=True, text=True)
+        self.assertNotIn("without `-P -s`", p.stderr)
+        p = subprocess.run(["python3", "-m", "agentbox", "--help"], capture_output=True, text=True, cwd=REPO,
+                           env={k: v for k, v in os.environ.items() if k != "AGENTBOX_SESSION"})
+        self.assertIn("without `-P -s`", p.stderr)
+
     def test_refuses_inside_a_session(self):
         """`make install` writes into the user's ~/.local/bin: a host-only action. Inside an agentbox session
         that directory is a throwaway home, so an install there only looks like it worked."""

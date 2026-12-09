@@ -152,7 +152,9 @@ used in a session: what an agent loads comes from `~/.config/agentbox/<agent>/` 
 - **Upgrade the agent CLIs or the podman/compose tooling:** see `docs/RUNTIME.md`.
 - **Re-install the launcher** after a code change: `make install` again (it replaces its own files). An install made before 30 Nov
   must be redone: the installed `ab` now runs its interpreter with `-P -s`, so the current directory and
-  user site-packages are not imported on the host.
+  user site-packages are not imported on the host. An older launcher (or `python3 -m agentbox` by hand) says
+  so on stderr at every run. Run `make install` with no virtual environment active, or with one outside every
+  project's grant: a venv's site-packages still run under `-P -s`, and the install warns when a grant holds it.
 - **Remove leftovers from crashed test runs:** `make clean` (by label; never touches live stacks).
 - **Uninstall:** delete `~/.local/bin/agentbox` and `~/.local/bin/ab`; optionally remove
   `~/.config/systemd/user/agentbox.slice` (then `systemctl --user daemon-reload`), the two
