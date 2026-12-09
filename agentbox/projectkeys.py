@@ -38,8 +38,11 @@ PODMAN_TIERS = ("none", "observe", "exec", "dev")
 PODMAN_TIGHTEST = {"tier": "none"}
 
 # agentbox's own image names, which no `dev_images` pattern may match: a pattern that broad covers every other
-# local image too. test_projectkeys checks each agent's image is listed.
+# local image too. test_projectkeys checks each agent's image, its user layer and the base image are listed.
 RESERVED_IMAGES = ("localhost/agentbox-claude:latest", "localhost/agentbox-omp:latest",
+                   "localhost/agentbox-pi:latest", "localhost/agentbox-base:latest",
+                   "localhost/agentbox-claude-user:latest", "localhost/agentbox-omp-user:latest",
+                   "localhost/agentbox-pi-user:latest",
                    "localhost/agentbox-lockdown:latest", "agentbox-claude:latest", "agentbox")
 
 

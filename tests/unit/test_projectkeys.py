@@ -245,10 +245,17 @@ class DevImagesCannotNameAgentboxsOwn(unittest.TestCase):
 
     def test_every_adapter_image_is_among_the_probes(self):
         """The probes must stay the names agentbox actually runs, or the check tests nothing: each agent's
-        own image has to be one a pattern is probed against."""
-        from agentbox import adapters
-        for agent in ("claude", "omp"):
-            self.assertIn(adapters.get(agent).image, projectkeys.RESERVED_IMAGES, agent)
+        own image, its user layer (`localhost/agentbox-<agent>-user:<key>`) and the base image the deploy
+        runner uses have to be ones a pattern is probed against."""
+        from agentbox import adapters, deployrun
+        for agent in adapters.NAMES:
+            image = adapters.get(agent).image
+            self.assertIn(image, projectkeys.RESERVED_IMAGES, agent)
+            user = image.rsplit(":", 1)[0] + "-user:latest"
+            self.assertIn(user, projectkeys.RESERVED_IMAGES, agent)
+            with self.assertRaises(AgentboxError, msg=agent):
+                self.check([image.rsplit(":", 1)[0] + "*"])
+        self.assertIn(deployrun.RUNNER_IMAGE, projectkeys.RESERVED_IMAGES)
 
 
 class TheSecurityColumnDrivesSomething(unittest.TestCase):
