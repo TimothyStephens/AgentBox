@@ -5,10 +5,12 @@ from every exit path. With AB_TOULMIN_ARTIFACTS=<dir> set, the artifacts the con
 3.4) are written there as they are produced."""
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -602,3 +604,20 @@ class MidPathGlobs(unittest.TestCase):
         self.assertEqual(toulmin.violations([g], [f"{self.base}/tmp/toulmin-1000/S4"],
                                             allowed=[f"{self.base}/tmp/toulmin-1000/S4"]), [])
         self.assertEqual(toulmin.violations([f"{self.base}/tmp/foo*"], [f"{self.base}/tmp/bar"]), [])
+
+
+class StopServe(unittest.TestCase):
+    """stop_serve returns once the serve child has exited: its own child is a zombie until reaped, with an
+    empty cmdline, which must count as gone rather than wait out the full SIGKILL deadline."""
+
+    def test_an_exiting_child_is_reaped_without_the_full_wait(self):
+        run_dir = tempfile.mkdtemp(prefix="abt-unit-")
+        self.addCleanup(shutil.rmtree, run_dir, True)
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "serve", "abt-sess"])
+        self.addCleanup(proc.kill)
+        with open(os.path.join(run_dir, toulmin.SERVE_PID), "w") as f:
+            f.write(str(proc.pid))
+        t0 = time.monotonic()
+        self.assertTrue(toulmin.stop_serve(run_dir, "abt-sess"))
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertFalse(os.path.exists(f"/proc/{proc.pid}"), "reaped")

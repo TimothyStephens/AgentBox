@@ -86,7 +86,7 @@ def _kill_group(proc):
 def _bounded(argv, *, timeout, grace=None):
     """subprocess.run(capture_output=True, text=True, timeout=...) with no unbounded wait anywhere.
 
-    subprocess.run waits without a limit for a grandchild still holding the pipes, so the child runs in its
+    subprocess.run's timeout kills only the child and leaves a grandchild running, so the child runs in its
     own process group, a timeout kills the whole group, and the wait after the kill is bounded by `grace`.
     stdin is /dev/null (a background read of the terminal would stop on SIGTTIN). Raises TimeoutExpired.
     See docs/decisions.md, "19 Nov 2026: Toulmin's `tm` and git calls run in their own process group, every
@@ -339,7 +339,7 @@ def stop_serve(run_dir, session_id):
     except OSError:
         return False
     for _ in range(50):
-        if _cmdline(pid) is None:
+        if not _cmdline(pid):                        # [] is a zombie: our own exited child, not yet reaped
             break
         time.sleep(0.1)
     else:

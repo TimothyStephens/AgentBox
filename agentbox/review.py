@@ -72,7 +72,8 @@ def reviewers_of(reg, builder):
 def check(name, entry, reg):
     """At add, set and sync: the builder is another registered project, not itself a reviewer; this project is
     nobody's builder; and its root is a clone whose origin is the builder's root (what sync fetches from).
-    Raises AgentboxError; a project with no `reviews` key only gets the first check."""
+    Raises AgentboxError; a project with no `reviews` key passes every check (the second only binds a
+    reviewer)."""
     builder = entry.get(KEY)
     theirs = reviewers_of({n: e for n, e in reg.items() if n != name}, name)
     if builder and theirs:

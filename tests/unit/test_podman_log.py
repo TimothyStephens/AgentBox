@@ -52,3 +52,11 @@ class PodmanLogTiming(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InteractiveWithoutPodman(unittest.TestCase):
+    def test_a_missing_binary_is_an_agentbox_error_not_a_traceback(self):
+        from agentbox.errors import AgentboxError
+        with self.assertRaises(AgentboxError) as cm:
+            Podman("/nonexistent/abt-podman").interactive(["attach", "x"])
+        self.assertIn("cannot run podman", str(cm.exception))

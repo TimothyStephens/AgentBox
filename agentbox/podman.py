@@ -79,11 +79,15 @@ class Podman:
         return p
 
     def interactive(self, args):
-        """Run with the terminal attached; return the exit code."""
+        """Run with the terminal attached; return the exit code. Raises AgentboxError when podman cannot run."""
         argv = [self.binary] + list(args)
         _log(argv)
         t0 = time.monotonic()
-        rc = subprocess.call(argv)
+        try:
+            rc = subprocess.call(argv)
+        except OSError as e:
+            _log_end(argv, t0, "error")
+            raise AgentboxError(f"cannot run podman ({self.binary}): {e}")
         _log_end(argv, t0, rc)
         return rc
 
