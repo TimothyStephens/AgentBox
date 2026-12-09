@@ -15,9 +15,9 @@ live stack). Checked, in the OMP image (it has the podman client, the compose to
   * selftest passes for both projects;
   * afterwards no container, pod, volume or network the sessions made is left (test_zz checks each kind by the
     run's label, plus no new unlabelled volume), and no gate or podman service process. Images the sessions
-    built are kept on purpose (`ab session gc` ages them out; see docs/decisions.md, "2026-10-01 · Session-built
-images (Tim's decision 3)"); test_zz checks they are only the
-    ones these tests built (or a session build a rebuild left untagged), and the module teardown removes them.
+    built are kept on purpose (`ab session gc` ages them out; see docs/decisions.md, "2026-10-01 ·
+    Session-built images (Tim's decision 3)"); test_zz checks they are only the ones these tests built (or a
+    session build a rebuild left untagged), and the module teardown removes them.
 """
 import json
 import os

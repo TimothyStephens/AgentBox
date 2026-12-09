@@ -13,9 +13,9 @@ the test never touches the real one):
 
 What this does NOT prove, because the adapter does not enforce it (it is an assumption about where OMP keeps
 keys): a key string sitting literally in agent/config.yml or under plugins/ WOULD be mounted read-only and
-readable. check_no_credentials only refuses a hard-linked credential file or a git-URL credential; it does
-not scan config.yml or plugins for secrets. config.yml is a file the user writes under
-~/.config/agentbox/omp/, so the only guard is the session notes' warning ("never put secrets there").
+readable. Nothing scans config.yml or the installed plugins tree for secrets. config.yml is a file the user
+writes under ~/.config/agentbox/omp/, so the only guard is the session notes' warning ("never put secrets
+there").
 """
 import os
 import secrets

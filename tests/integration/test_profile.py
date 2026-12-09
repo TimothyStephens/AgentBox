@@ -36,8 +36,8 @@ def setUpModule():
         f.write(SKILL_TEXT)
     with open(os.path.join(profile_src, "CLAUDE.md"), "w") as f:
         f.write("PROFILE-INSTRUCTIONS-OK\n")
-    # A second mounted directory, so the "write to commands/" case below meets a read-only mount and not a
-    # missing path (nothing is mounted for a profile item that does not exist).
+    # A second profile directory, so the "write to commands/" case below meets the profile's own read-only
+    # mount (with content) rather than the empty cover a missing load dir gets, and the load list names it.
     os.makedirs(os.path.join(profile_src, "commands"), mode=0o700, exist_ok=True)
     with open(os.path.join(profile_src, "commands", "abt-ship.md"), "w") as f:
         f.write("ship it\n")

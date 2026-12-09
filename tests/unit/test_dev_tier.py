@@ -170,7 +170,7 @@ class PostCreateTables(unittest.TestCase):
 
 
 class CompatBindsReadOnly(TempCase):
-    """A compat-API `Binds` entry on a read-only grant is forwarded read-only, whatever the client asked
+    """A compat-API `Binds` entry on a read-only grant is forwarded read-only, whatever the client asked;
     a writable grant keeps what the client wrote."""
 
     def setUp(self):

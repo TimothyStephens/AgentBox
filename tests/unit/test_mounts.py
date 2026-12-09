@@ -43,8 +43,8 @@ class MountPlanTest(TempCase):
 
     def test_a_dev_swap_in_a_read_only_grant_hides_its_target(self):
         """The agent sees the stand-in whether the swap mount is read-only or not, so the grant scan must not
-        report the real .env behind it: a read-only cover hides its target too (covers bind a path onto
-        itself)."""
+        report the real .env behind it: a read-only swap hides its target. A read-only cover (a path bound
+        onto itself) does not: it stays readable."""
         ref = self.mkdir("ref")
         self.write("ref/.env", "REAL=1\n")
         self.write("ref/.env.dev", "DEV=1\n")

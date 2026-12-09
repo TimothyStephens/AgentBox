@@ -1,7 +1,7 @@
-"""The masked-paths spec 6.2 and its independent audit (docs/reviews/2026-10-05-covers.md, whose case ids the
-H and N labels below are): the
-agent's in-container masks and read-only covers are absent in a container it starts through the gate, so the
-gate refuses any bind that reaches a covered path. Run from inside a session, through the gate, as the agent
+"""The masked-paths spec 6.2 and its independent audits (the H labels below are case ids of
+docs/reviews/2026-10-05-covers.md, the N labels of docs/reviews/2026-10-06-covers2.md): the agent's
+in-container masks and read-only covers are absent in a container it starts through the gate, so the gate
+refuses any bind that reaches a covered path. Run from inside a session, through the gate, as the agent
 would: the spec's 5.2 bypass test plus the audit's cases.
 
   * direct binds: the root, `secrets/`, a nested mask `sub/.env`, the masked `.env`, the dev-swap `.env`

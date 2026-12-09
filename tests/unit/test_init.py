@@ -188,8 +188,8 @@ class GitIdentityTest(unittest.TestCase):
             self.assertEqual(initproj._git_identity(bad), ("agentbox", "agentbox@localhost"))
 
 class OverrideTest(InitCase):
-    """ab project init shares the project-setting flags with ab project add/set (requirement 1), so it is not
-    limited to the template's bare default preset with zero overrides."""
+    """ab project init shares the project-setting flags with ab project add/set, so it is not limited to the
+    template's bare default preset with zero overrides."""
 
     def test_init_accepts_override_flags(self):
         rc, _ = self.init("pod", "openpod", "--egress", "open")

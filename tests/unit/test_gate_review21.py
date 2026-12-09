@@ -1,5 +1,5 @@
-"""Gate behaviours: continuation comments and ARG scoping in a Containerfile, BuildArgs spelling, the whole
-Containerfile parsed, HTTP head tokens and chunk framing, registry detection, post-create checks and the
+"""Gate behaviours: continuation comments and ARG scoping in a Containerfile, BuildArgs spelling, a
+Containerfile too large to check in full refused, HTTP head tokens and chunk framing, registry detection, post-create checks and the
 gate's connection, build-secret and label wiring. The findings are in docs/reviews/2026-11-21-whole-verified.md."""
 import io
 import json
@@ -108,7 +108,8 @@ class BuildArgsSpelling(unittest.TestCase):
 
 
 class ContainerfileSize(unittest.TestCase):
-    """The whole Containerfile is parsed: a FROM after 1 MiB of padding is checked."""
+    """A Containerfile over the gate's limit is refused unread, not cut at the limit: a FROM after 1 MiB of
+    padding would otherwise go unchecked."""
 
     def test_a_containerfile_over_the_limit_is_refused(self):
         seen = []

@@ -139,7 +139,7 @@ class Tiers(SettingsCase):
         """An agent building a container project should build it to what `ab deploy` accepts, not
         find the rules when the user deploys. Dev-tier sessions get the contract, with the project's own
         compose path, address, ports, binds and external networks. See docs/decisions.md, "18 Nov 2026: the
-    deploy contract is checked before a deploy, and agents can check it themselves"."""
+        deploy contract is checked before a deploy, and agents can check it themselves"."""
         data = self.mkdir("srv-p1-data")
         s, _w = self.make(preset="pods", deploy_compose="deploy/compose.yaml", lan_addr="192.0.2.10",
                           deploy_ports=[8090], deploy_binds=[data], deploy_external=["edge"])
