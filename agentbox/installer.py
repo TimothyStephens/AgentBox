@@ -260,7 +260,8 @@ CLAUDE_MANIFEST = ".claude-plugin/marketplace.json"
 # The check also refuses a plugin whose `source` could put code from outside the pinned clone into the tree:
 # a catalog entry's `source` is either a relative path inside the clone -- which the sha
 # pins -- or an object naming another repository, URL or npm package, which Claude Code (and OMP) would fetch
-# at whatever that source holds today. An object source is accepted only with a 40-hex `sha`, which pins it;
+# at whatever that source holds today. An object source is accepted only when it is a git source (`github`,
+# `url`, `git-subdir`) with a 40-hex `sha`, which pins it; an npm source ignores `sha`, so it is refused;
 # a string that is absolute, a URL, or a path that leaves the clone is refused. Arguments: the clone's root,
 # the marketplace name the catalog must carry ("" skips that check: OMP names catalogs itself), the plugin,
 # and the manifest paths to try in order (OMP reads `.omp-plugin/` first, then the Claude-compatible one).
@@ -275,6 +276,9 @@ _CATALOG_CHECK = ("import json,os,re,sys\n"
                   "if x is None: sys.exit('marketplace %r has no plugin %r' % (man, p))\n"
                   "s=x.get('source')\n"
                   "if isinstance(s,dict):\n"
+                  "    if s.get('source') not in ('github','url','git-subdir'):\n"
+                  "        sys.exit('plugin %r in %r has a %r source, which a sha does not pin; only github, url and '\n"
+                  "                 'git-subdir sources can be pinned' % (p, man, s.get('source')))\n"
                   "    if not re.fullmatch('[0-9a-f]{40}',str(s.get('sha') or '')):\n"
                   "        sys.exit('plugin %r in %r has a %r source without a 40-character sha; it would be fetched '\n"
                   "                 'at whatever that source holds at install time, not at the pinned catalog commit' % (p, man, s.get('source')))\n"
@@ -525,6 +529,7 @@ class Install:
             # inside a directory the container user owns, not one podman creates root-owned.
             opts.append(f"--tmpfs={C_PI}:rw,nosuid,nodev,mode=0700,U,notmpcopyup")
             tmpfs_dirs.append(C_PI)
+        # A Claude install runs no agent command and writes nothing outside the tree, so it needs no second tmpfs.
         opts.append(f"--network={self.int_net}")
         env = {"HOME": HOME, "AGENTBOX_SESSION": self.name, **egress.proxy_env(self.proxy_name)}
         opts += [f"--env={k}={v}" for k, v in env.items()]
@@ -656,25 +661,26 @@ def install(settings, agent, *, podman=None, warn=lambda m: None, dry_run=False)
     counts = ", ".join(f"{len(v or [])} {kind}" for kind, v in sorted(doc["state"].items())
                        if isinstance(v, list))
     warn(f"agentbox: installed. The tree reports {counts or 'nothing'}")
-    for line in install_report(agent, doc, previous):
+    for line in install_report(agent, doc, previous, lockfile=os.path.join(job.tree, LOCKFILE)):
         warn(line)
     return doc
 
 
-def install_report(agent, doc, previous):
-    """The install's lines about the resolved package set: how many, and what changed since the last install."""
+def install_report(agent, doc, previous, lockfile=LOCKFILE):
+    """The install's lines about the resolved package set: how many, and what changed since the last install.
+    `lockfile` is the path the lines name (the installed tree's lockfile)."""
     if agent not in RESOLVED_AGENTS:
         return []
     rows = doc.get("resolved") or []
     out = [f"agentbox: {len(rows)} package(s) installed in all, direct and transitive, recorded with their "
-           f"versions and integrity in {LOCKFILE}" + ("" if doc.get("resolved_from") else
+           f"versions and integrity in {lockfile}" + ("" if doc.get("resolved_from") else
                                                        " (the package manager left no lockfile to read them from)")]
     ch = doc.get("resolved_changes")
     if isinstance(ch, dict):
         if _change_count(ch):
             out.append(f"agentbox: since the previous install: {_change_summary(ch)}. plugins.toml pins only the "
-                       "packages it names; these came with them:")
-            out += change_lines(ch)
+                       "packages it names; any other below came with them:")
+            out += change_lines(ch, lockfile=lockfile)
         else:
             out.append("agentbox: the installed package set is the same as the previous install's")
     elif previous is not None:
@@ -976,14 +982,18 @@ def _row(name, version, integrity, where):
             "where": where}
 
 
-def resolved_npm(doc, where):
-    """Rows from an npm `package-lock.json` (lockfileVersion 2/3 `packages`, or 1 `dependencies`)."""
+def resolved_npm(doc, where, root=None):
+    """Rows from an npm `package-lock.json` (lockfileVersion 2/3 `packages`, or 1 `dependencies`), without the
+    packages that were not installed: `dev` ones (installs run with --omit=dev or have no dev dependencies)
+    and, when `root` (the lockfile's directory) is given, `optional` ones absent from it (another platform's)."""
     rows = []
     pkgs = doc.get("packages") if isinstance(doc, dict) else None
     if isinstance(pkgs, dict):
         for key, v in pkgs.items():
             if not key.startswith("node_modules/") and "/node_modules/" not in key or not isinstance(v, dict):
                 continue                   # "" is the root; other keys are the targets of links
+            if v.get("dev") or (root and v.get("optional") and not os.path.lexists(os.path.join(root, key))):
+                continue
             name = v.get("name") or key.rpartition("node_modules/")[2]
             version = v.get("version") or (f"link:{v.get('resolved')}" if v.get("link") else "")
             rows.append(_row(name, version, v.get("integrity"), where))
@@ -991,20 +1001,34 @@ def resolved_npm(doc, where):
 
     def walk(deps):
         for name, v in (deps or {}).items():
-            if isinstance(v, dict):
+            if isinstance(v, dict) and not v.get("dev"):
                 rows.append(_row(name, v.get("version") or "", v.get("integrity"), where))
                 walk(v.get("dependencies"))
     walk(doc.get("dependencies") if isinstance(doc, dict) else None)
     return rows
 
 
-def resolved_bun(doc, where="bun.lock"):
+def _bun_dir(key):
+    """The `node_modules` path of a bun.lock `packages` key (`a/b` is b nested under a; a scope keeps its `/`)."""
+    parts, names = key.split("/"), []
+    while parts:
+        head = parts.pop(0)
+        names.append(head + "/" + parts.pop(0) if head.startswith("@") and parts else head)
+    return "node_modules/" + "/node_modules/".join(names)
+
+
+def resolved_bun(doc, where="bun.lock", root=None):
     """Rows from Bun's text lockfile: `packages` maps a key to `[<name>@<version>, ...]`, with the integrity as
-    a `sha512-...` string among the rest (absent for git, link and workspace packages)."""
+    a `sha512-...` string among the rest (absent for git, link and workspace packages). With `root` (the
+    lockfile's directory), a package limited to some platforms (`os`/`cpu`) and absent from it is left out:
+    Bun locks every platform's build and installs one."""
     rows = []
     pkgs = doc.get("packages") if isinstance(doc, dict) else None
-    for _key, v in (pkgs.items() if isinstance(pkgs, dict) else ()):
+    for key, v in (pkgs.items() if isinstance(pkgs, dict) else ()):
         if not isinstance(v, list) or not v or not isinstance(v[0], str):
+            continue
+        meta = next((x for x in v[1:] if isinstance(x, dict)), {})
+        if root and ("os" in meta or "cpu" in meta) and not os.path.lexists(os.path.join(root, _bun_dir(key))):
             continue
         ident = v[0]
         at = ident.find("@", 1)            # a scoped name starts with its own `@`
@@ -1037,7 +1061,7 @@ def resolved_set(agent, tree, entries):
         except ValueError as e:
             raise AgentboxError(f"the install left {path}, but it is not readable as a lockfile ({e}); "
                                 "what the tree holds cannot be recorded")
-        rows += parse(doc, where)
+        rows += parse(doc, where, root=os.path.dirname(path))
         read.append(os.path.relpath(path, tree))
     rows = [dict(t) for t in sorted({tuple(sorted(r.items())) for r in rows})]
     rows.sort(key=lambda r: (r["name"], r["version"], r["where"], r["integrity"]))
@@ -1046,8 +1070,9 @@ def resolved_set(agent, tree, entries):
 
 def resolved_changes(before, after):
     """{added, removed, integrity} between two resolved sets, as `name@version` strings. `integrity` is a
-    version present in both whose integrity differs -- the same version published twice, or a different tarball
-    served for it -- and is the one to read first."""
+    version present in both whose recorded integrities differ -- the same version published twice, or a
+    different tarball served for it -- and is the one to read first. An occurrence with no integrity (a git,
+    bundled or file dependency) is not a difference."""
     def index(rows):
         out = {}
         for r in rows or []:
@@ -1056,7 +1081,8 @@ def resolved_changes(before, after):
         return out
     a, b = index(before), index(after)
     return {"added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
-            "integrity": sorted(k for k in set(a) & set(b) if (a[k] - {""}) and (b[k] - {""}) and a[k] != b[k])}
+            "integrity": sorted(k for k in set(a) & set(b)
+                                if (a[k] - {""}) and (b[k] - {""}) and a[k] - {""} != b[k] - {""})}
 
 
 def _change_count(ch):
@@ -1072,12 +1098,19 @@ def _change_summary(ch):
     return f"{_change_count(ch)} package version(s) ({', '.join(parts)})"
 
 
-def change_lines(ch, limit=20):
-    """The install's report of what moved, most alarming first, at most `limit` names."""
+def _shown(text):
+    """A name the install container wrote, safe for a terminal: non-printable characters as escapes."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
+def change_lines(ch, limit=20, lockfile=LOCKFILE):
+    """The install's report of what moved, most alarming first, at most `limit` names (escaped: they come from
+    a lockfile the container wrote); past that, a pointer to `lockfile`, which lists them all."""
     out = []
     for key, mark in (("integrity", "!"), ("added", "+"), ("removed", "-")):
-        out += [f"  {mark} {x}" for x in ch.get(key) or []]
-    return out[:limit] + ([f"  ... and {len(out) - limit} more"] if len(out) > limit else [])
+        out += [f"  {mark} {_shown(x)}" for x in ch.get(key) or []]
+    return out[:limit] + ([f"  ... and {len(out) - limit} more, under resolved_changes in {lockfile}"]
+                          if len(out) > limit else [])
 
 
 def _lock(settings, agent, entries, pin, tree, previous=None):

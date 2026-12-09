@@ -1,8 +1,9 @@
 """`ab profile install`: the plugins the profile declares, installed in a sandbox.
 
 The facts this is built on came out of `make omp-plugin-probe` (see docs/decisions.md, "5 November 2026 --
-what the plugin probe found: the marketplace cannot be pinned"), and the two that drive almost every
-assertion here are:
+what the plugin probe found: the marketplace cannot be pinned" for the first, and "5 November 2026 -- probe
+round 2: the installer's shape, and a node that was not what the tag said" for the second), and the two
+that drive almost every assertion here are:
 
   * **a marketplace cannot be pinned by the CLI**, but a local path is a valid source -- so agentbox
     clones the catalog, checks out the declared sha, and adds *that path*. If this ever stops happening,
@@ -67,7 +68,10 @@ class TheScript(unittest.TestCase):
         self.assertIn(f"checkout --quiet {SHA}", lines[2])
         self.assertIn("rev-parse HEAD", lines[3])
         self.assertTrue(lines[4].startswith("omp plugin marketplace add "), lines[4])
-        self.assertTrue(lines[5].startswith("python3 -I -c "), "the catalog's source is checked first")
+        self.assertEqual(lines[5], installer.catalog_check(f"{installer.C_TREE}/{installer.SOURCES}/egm", "", "egm",
+                                                          installer.OMP_MANIFESTS),
+                         "the catalog's source is checked first: the clone, no name check (OMP names catalogs "
+                         "itself), the plugin without its marketplace, OMP's manifests")
         self.assertIn("omp plugin install egm@egm", lines[6])
 
     def test_a_shared_marketplace_is_cloned_and_added_once(self):
@@ -199,11 +203,16 @@ class TheCatalogCheck(SettingsCase):
 
     def test_an_object_source_needs_a_full_sha(self):
         sha = "a" * 40
-        ok = self.run_check({"name": "egm", "source": {"source": "github", "repo": "o/r", "sha": sha}})
-        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for src in ({"source": "github", "repo": "o/r", "sha": sha},
+                    {"source": "url", "url": "https://x/y.git", "sha": sha},
+                    {"source": "git-subdir", "url": "https://x/y.git", "path": "p", "sha": sha}):
+            with self.subTest(src=src):
+                ok = self.run_check({"name": "egm", "source": src})
+                self.assertEqual(ok.returncode, 0, ok.stderr)
         for src in ({"source": "github", "repo": "o/r"}, {"source": "github", "repo": "o/r", "ref": "main"},
                     {"source": "url", "url": "https://x/y.git", "sha": "abc123"},
-                    {"source": "npm", "package": "x", "version": "1.0.0"}):
+                    {"source": "npm", "package": "x", "version": "1.0.0"},
+                    {"source": "npm", "package": "x", "version": "1.0.0", "sha": sha}, {"sha": sha}):
             with self.subTest(src=src):
                 p = self.run_check({"name": "egm", "source": src})
                 self.assertNotEqual(p.returncode, 0, f"{src!r} was accepted")
@@ -802,6 +811,87 @@ class Resolved(SettingsCase):
             self.run_install(plant=lambda tree: os.symlink(victim, os.path.join(tree, "bun.lock")))
 
 
+class ResolvedAccuracy(SettingsCase):
+    """The record holds what was installed, the change report only real changes, and nothing the container
+    wrote reaches the terminal raw."""
+
+    def test_dev_and_absent_optional_npm_packages_are_not_recorded(self):
+        root = self.mkdir("pkg")
+        os.makedirs(os.path.join(root, "node_modules", "here"))
+        lock = {"packages": {"node_modules/run": {"version": "1.0.0"},
+                             "node_modules/devonly": {"version": "2.0.0", "dev": True},
+                             "node_modules/here": {"version": "3.0.0", "optional": True},
+                             "node_modules/other-os": {"version": "4.0.0", "optional": True, "os": ["darwin"]}}}
+        self.assertEqual([r["name"] for r in installer.resolved_npm(lock, "npm", root=root)], ["run", "here"])
+        v1 = {"dependencies": {"a": {"version": "1.0.0"}, "d": {"version": "1.0.0", "dev": True}}}
+        self.assertEqual([r["name"] for r in installer.resolved_npm(v1, "npm")], ["a"])
+
+    def test_another_platforms_bun_package_is_not_recorded(self):
+        root = self.mkdir("tree")
+        os.makedirs(os.path.join(root, "node_modules", "@img", "sharp-linux-x64"))
+        os.makedirs(os.path.join(root, "node_modules", "a", "node_modules", "@s", "b"))
+        doc = {"packages": {"@img/sharp-linux-x64": ["@img/sharp-linux-x64@1.0.0", "", {"os": "linux"}, ""],
+                            "@img/sharp-darwin-arm64": ["@img/sharp-darwin-arm64@1.0.0", "", {"os": "darwin"}, ""],
+                            "a/@s/b": ["@s/b@2.0.0", "", {"cpu": "x64"}, ""],
+                            "plain": ["plain@1.0.0", "", {}, ""]}}
+        self.assertEqual(sorted(r["name"] for r in installer.resolved_bun(doc, root=root)),
+                         ["@img/sharp-linux-x64", "@s/b", "plain"])
+
+    def test_an_occurrence_without_integrity_is_not_a_different_integrity(self):
+        before = [{"name": "lodash", "version": "4.17.21", "integrity": "sha512-A=", "where": "npm"}]
+        after = before + [{"name": "lodash", "version": "4.17.21", "integrity": "", "where": "git/kit"}]
+        self.assertEqual(installer.resolved_changes(before, after)["integrity"], [])
+        self.assertEqual(installer.resolved_changes(after, before)["integrity"], [])
+        changed = [dict(before[0], integrity="sha512-B=")]
+        self.assertEqual(installer.resolved_changes(before, changed)["integrity"], ["lodash@4.17.21"])
+
+    def test_names_are_escaped_and_the_report_names_the_whole_lockfile(self):
+        ch = {"added": [f"evil\x1b]52;c;AAAA\x07@{i}" for i in range(25)], "removed": [], "integrity": []}
+        lines = installer.install_report("omp", {"resolved": [], "resolved_from": ["bun.lock"],
+                                                 "resolved_changes": ch}, {}, lockfile="/t/.agentbox/install.json")
+        text = "\n".join(lines)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\x07", text)
+        self.assertIn("\\x1b", text)
+        self.assertIn("/t/.agentbox/install.json", lines[0])
+        self.assertIn("and 5 more, under resolved_changes in /t/.agentbox/install.json", lines[-1])
+        self.assertNotIn("these came with them", text)
+
+
+class TreeFileReads(SettingsCase):
+    """`_read_tree_file` reads what the install container left without following it anywhere or waiting."""
+
+    def test_a_link_a_fifo_and_an_oversized_file_are_refused(self):
+        d = self.mkdir("tree")
+        target = self.write("tree/real.lock", "{}")
+        os.symlink("real.lock", os.path.join(d, "link.lock"))      # relative, inside the tree
+        os.mkfifo(os.path.join(d, "fifo.lock"))
+        for name in ("link.lock", "fifo.lock"):
+            with self.subTest(name=name), self.assertRaises(AgentboxError):
+                installer._read_tree_file(os.path.join(d, name))
+        with mock.patch.object(installer, "RESOLVED_MAX_BYTES", 1), self.assertRaises(AgentboxError):
+            installer._read_tree_file(target)
+        self.assertEqual(installer._read_tree_file(target), "{}")
+        self.assertIsNone(installer._read_tree_file(os.path.join(d, "absent.lock")))
+
+    def test_a_link_swapped_in_after_the_check_is_not_followed(self):
+        d = self.mkdir("tree")
+        secret = self.write("secret", "TOPSECRET")
+        path = os.path.join(d, "bun.lock")
+        os.symlink(secret, path)
+        real_lstat = os.lstat
+        with mock.patch.object(installer.os, "lstat",
+                               side_effect=lambda p: real_lstat(secret) if p == path else real_lstat(p)):
+            with self.assertRaises(OSError):
+                installer._read_tree_file(path)
+
+
+class LenientJson(unittest.TestCase):
+    def test_trailing_commas_and_comments_go_but_not_inside_strings(self):
+        text = '{\n  // a comment\n  "a": "x // not a comment, ",\n  "b": "q\\"uote,]",\n  "c": [1, 2,],\n}\n'
+        self.assertEqual(installer.loads_lenient(text), {"a": "x // not a comment, ", "b": 'q"uote,]', "c": [1, 2]})
+
+
 class ResolvedParsers(SettingsCase):
     def test_npm_lockfile_v3_and_v1(self):
         v3 = {"lockfileVersion": 3, "packages": {
@@ -887,6 +977,15 @@ class TheCli(SettingsCase):
         self.assertEqual(code, 0, out)
         self.assertIn("omp plugin install egm@egm", out)
         self.assertFalse(os.path.exists(installer.tree_dir(self.settings, "omp")))
+
+    def test_the_installed_list_escapes_what_the_container_reported(self):
+        doc = {"image": {"ref": "localhost/agentbox-omp", "cli_version": "1", "node_major": "26"},
+               "state": {"npm": [{"name": "evil\x1b]52;c;AAAA\x07", "version": "1.0.0"}]}, "entries": []}
+        with mock.patch.object(installer, "install", return_value=doc):
+            code, out = self.ab("profile", "install", "omp")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("\x1b", out)
+        self.assertIn("evil\\x1b", out)
 
 
 NEW = "72d06f52a248aaaabbbbccccddddeeeeffff0000"

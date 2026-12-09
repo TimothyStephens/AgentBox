@@ -267,7 +267,7 @@ def cmd_profile_install(s, a):
             detail = item.get("version") or (item.get("commit") or "")[:12]
             if item.get("plugins"):
                 detail += f" ({', '.join(item['plugins'])})"
-            print(f"  {kind:<12} {item.get('name') or item.get('id')} {detail}".rstrip())
+            print(_shown(f"  {kind:<12} {item.get('name') or item.get('id')} {detail}".rstrip()))
     print(f"  lockfile {os.path.join(tree, installer.LOCKFILE)}")
     print("Sessions mount this read-only. `ab profile install` again after editing plugins.toml.")
     return 0

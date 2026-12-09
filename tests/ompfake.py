@@ -45,7 +45,8 @@ def build(config_dir, *, agent="omp", cli_version=CLI_VERSION, node_major=NODE_M
     """Create a fake installed tree under `config_dir`; returns its path.
 
     The shape is the one the probe found on the host (see docs/decisions.md, "5 November 2026 -- what the
-    plugin probe found: the marketplace cannot be pinned"): `node_modules/` for npm and
+    plugin probe found: the marketplace cannot be pinned" and "5 November 2026 -- probe round 2: the
+    installer's shape, and a node that was not what the tag said"): `node_modules/` for npm and
     linked plugins, `cache/marketplaces/<name>/` for a catalog, `cache/plugins/<id>___<version>/` for an
     installed marketplace plugin, `package.json`/`bun.lock`/`installed_plugins.json` as OMP's own state,
     and `.agentbox/` for what agentbox puts there."""
