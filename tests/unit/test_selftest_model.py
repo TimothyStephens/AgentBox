@@ -209,6 +209,63 @@ class SessionSnapshot(unittest.TestCase):
         self.assertIsNone(selftest._session_snapshot(self.sess(os.path.join(self.d, "gone"))))
 
 
+class HostChecks(unittest.TestCase):
+    """host_checks, end to end over a stub session: the backup verdict comes from the session's own snapshot
+    path (a `-proj10` or older `-proj1` snapshot beside it does not count), leftovers fail the teardown
+    check, and a token value on disk or in the output fails the leak check."""
+
+    def setUp(self):
+        import os
+        import shutil
+        import tempfile
+        import types
+        self.d = tempfile.mkdtemp(prefix="abt-unit-")
+        self.addCleanup(lambda: shutil.rmtree(self.d, ignore_errors=True))
+        j = lambda *a: os.path.join(self.d, *a)
+        self.backups = j("backups", "proj1")
+        for n in ("20261121-100000-proj10", "20261121-090000-proj1"):
+            os.makedirs(os.path.join(self.backups, n))
+        for d in ("state", "data/logs", "run"):
+            os.makedirs(j(d))
+        with open(j("token"), "w") as f:
+            f.write("abt-fake-token-123\n")
+        self.settings = types.SimpleNamespace(project_backups_dir=lambda name: self.backups,
+                                              labels={"agentbox": "1"}, data_dir=j("data"),
+                                              session_run_dir=lambda name: j("run"))
+        self.leftovers = {"container": [], "network": []}
+        podman = types.SimpleNamespace(ids=lambda kind, labels: list(self.leftovers[kind]))
+        self.sess = types.SimpleNamespace(project=types.SimpleNamespace(name="proj1"), name="ab-proj1-1",
+                                          snapshot_path=None, podman=podman, state_dir=j("state"),
+                                          secret_files=lambda: [j("token")])
+
+    def verdicts(self, output=""):
+        from agentbox import selftest
+        return {r.label: (r.verdict, r.detail) for r in selftest.host_checks(self.sess, self.settings, output)}
+
+    def test_only_the_sessions_own_snapshot_counts(self):
+        import os
+        self.assertEqual(self.verdicts()["pre-session backup exists"][0], "FAIL")
+        own = os.path.join(self.backups, "20261121-100500-proj1")
+        os.mkdir(own)
+        self.sess.snapshot_path = own
+        self.assertEqual(self.verdicts()["pre-session backup exists"], ("PASS", own))
+
+    def test_leftovers_and_leaks_fail(self):
+        import os
+        v = self.verdicts()
+        self.assertEqual(v["session torn down"][0], "PASS")
+        leak = "model token and keys not on disk (state, backups, logs) or in output"
+        self.assertEqual(v[leak][0], "PASS")
+        self.leftovers["network"] = ["ab-proj1-1-net"]
+        with open(os.path.join(self.d, "data", "logs", "ab.log"), "w") as f:
+            f.write("oops abt-fake-token-123\n")
+        v = self.verdicts(output="abt-fake-token-123")
+        self.assertEqual(v["session torn down"], ("FAIL", "ab-proj1-1-net"))
+        self.assertEqual(v[leak][0], "FAIL")
+        self.assertIn("ab.log", v[leak][1])
+        self.assertIn("selftest output", v[leak][1])
+
+
 class SessionRecordsItsSnapshot(SettingsCase):
     def test_prepare_records_the_path_backup_snapshot_returned(self):
         import os

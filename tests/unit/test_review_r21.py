@@ -2,7 +2,6 @@
 better home: name regexes, registry locking, hand-edited types, key-name collisions."""
 import os
 import threading
-import time
 import unittest
 from unittest import mock
 
@@ -40,7 +39,27 @@ class NamesAreWholeStrings(unittest.TestCase):
 class RegistryEditsAreLocked(SettingsCase):
     """Every registry edit is load-modify-save under a lock, with a temporary of its own: `ab project set` in one
     terminal and `ab deploy` storing its address in another must not lose an update or hit ENOENT on the
-    rename."""
+    rename.
+
+    No test here waits by the clock: an editor counts as waiting once its non-blocking flock on the lock has
+    failed (registry.locked tries that first), so a slow machine cannot make an unlocked edit pass or a locked
+    one fail."""
+
+    def setUp(self):
+        super().setUp()
+        import fcntl
+        self.blocked = threading.Event()
+        real = fcntl.flock
+
+        def flock(fd, op):
+            try:
+                return real(fd, op)
+            except BlockingIOError:
+                self.blocked.set()
+                raise
+        patcher = mock.patch("fcntl.flock", flock)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def hold(self):
         import fcntl
@@ -56,13 +75,13 @@ class RegistryEditsAreLocked(SettingsCase):
 
     def waits_for_the_lock(self, fn):
         fd = self.hold()
+        self.blocked.clear()
         t = threading.Thread(target=fn, daemon=True)
         t.start()
-        time.sleep(0.4)
-        still = t.is_alive()
+        waited = self.blocked.wait(10)
         self.release(fd)
         t.join(10)
-        self.assertTrue(still, "the edit did not wait for the registry lock")
+        self.assertTrue(waited, "the edit did not wait for the registry lock")
         self.assertFalse(t.is_alive())
 
     def test_deploy_waits_for_the_lock_and_keeps_the_other_edit(self):
@@ -103,13 +122,15 @@ class RegistryEditsAreLocked(SettingsCase):
         has its own change overwritten by the holder's stale copy."""
         held, done = threading.Event(), threading.Event()
         err = []
+        self.blocked.clear()
 
         def holder():
             try:
                 fd = self.hold()
                 reg = registry.load(self.settings.registry_path)
                 held.set()
-                time.sleep(0.5)
+                if not self.blocked.wait(30):
+                    err.append("the command never waited for the registry lock")
                 reg["p2"]["preset"] = "lockdown"
                 registry.save(self.settings.registry_path, reg)
                 self.release(fd)
