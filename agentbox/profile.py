@@ -22,11 +22,12 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import time
 
 from .errors import AgentboxError
-from .fsutil import write_private
+from .fsutil import rmtree, write_private
 
 # What a profile may hold: the paths an agent LOADS. Anything else in the directory is ignored, so a stray
 # note or a README cannot become something an agent loads.
@@ -150,8 +151,10 @@ def snapshot(settings, agent, src=None):
 # --- the profile's git history -----------------------------------------------------------------------
 
 def _git(src, *args, check=True):
-    """`git -C src <args>`; raises AgentboxError on failure when `check`."""
-    p = subprocess.run(["git", "-C", src, *args], capture_output=True, text=True, timeout=60)
+    """`git -C src <args>`; raises AgentboxError on failure when `check`. core.fsmonitor is off: an embedded
+    repository's own config would otherwise run its command on the host at every `git status`."""
+    p = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", src, *args], capture_output=True, text=True,
+                       timeout=60)
     if check and p.returncode != 0:
         raise AgentboxError(f"git {' '.join(args[:2])} in {src} failed: {(p.stderr or '').strip()[-200:]}")
     return p
@@ -217,78 +220,134 @@ def ledger_path(inbox):
     return os.path.join(os.path.dirname(agent_dir), f"inbox-{os.path.basename(agent_dir)}.json")
 
 
-def _read_ledger(inbox):
-    """The inbox's ledger as a dict; {} when missing, unreadable or a symlink."""
+def _read_ledger(inbox, strict=False):
+    """The inbox's ledger as a dict; {} when missing. A ledger that is unreadable, not JSON, not an object or a
+    symlink is also {} unless `strict`, which raises AgentboxError instead, so a write never replaces a damaged
+    ledger (and every review record in it) with one entry."""
+    path = ledger_path(inbox)
     try:
-        fd = os.open(ledger_path(inbox), os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:
             doc = json.load(f)
-        return doc if isinstance(doc, dict) else {}
+        if isinstance(doc, dict):
+            return doc
+        err = "not a JSON object"
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        err = str(e)
+    if strict:
+        raise AgentboxError(f"the inbox ledger {path} is damaged ({err}); it holds the host's review records, so "
+                            "it is not overwritten. Repair or move it aside, then retry.")
+    return {}
+
+
+# What a session-written sidecar may claim; anything else in it is dropped, and the file itself is opened only
+# when it is a regular file (a planted symlink would otherwise copy its target into the ledger and the inbox).
+CLAIM_KEYS = ("project", "agent", "session", "preset", "egress", "added")
+
+
+def _read_claim(path):
+    """The provenance keys (`CLAIM_KEYS`, string values only) of a session-written sidecar; {} when it is
+    missing, not a regular file, a symlink, unreadable or not a JSON object."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return {}
+            doc = json.loads(f.read(1 << 16))
     except (OSError, ValueError):
         return {}
+    if not isinstance(doc, dict):
+        return {}
+    return {k: doc[k] for k in CLAIM_KEYS if isinstance(doc.get(k), str)}
 
 
-def read_sidecar(inbox, name):
+def read_sidecar(inbox, name, ledger=None, content=None):
     """An item's provenance and review state, as the HOST recorded them.
 
-    From the ledger when it has the item; otherwise from the item's own sidecar, marked `unverified` and never
-    reviewed (a session can write a sidecar saying anything). `reviewed` holds only while the item's content is
-    what was reviewed: an item rewritten after review is unreviewed again."""
-    entry = _read_ledger(inbox).get(name)
+    From the ledger when it has the item; otherwise from the item's own sidecar (`CLAIM_KEYS` only), marked
+    `unverified` and never reviewed (a session can write a sidecar saying anything). A ledger record made from
+    such claims keeps `unverified`. `reviewed` holds only while the item's content is what was reviewed: an
+    item rewritten after review is unreviewed again. `ledger` (the parsed ledger) and `content` (the item's
+    `content_id`) save a caller that already has them a second read."""
+    entry = (_read_ledger(inbox) if ledger is None else ledger).get(name)
     if isinstance(entry, dict):
         doc = dict(entry)
     else:
-        try:
-            with open(sidecar_path(inbox, name)) as f:
-                doc = json.load(f)
-            doc = doc if isinstance(doc, dict) else {}
-        except (OSError, ValueError):
-            doc = {}
+        doc = _read_claim(sidecar_path(inbox, name))
         doc = {**doc, "unverified": bool(doc)}
-        doc.pop("reviewed_content", None)
     seen = doc.get("reviewed_content")
-    doc["reviewed"] = bool(seen) and os.path.lexists(os.path.join(inbox, name)) and \
-        seen == content_id(os.path.join(inbox, name))
+    item = os.path.join(inbox, name)
+    doc["reviewed"] = bool(seen) and os.path.lexists(item) and \
+        seen == (content_id(item) if content is None else content)
     return doc
 
 
 def write_sidecar(inbox, name, doc):
     """Record an item's provenance and review state in the host ledger (and its sidecar, for people). With
-    `reviewed` true, the item's current content is what is recorded as reviewed."""
-    doc = {k: v for k, v in doc.items() if k != "unverified"}
-    if doc.get("reviewed"):
-        doc["reviewed_content"] = content_id(os.path.join(inbox, name))
-    else:
-        doc.pop("reviewed_content", None)
-    ledger = _read_ledger(inbox)
-    ledger[name] = doc
-    write_private(ledger_path(inbox), json.dumps(ledger, indent=1, sort_keys=True))
-    side = sidecar_path(inbox, name)
-    if os.path.islink(side) or (os.path.lexists(side) and not os.path.isfile(side)):
-        if os.path.isdir(side) and not os.path.islink(side):
-            shutil.rmtree(side)
+    `reviewed` true, the item's current content is what is recorded as reviewed; `unverified` true is kept.
+    Raises AgentboxError when the ledger is damaged (it is never overwritten then)."""
+    write_sidecars(inbox, {name: doc})
+
+
+def write_sidecars(inbox, docs):
+    """`write_sidecar` for several items ({name: doc}) in one ledger write, under the ledger's lock."""
+    import fcntl
+    out = {}
+    for name, doc in docs.items():
+        doc = dict(doc)
+        if not doc.get("unverified"):
+            doc.pop("unverified", None)
+        if doc.get("reviewed"):
+            doc["reviewed_content"] = content_id(os.path.join(inbox, name))
         else:
-            os.unlink(side)
-    if os.path.isdir(inbox):
-        write_private(side, json.dumps(doc, indent=1, sort_keys=True))
+            doc.pop("reviewed_content", None)
+        out[name] = doc
+    lock = ledger_path(inbox) + ".lock"
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        # A dismiss and a teardown can write the same ledger at once; each read-modify-write is whole.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        ledger = _read_ledger(inbox, strict=True)
+        ledger.update(out)
+        write_private(ledger_path(inbox), json.dumps(ledger, indent=1, sort_keys=True))
+    finally:
+        os.close(fd)
+    for name, doc in out.items():
+        side = sidecar_path(inbox, name)
+        if os.path.islink(side) or (os.path.lexists(side) and not os.path.isfile(side)):
+            if os.path.isdir(side) and not os.path.islink(side):
+                rmtree(side)
+            else:
+                os.unlink(side)
+        if os.path.isdir(inbox):
+            write_private(side, json.dumps(doc, indent=1, sort_keys=True))
 
 
 def record_new_items(settings, project, agent, before, *, session, preset, egress, now=None):
     """Give every inbox item this session added (not in `before`) a provenance record, and return their names.
 
     Called at teardown, the only moment the host knows which items are new. A sidecar the session wrote
-    itself for a new item is overwritten; only the ledger's own earlier record for the same session is kept."""
+    itself for a new item is overwritten; only the ledger's own earlier record for the same session is kept
+    (not one made from a sidecar's unverified claims)."""
     inbox = settings.inbox_dir(project, agent)
     new = [n for n in items(inbox) if n not in set(before or ())]
     ledger = _read_ledger(inbox)
+    added = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now or time.time()))
+    docs = {}
     for name in new:
-        doc = {"project": project, "agent": agent, "session": session, "preset": preset, "egress": egress,
-               "added": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now or time.time())),
-               "reviewed": False}
         existing = ledger.get(name)
-        if isinstance(existing, dict) and existing.get("added") and existing.get("session") == session:
+        if isinstance(existing, dict) and existing.get("added") and existing.get("session") == session \
+                and not existing.get("unverified"):
             continue                        # a second teardown of the same session: keep the first record
-        write_sidecar(inbox, name, doc)
+        docs[name] = {"project": project, "agent": agent, "session": session, "preset": preset,
+                      "egress": egress, "added": added, "reviewed": False}
+    if docs:
+        write_sidecars(inbox, docs)
     return new
 
 
@@ -575,7 +634,7 @@ def copy_into_state(settings, adapter, state_dir):
         if os.path.islink(d) or (os.path.lexists(d) and not os.path.isfile(d)):
             # The state dir is the agent's: a link or directory a session left here is dropped, not followed.
             if os.path.isdir(d) and not os.path.islink(d):
-                shutil.rmtree(d)
+                rmtree(d)
             else:
                 os.unlink(d)
         shutil.copyfile(s, d)

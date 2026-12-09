@@ -843,6 +843,8 @@ class Review30Promote(HarvestBase):
         self.assertEqual(self.git("rev-parse", "HEAD").stdout, head, "nothing committed")
         self.assertFalse(os.path.exists(os.path.join(prof, "skills", "deploy")), "nothing copied")
         self.assertFalse(profile.read_sidecar(self.settings.inbox_dir("p1", "claude"), "deploy")["reviewed"])
+        _c, out = self.ab("profile", "harvest", "--agent", "claude")
+        self.assertIn("into a deployed profile, one with an origin, it copies nothing", out)
 
     def test_promote_commits_only_the_item(self):
         """The user's other uncommitted profile edits must not be committed under the item's provenance."""
@@ -1052,3 +1054,203 @@ class ConcurrentSessionsCannotHappen(SettingsCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PromoteRefusesEmbeddedRepos(HarvestBase):
+    """An inbox item is agent-written; a `.git` in it would be committed as an embedded repository whose config
+    (core.fsmonitor) the host's git runs at every `git status` of the profile."""
+
+    def plant_repo(self, item, as_file=False):
+        if as_file:
+            with open(os.path.join(item, ".git"), "w") as f:
+                f.write("gitdir: /tmp/elsewhere\n")
+            return
+        subprocess.run(["git", "init", "-q", item], check=True)
+        subprocess.run(["git", "-C", item, "config", "core.fsmonitor", "touch " + os.path.join(self.tmp, "RAN") + "; false"],
+                       check=True)
+
+    def test_an_item_holding_a_git_repo_is_refused_and_flagged(self):
+        for as_file in (False, True):
+            with self.subTest(as_file=as_file):
+                name = f"deploy{int(as_file)}"
+                item = self.put("p1", name)
+                sub = os.path.join(item, "inner")
+                os.makedirs(sub)
+                self.plant_repo(sub, as_file)
+                _c, out = self.ab("profile", "harvest", "--agent", "claude")
+                self.assertIn(".git (promote refuses it)", out)
+                code, out = self.ab("profile", "promote", f"p1/{name}", "--as", f"skills/{name}")
+                self.assertEqual(code, 2, out)
+                self.assertIn("git repository inside the item", out)
+                self.assertFalse(os.path.lexists(os.path.join(self.settings.profile_src("claude"), "skills", name)))
+
+    def test_profile_git_never_runs_an_embedded_repos_fsmonitor(self):
+        prof = self.settings.profile_src("claude")
+        profile.ensure_repo(prof)
+        inner = os.path.join(prof, "skills", "inner")
+        os.makedirs(inner)
+        with open(os.path.join(inner, "SKILL.md"), "w") as f:
+            f.write("x\n")
+        self.plant_repo(inner)
+        subprocess.run(["git", "-C", inner, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", inner, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x"],
+                       check=True, capture_output=True)
+        subprocess.run(["git", "-C", prof, "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", prof, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "y"],
+                       check=True, capture_output=True)
+        if os.path.exists(os.path.join(self.tmp, "RAN")):
+            os.unlink(os.path.join(self.tmp, "RAN"))
+        profile.commit_state(prof)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "RAN")), "the embedded repo's fsmonitor ran")
+
+
+class SidecarClaims(HarvestBase):
+    """A sidecar is session-written: it is read only as a regular file, only its provenance keys count, and a
+    review keeps it marked unverified."""
+
+    def plant(self, name, sidecar):
+        inbox = self.settings.inbox_dir("p1", "claude")
+        os.makedirs(os.path.join(inbox, name), exist_ok=True)
+        with open(os.path.join(inbox, name, "SKILL.md"), "w") as f:
+            f.write("x\n")
+        side = profile.sidecar_path(inbox, name)
+        if isinstance(sidecar, str):
+            os.symlink(sidecar, side)
+        else:
+            with open(side, "w") as f:
+                json.dump(sidecar, f)
+        return inbox
+
+    def ledger_text(self, inbox):
+        return read_file(profile.ledger_path(inbox))
+
+    def test_a_symlinked_sidecar_is_not_followed_into_the_ledger(self):
+        secret = self.write("home/.claude/.credentials.json", json.dumps({"accessToken": "TOPSECRET",
+                                                                           "session": "s"}))
+        inbox = self.plant("item", secret)
+        self.assertEqual(self.ab("profile", "dismiss", "p1/item")[0], 0)
+        self.assertNotIn("TOPSECRET", self.ledger_text(inbox))
+        self.assertNotIn("TOPSECRET", read_file(profile.sidecar_path(inbox, "item")))
+
+    def test_only_provenance_keys_of_a_sidecar_count(self):
+        inbox = self.plant("item", {"session": "ab-claude-p1-3", "accessToken": "TOPSECRET", "egress": 5})
+        doc = profile.read_sidecar(inbox, "item")
+        self.assertEqual(doc.get("session"), "ab-claude-p1-3")
+        self.assertNotIn("accessToken", doc)
+        self.assertNotIn("egress", doc)
+
+    def test_a_fifo_sidecar_does_not_hang(self):
+        inbox = self.plant("item", {})
+        side = profile.sidecar_path(inbox, "item")
+        os.unlink(side)
+        os.mkfifo(side)
+        self.assertFalse(profile.read_sidecar(inbox, "item")["unverified"])
+
+    def test_dismissing_an_unverified_item_keeps_it_unverified(self):
+        inbox = self.plant("item", {"session": "ab-claude-p1-9", "egress": "locked"})
+        self.assertEqual(self.ab("profile", "dismiss", "p1/item")[0], 0)
+        doc = profile.read_sidecar(inbox, "item")
+        self.assertTrue(doc["unverified"])
+        self.assertTrue(doc["reviewed"])
+        _c, out = self.ab("profile", "harvest", "--agent", "claude", "--all")
+        self.assertIn("which a session can write", out)
+
+    def test_promoting_an_unverified_item_says_so_in_the_commit(self):
+        self.plant("item", {"session": "ab-claude-p1-9"})
+        code, out = self.ab("profile", "promote", "p1/item", "--as", "skills/item")
+        self.assertEqual(code, 0, out)
+        log = subprocess.run(["git", "-C", self.settings.profile_src("claude"), "log", "-1", "--format=%B"],
+                             capture_output=True, text=True).stdout
+        self.assertIn("provenance: unverified", log)
+
+    def test_teardown_replaces_a_ledger_record_made_from_claims(self):
+        """A forged sidecar naming the running session, dismissed mid-session, must not survive teardown as
+        the host's record."""
+        inbox = self.plant("item", {"session": "ab-claude-p1-7", "egress": "locked", "added": "2020-01-01"})
+        self.ab("profile", "dismiss", "p1/item")
+        profile.record_new_items(self.settings, "p1", "claude", [], session="ab-claude-p1-7", preset="research",
+                                 egress="open")
+        doc = profile.read_sidecar(inbox, "item")
+        self.assertEqual(doc["egress"], "open")
+        self.assertFalse(doc.get("unverified"))
+
+    def test_a_damaged_ledger_is_not_overwritten(self):
+        self.put("p1", "a")
+        inbox = self.settings.inbox_dir("p1", "claude")
+        with open(profile.ledger_path(inbox), "w") as f:
+            f.write('{"a": {"reviewed": tru')
+        with self.assertRaises(AgentboxError):
+            profile.write_sidecar(inbox, "b", {"project": "p1"})
+        self.assertEqual(self.ledger_text(inbox), '{"a": {"reviewed": tru')
+
+
+class PromoteEdgeCases(HarvestBase):
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.settings.profile_src("claude"), *args], capture_output=True,
+                              text=True)
+
+    def test_a_staged_user_change_is_not_committed_with_the_item(self):
+        prof = self.settings.profile_src("claude")
+        profile.ensure_repo(prof)
+        with open(os.path.join(prof, "skills", "keep", "SKILL.md"), "w") as f:
+            f.write("staged by the user\n")
+        self.git("add", "skills/keep/SKILL.md")
+        self.put("p1", "deploy")
+        code, out = self.ab("profile", "promote", "p1/deploy", "--as", "skills/deploy")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").stdout.split(),
+                         ["skills/deploy/SKILL.md"])
+        self.assertIn("M  skills/keep/SKILL.md", self.git("status", "--porcelain").stdout)
+
+    def test_a_glob_in_the_destination_is_a_literal_path(self):
+        prof = self.settings.profile_src("claude")
+        profile.ensure_repo(prof)
+        self.write("config/claude/profile/skills/mine/SKILL.md", "the user's, uncommitted\n")
+        self.put("p1", "*")
+        code, out = self.ab("profile", "promote", "p1/*")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").stdout.split(),
+                         ["skills/*/SKILL.md"])
+        self.assertIn("?? skills/mine/", self.git("status", "--porcelain").stdout)
+
+    def test_a_single_file_is_promoted(self):
+        inbox = self.settings.inbox_dir("p1", "claude")
+        os.makedirs(inbox, exist_ok=True)
+        with open(os.path.join(inbox, "note.md"), "w") as f:
+            f.write("a rule\n")
+        code, out = self.ab("profile", "promote", "p1/note.md", "--as", "rules/note.md")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(read_file(os.path.join(self.settings.profile_src("claude"), "rules", "note.md")),
+                         "a rule\n")
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD").stdout.split(), ["rules/note.md"])
+
+    def test_a_single_file_swapped_for_a_link_is_not_published(self):
+        from agentbox import cli_profile
+        secret = self.write("outside/secret", "TOPSECRET\n")
+        inbox = self.settings.inbox_dir("p1", "claude")
+        os.makedirs(inbox, exist_ok=True)
+        note = os.path.join(inbox, "note.md")
+        with open(note, "w") as f:
+            f.write("a rule\n")
+        real, calls = cli_profile._link_in, []
+
+        def link_in(path):
+            calls.append(path)
+            if len(calls) == 1:
+                os.unlink(note)
+                os.symlink(secret, note)
+                return None
+            return real(path)
+        with mock.patch.object(cli_profile, "_link_in", side_effect=link_in):
+            code, out = self.ab("profile", "promote", "p1/note.md", "--as", "rules/note.md")
+        self.assertEqual(code, 2, out)
+        self.assertFalse(os.path.lexists(os.path.join(self.settings.profile_src("claude"), "rules", "note.md")))
+        self.assertNotIn("TOPSECRET", self.git("log", "-p").stdout)
+
+    def test_content_id_changes_with_a_retargeted_directory_link(self):
+        d = self.mkdir("item")
+        os.symlink(self.mkdir("a"), os.path.join(d, "sub"))
+        one = profile.content_id(d)
+        os.unlink(os.path.join(d, "sub"))
+        os.symlink(self.mkdir("b"), os.path.join(d, "sub"))
+        self.assertNotEqual(one, profile.content_id(d))

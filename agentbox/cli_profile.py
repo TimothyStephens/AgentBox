@@ -12,12 +12,15 @@ from .podman import Podman
 # --- the host-owned profile and the inbox ------------------------------------------------------------
 
 def _link_in(path):
-    """The first symlink (or other non-regular entry) in an inbox item, the item itself included, or None.
+    """The first symlink, other non-regular entry or `.git` (directory or file) in an inbox item, the item
+    itself included, or None.
 
     An inbox item is agent-written. A copy into the profile follows links, and the profile is loaded by every
-    session of every project, so a planted `key -> ~/.ssh/id_ed25519` would be published by `promote`.
-    Walked without following links, as profile._walk does for the profile itself."""
-    if os.path.islink(path):
+    session of every project, so a planted `key -> ~/.ssh/id_ed25519` would be published by `promote`. A
+    `.git` would be committed as an embedded repository whose config (`core.fsmonitor`) the host's own git
+    then runs on every `git status` of the profile. Walked without following links, as profile._walk does for
+    the profile itself."""
+    if os.path.basename(path) == ".git" or os.path.islink(path):
         return path
     if os.path.isfile(path):
         return None
@@ -26,9 +29,18 @@ def _link_in(path):
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for n in sorted(dirnames) + sorted(filenames):
             full = os.path.join(dirpath, n)
-            if os.path.islink(full) or not (os.path.isdir(full) or os.path.isfile(full)):
+            if n == ".git" or os.path.islink(full) or not (os.path.isdir(full) or os.path.isfile(full)):
                 return full
     return None
+
+
+def _refused(path):
+    """The AgentboxError for what `_link_in` found (returned, not raised)."""
+    from . import profile
+    if os.path.basename(path) == ".git":
+        return AgentboxError(f"{path} is a git repository inside the item; refusing to promote it (it would be "
+                             "committed as an embedded repository, and its config would run on the host)")
+    return profile._link_refused(path)
 
 
 def _inbox_rows(s, agent):
@@ -37,14 +49,16 @@ def _inbox_rows(s, agent):
     reg = registry.load(s.registry_path)
     rows = []
     for project, inbox in profile.all_inboxes(s, agent):
+        ledger = profile._read_ledger(inbox)
         for name in profile.items(inbox):
-            doc = profile.read_sidecar(inbox, name)
+            content = profile.content_id(os.path.join(inbox, name))
+            doc = profile.read_sidecar(inbox, name, ledger=ledger, content=content)
             rows.append({"project": project, "name": name, "path": os.path.join(inbox, name),
                          "registered": project in reg, "reviewed": bool(doc.get("reviewed")),
                          "added": doc.get("added", ""), "egress": doc.get("egress", ""),
                          "preset": doc.get("preset", ""), "session": doc.get("session", ""),
                          "unverified": bool(doc.get("unverified")),
-                         "content": profile.content_id(os.path.join(inbox, name)),
+                         "content": content,
                          "link": _link_in(os.path.join(inbox, name))})
     return sorted(rows, key=lambda r: (r["added"], r["project"], r["name"]), reverse=True)
 
@@ -65,7 +79,7 @@ def cmd_profile_harvest(s, a):
     deserves a closer read before it becomes something every later session loads."""
     from . import profile
     agents = [a.agent] if a.agent else list(adapters.NAMES)
-    total = 0
+    total, deployed = 0, False
     for agent in agents:
         rows = [r for r in _inbox_rows(s, agent) if a.all or not r["reviewed"]]
         src = s.profile_src(agent)
@@ -75,6 +89,7 @@ def cmd_profile_harvest(s, a):
             print("  inbox: nothing unreviewed\n")
             continue
         total += len(rows)
+        deployed = deployed or bool(_origin(src))
         groups = {}
         for r in rows:
             groups.setdefault((r["name"], r["content"]), []).append(r)
@@ -95,7 +110,7 @@ def cmd_profile_harvest(s, a):
             if any(r["reviewed"] for r in same):
                 flags.append("reviewed")
             if any(r["link"] for r in same):
-                flags.append("HOLDS A SYMLINK or special file (promote refuses it): "
+                flags.append("HOLDS A SYMLINK, special file or .git (promote refuses it): "
                              + next(r["link"] for r in same if r["link"]))
             if any(r["unverified"] for r in same):
                 flags.append("provenance from the item's own sidecar, which a session can write")
@@ -109,7 +124,9 @@ def cmd_profile_harvest(s, a):
         print()
     if total:
         print("Nothing above is loaded by any session. `promote` copies an item into the profile and commits "
-              "it; `dismiss` marks it reviewed and leaves it where it is.")
+              "it" + (" (into a deployed profile, one with an origin, it copies nothing and prints the steps to "
+                      "add it in the profile repository instead)" if deployed else "")
+              + "; `dismiss` marks it reviewed and leaves it where it is.")
     return 0
 
 
@@ -160,7 +177,7 @@ def cmd_profile_promote(s, a):
     if dest.startswith("/") or ".." in dest.split("/"):
         raise AgentboxError(f"--as {dest!r} must be a relative path inside the profile")
     if row["link"]:                   # refused before anything is copied
-        raise profile._link_refused(row["link"])
+        raise _refused(row["link"])
     dst = os.path.join(prof, dest)
     origin = _origin(prof)
     if origin:
@@ -198,16 +215,18 @@ def cmd_profile_promote(s, a):
         # check above, and following a link planted meanwhile would publish its target.
         if os.path.isdir(src) and not os.path.islink(src):
             shutil.copytree(src, dst, symlinks=True,
-                            ignore=shutil.ignore_patterns("*" + profile.SIDECAR))
+                            ignore=shutil.ignore_patterns("*" + profile.SIDECAR, ".git"))
         else:
             shutil.copyfile(src, dst, follow_symlinks=False)
         link = _link_in(dst)
         if link:
-            raise profile._link_refused(link)
+            raise _refused(link)
         # Only the promoted path, so nothing else uncommitted in the profile goes in under this item's provenance.
-        profile._git(prof, "add", "--", dest)
+        # Literal, so a `*` or `?` in an agent-chosen name matches only itself.
+        spec = ":(literal)" + dest
+        profile._git(prof, "add", "--", spec)
         profile._git(prof, "-c", "user.name=agentbox", "-c", "user.email=agentbox@localhost",
-                     "commit", "-qm", msg, "--", dest)
+                     "commit", "-qm", msg, "--", spec)
     except BaseException:
         # An uncommitted copy would be loaded by every session with no history behind it (the profile reads
         # as dirty). Take it back out, and unstage it, so the profile is as it was.
@@ -215,7 +234,7 @@ def cmd_profile_promote(s, a):
             shutil.rmtree(dst, ignore_errors=True)
         elif os.path.lexists(dst):
             os.unlink(dst)
-        profile._git(prof, "reset", "-q", "--", dest, check=False)
+        profile._git(prof, "reset", "-q", "--", ":(literal)" + dest, check=False)
         raise
     doc.update({"reviewed": True, "promoted_to": dest, "promoted_commit": profile.commit_id(prof)})
     profile.write_sidecar(s.inbox_dir(row["project"], a.agent), row["name"], doc)

@@ -774,13 +774,17 @@ session notes tell the agent which of the two kinds of inbox it has. At teardown
 persistent inbox gets a provenance record
 (project, session, timestamp, preset, egress mode, agent) and the count is printed. The record that counts is
 the host's ledger, `<data>/projects/<project>/inbox-<agent>.json`, which no session mounts; the sidecar beside
-the item is a copy for people, and an item with only a sidecar is shown as unverified. A review (`promote`,
+the item is a copy for people, and an item with only a sidecar is shown as unverified: only its provenance keys
+are read, and only from a regular file, and a review of such an item keeps it marked unverified in the ledger
+(9 Dec 2026). A damaged ledger is never overwritten; writes to it are serialised by a lock. A review (`promote`,
 `dismiss`) records the item's content id, and an item whose content has changed since is unreviewed again (30 Nov
 2026). `ab profile harvest`
 lists unreviewed items across all projects, registered or not, marks those from an open-egress session,
 groups near-duplicates, and `promote`/`dismiss` act on one. When the live profile is a deployed clone (it has an
 `origin`), `promote` commits nothing and prints the steps for the profile repository instead (copy, commit,
-push, `./build.sh deploy`); otherwise it commits the promoted path and nothing else. An item harvested from OMP's `managed-skills`
+push, `./build.sh deploy`); otherwise it commits the promoted path and nothing else. An item holding a
+symlink, a special file or a `.git` is refused, and the profile's git runs with `core.fsmonitor` off, so no
+repository config a session wrote runs on the host (9 Dec 2026). An item harvested from OMP's `managed-skills`
 is named `learned-<name>` and carries the same provenance as anything else. Claude's `#` memory shortcut still works for the
 *project's* CLAUDE.md (in the grant, and reported by the end-of-session scan); aimed at the user-level one it
 fails, and the session notes say so and point at the inbox.
