@@ -126,6 +126,43 @@ class ClaudeStateShapes(SettingsCase):
         with open(os.path.join(self.state, "settings.json")) as f:
             self.assertEqual(json.load(f), {"a": 1})
 
+    def test_a_read_only_tree_at_settings_json_is_replaced(self):
+        """A 0555 folder holding a file cannot be removed by a plain rmtree."""
+        path = os.path.join(self.state, "settings.json")
+        os.makedirs(os.path.join(path, "ro"))
+        with open(os.path.join(path, "ro", "f"), "w") as f:
+            f.write("x")
+        os.chmod(os.path.join(path, "ro"), 0o555)
+        claude._merge_settings(path, {"skipDangerousModePermissionPrompt": True})
+        with open(path) as f:
+            self.assertIs(json.load(f)["skipDangerousModePermissionPrompt"], True)
+
+    def test_a_read_only_tree_at_settings_json_is_replaced_by_the_profile_copy(self):
+        src = self.settings.profile_src("claude")
+        self.write(os.path.join(src, "settings.json"), '{"a": 1}')
+        ro = os.path.join(self.state, "settings.json", "ro")
+        os.makedirs(ro)
+        with open(os.path.join(ro, "f"), "w") as f:
+            f.write("x")
+        os.chmod(ro, 0o555)
+        claude.ADAPTER.seed_state(self.settings, self.state, NOTES)
+        with open(os.path.join(self.state, "settings.json")) as f:
+            self.assertEqual(json.load(f), {"a": 1})
+
+    def test_a_claude_json_that_is_not_utf8_is_treated_as_empty(self):
+        path = os.path.join(self.state, ".claude.json")
+        with open(path, "wb") as f:
+            f.write(b"\xff\xfe{}")
+        claude._mark_onboarded(path, "/x", trusted=True)
+        with open(path) as f:
+            self.assertIs(json.load(f)["projects"]["/x"]["hasTrustDialogAccepted"], True)
+
+    def test_a_state_claude_md_that_is_not_utf8_is_not_a_copy_of_the_profile(self):
+        path = os.path.join(self.state, "CLAUDE.md")
+        with open(path, "wb") as f:
+            f.write(b"\xff\xfe")
+        self.assertFalse(claude.ADAPTER.redundant_state_copy(self.settings, "CLAUDE.md", path))
+
 
 class ClaudeSandboxBlock(SettingsCase):
     """In the generated CLAUDE.md, built fresh each session from the profile's, the sandbox block appears

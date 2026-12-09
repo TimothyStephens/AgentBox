@@ -27,10 +27,9 @@ import copy
 import json
 import os
 import re
-import shutil
 
 from ..errors import AgentboxError
-from ..fsutil import write_private
+from ..fsutil import rmtree, write_private
 from . import Adapter, SessionSetup
 
 MANAGED_DIR = "/etc/claude-code"
@@ -47,13 +46,14 @@ _NOTES_BLOCK = re.compile(re.escape(NOTES_BEGIN) + r".*?" + re.escape(NOTES_END)
 
 
 def _drop_non_regular(path):
-    """STATE paths only, never the host profile: remove a symlink, directory (rmtree, which follows no links)
-    or other non-regular entry a previous session left at `path`, so a later read or write neither follows it
-    to a host file nor fails on it. A regular file is kept: it is the agent's own state. Runs before the
-    agent container starts, so nothing races it."""
+    """STATE paths only, never the host profile: remove a symlink, directory (fsutil.rmtree, which follows no
+    links and clears read-only folders) or other non-regular entry a previous session left at `path`, so a
+    later read or write neither follows it to a host file nor fails on it. A regular file is kept: it is the
+    agent's own state. Runs when no agent container is running (before start, or at teardown), so nothing
+    races it."""
     if os.path.islink(path) or (os.path.lexists(path) and not os.path.isfile(path)):
         if os.path.isdir(path) and not os.path.islink(path):
-            shutil.rmtree(path)
+            rmtree(path)
         else:
             os.unlink(path)
 
@@ -78,11 +78,11 @@ def _read_profile_text(path):
 
 
 def _read_json(path):
-    """A STATE file's parsed JSON (via `_read_text`), or {} when it is missing, empty or not JSON."""
-    text = _read_text(path)
+    """A STATE file's parsed JSON (via `_read_text`), or {} when it is missing, empty, not UTF-8 or not JSON."""
     try:
+        text = _read_text(path)
         return json.loads(text) if text else {}
-    except ValueError:
+    except ValueError:                           # UnicodeDecodeError included
         return {}
 
 
@@ -161,15 +161,19 @@ class ClaudeAdapter(Adapter):
         else, including an empty profile CLAUDE.md against a non-empty state one, goes to the inbox."""
         if name != "CLAUDE.md":
             return False
-        own = _NOTES_BLOCK.sub("", _read_text(path)).strip()
+        try:
+            own = _NOTES_BLOCK.sub("", _read_text(path)).strip()
+        except UnicodeDecodeError:
+            return False                         # not text, so not a copy of the profile's
         seed = _read_profile_text(os.path.join(settings.profile_src(self.name), "CLAUDE.md")).strip()
         return own == seed
 
     def session_instructions(self, settings, sandbox_notes, profile_on=True):
         """The CLAUDE.md the session gets: the sandbox description first, then the profile's own CLAUDE.md.
 
-        The notes lead so the agent reads its environment first (docs/PERSONALIZATION.md §4); the markers only
-        say the text is regenerated. With the profile off the notes block is the whole file."""
+        The notes lead so the agent reads its environment first (docs/PERSONALIZATION.md §4); the markers let a
+        stale block copied into the profile's CLAUDE.md be stripped rather than stacked. With the profile off
+        the notes block is the whole file."""
         block = f"{NOTES_BEGIN}\n{sandbox_notes.rstrip()}\n{NOTES_END}\n"
         if not profile_on:
             return block
@@ -195,7 +199,8 @@ class ClaudeAdapter(Adapter):
             _merge_settings(os.path.join(sess.state_dir, "settings.json"), {"skipDangerousModePermissionPrompt": True})
         setup = SessionSetup()
         # Plugins follow the profile and are off in lockdown: a plugin can carry hooks and MCP servers.
-        # See docs/decisions.md, "2026-10-15 · Lockdown OMP keeps `--no-extensions` (plugins off in lockdown)".
+        # See docs/decisions.md, "9 November 2026 -- Claude Code plugins: the profile declares, `ab profile
+        # install claude` pins, the session declares in settings".
         on = not sess.profile_off[0] and approvals_off
         mounts, keys = plugin_setup(sess.settings, sess.warn, sess.image_labels(), plugins=on)
         if mounts:
@@ -286,8 +291,9 @@ def _merge_settings(path, defaults):
 
 def mcp_merge(path, name, server):
     """Put one server into `mcpServers` of the user-scope config (`.claude.json` in CLAUDE_CONFIG_DIR, which
-    is the per-project state dir); the rest of the file is kept. Why not `claude --mcp-config`: see
-    docs/decisions.md, "2026-11-10 · Toulmin integration (gate B) and clone mode, on branch toulmin-gate-b"."""
+    is the per-project state dir); the rest of the file is kept. The file, not `claude --mcp-config`: it is
+    what the design names and needs nothing added to the agent's argv. See docs/decisions.md, "2026-11-10 ·
+    Toulmin integration (gate B) and clone mode, on branch toulmin-gate-b"."""
     doc = _read_json(path)
     if not isinstance(doc, dict):
         doc = {}
