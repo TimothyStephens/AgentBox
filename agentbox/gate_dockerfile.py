@@ -66,9 +66,10 @@ def _value(raw, scope):
         return _UNKNOWN
 
 
-def _env_pairs(rest):
-    """[(name, raw value)] an ENV instruction sets: `ENV a=b c=d`, or the old `ENV name value...`."""
-    words = instruction_words(rest)
+def _env_pairs(rest, escape="\\"):
+    """[(name, raw value)] an ENV instruction sets: `ENV a=b c=d`, or the old `ENV name value...`. Words are split
+    with the file's escape character, as the builders split them."""
+    words = instruction_words(rest, escape)
     if not words:
         return []
     if "=" not in words[0]:
@@ -151,13 +152,22 @@ def dockerfile_images(text, buildargs=None):
     user = {k: v for k, v in (buildargs or {}).items()}
     glob = {k: user.get(k, _UNKNOWN) for k in _PLATFORM_ARGS}
     glob.update({k: user[k] for k in _PROXY_ARGS if k in user})
+    # One ARG or ENV line with several assignments: buildkit applies ARG words in order, imagebuilder (buildah)
+    # expands every word against the state before the line; both builders expand ENV that way. So the global
+    # ARGs are kept under both models too. buildah also takes a client build arg for FROM when any line of the
+    # file declares that name with a bare `ARG NAME` (imagebuilder's GlobalAllowedArgs).
+    globs = [glob, dict(glob)]                  # global ARGs: buildkit, buildah
+    bare = {tok for line in logical if (_WS.split(line, 1) + [""])[0].upper() == "ARG"
+            for tok in _WS.split((_WS.split(line, 1) + [""])[1]) if tok and "=" not in tok}
+    bare_user = {k: user[k] for k in bare if k in user}
     stages, out, in_stage = set(), [], False
     models = [({}, {}), ({}, {})]               # (args, env) of the current stage: buildkit, buildah
     arg_lines = []                              # the current stage's ARG tokens, inherited ones first (buildah)
     saved = {}                                  # stage name -> (its models, its ARG tokens), for a FROM <stage>
 
-    def declare(args, env, tok, expand=True):
-        """Apply one stage ARG token to one model's args."""
+    def declare(args, env, tok, g, expand=True, scope=None):
+        """Apply one stage ARG token to one model's args; `g` is that model's global ARGs and `scope`, when
+        given, the state the value is expanded in (buildah: the state before the line)."""
         k, eq, v = tok.partition("=")
         v = v.strip("\"'")
         if k in user:
@@ -166,9 +176,9 @@ def dockerfile_images(text, buildargs=None):
             args[k] = _UNKNOWN
         elif eq:
             # a replayed line is not expanded again (imagebuilder passes the text to its arg dispatcher)
-            args[k] = _value(v, {**args, **env}) if expand else v
-        elif glob.get(k) is not None:
-            args[k] = glob[k]
+            args[k] = _value(v, scope if scope is not None else stage_scope(args, env)) if expand else v
+        elif g.get(k) is not None:
+            args[k] = g[k]
         else:
             args.setdefault(k, None)
 
@@ -189,40 +199,49 @@ def dockerfile_images(text, buildargs=None):
         instr, rest = (_WS.split(line, 1) + [""])[:2]
         instr = instr.upper()
         if instr == "ARG":
-            for tok in _WS.split(rest):
-                if not tok:
-                    continue
-                k, eq, v = tok.partition("=")
-                v = v.strip("\"'")
-                if not in_stage:
-                    if k in user:
-                        glob[k] = user[k]
-                    elif eq:
-                        glob[k] = _value(v, glob)
-                    else:
-                        glob.setdefault(k, None)
-                    continue
+            toks = [t for t in _WS.split(rest) if t]
+            if not in_stage:
+                before = dict(globs[1])
+                for tok in toks:
+                    k, eq, v = tok.partition("=")
+                    v = v.strip("\"'")
+                    for g, scope in ((globs[0], globs[0]), (globs[1], before)):
+                        if k in user:
+                            g[k] = user[k]
+                        elif eq:
+                            g[k] = _value(v, scope)
+                        else:
+                            g.setdefault(k, None)
+                continue
+            before = stage_scope(*models[1])
+            for tok in toks:
                 arg_lines.append(tok)
-                for args, env in models:
-                    declare(args, env, tok)
+                declare(*models[0], tok, globs[0])
+                declare(*models[1], tok, globs[1], scope=before)
         elif instr == "ENV" and in_stage:
-            for k, v in _env_pairs(rest):
-                for args, env in models:
-                    env[k] = _value(v, stage_scope(args, env))
+            pairs = _env_pairs(rest, escape)
+            for args, env in models:
+                scope = stage_scope(args, env)
+                env.update({k: _value(v, scope) for k, v in pairs})
         elif instr == "FROM":
             toks = [t for t in _WS.split(rest) if t and not t.startswith("--")]
             if not toks:
                 raise Deny("build: a FROM without an image")
-            ref = _subst(toks[0], glob)
+            refs = []
+            for r in (_subst(toks[0], globs[0]), _subst(toks[0], {**bare_user, **globs[1]})):
+                if r not in refs:
+                    refs.append(r)
+            ref = refs[0]
             parent = saved.get(ref.lower())
-            if ref.lower() != "scratch" and ref.lower() not in stages:
-                out.append(("FROM", ref))
+            for r in refs:
+                if r.lower() != "scratch" and r.lower() not in stages:
+                    out.append(("FROM", r))
             # the base stage's ENV carries over in both builders; buildah also replays its ARG lines
             arg_lines = list(parent[1]) if parent else []
             models = [({}, dict(parent[0][0][1]) if parent else {}),
                       ({}, dict(parent[0][1][1]) if parent else {})]
             for tok in arg_lines:
-                declare(*models[1], tok, expand=False)
+                declare(*models[1], tok, globs[1], expand=False)
             in_stage = True
             if len(toks) >= 3 and toks[1].lower() == "as":
                 stages.add(toks[2].lower())

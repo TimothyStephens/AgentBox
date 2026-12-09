@@ -4312,3 +4312,17 @@ tree's `package.json` (`{"name": "omp-plugins", "private": true, "trustedDepende
 install keeps both is not checked here (no bun or OMP in a session): `ab profile install omp` on the host, then
 `omp plugin list` in a session, is the check, and `cat ~/.config/agentbox/omp/plugins/package.json` after it should
 still show `trustedDependencies: []` (if OMP rewrites the file without it, the setting is lost silently).
+
+## 9 Dec 2026: the gate reads one ENV or ARG line as one step, and buildah's FROM build args
+
+- **What:** in `gate_dockerfile.dockerfile_images`, all values of one `ENV` line are expanded against the state
+  before the line (both builders); for `ARG` lines with several assignments, buildkit's reading applies them in
+  order and buildah's expands every word against the state before the line, globals included, and an image
+  either reading names is checked. ENV words are split with the file's `# escape=` character; a stage ARG's
+  default sees the proxy build args (as ENV values and references already did); and for `FROM`, buildah's
+  reading takes a client build arg once any line of the file declares that name with a bare `ARG NAME`
+  (imagebuilder's GlobalAllowedArgs; a name no line declares still does not count).
+- **Why:** the 9 Dec review found five Containerfiles the gate refused at 701065e and approved after the 22-30 Nov
+  scoping work, each by checking `alpine` while the builder used `localhost/foreign` (another project's image).
+  Builder semantics are from the Dockerfile reference and imagebuilder v1.2.19 as read before, not re-run here;
+  tests/unit/test_gate_dockerfile_scoping.py pins each case.
