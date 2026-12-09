@@ -49,7 +49,7 @@ RUN_LATER_NAMES = {"Makefile", "makefile", "GNUmakefile", "package.json", "pypro
                    "CLAUDE.md", "AGENTS.md", ".mcp.json", "mcp.json"}
 RUN_LATER_PATHS = (".vscode/tasks.json", ".vscode/launch.json", ".vscode/settings.json")
 # A repo's agent directories, whole: anything added under one is read by the next session and by the user's
-# own agent outside agentbox, and outside lockdown they are writable.
+# own agent outside agentbox, and no preset makes them read-only as a whole.
 RUN_LATER_DIRS = (".github/workflows/", ".github/skills/", ".claude/", ".omp/", ".agents/", ".codex/",
                   ".opencode/")
 SKIP_DIRS = {".git", "node_modules", "__pycache__"}
@@ -491,7 +491,7 @@ def report(state, grants, regex=None, skip=None, base_branch=None):
 
     `state` is `snapshot`'s result at session start; `regex` defaults to the host hook's pattern. `base_branch`
     is the branch the project says its work lands on: its new commits are named one by one. Never raises for
-    a git failure: it becomes a line in the report."""
+    a git failure or timeout: it becomes a line in the report."""
     lines, summary = [], []
     regex, source = (regex, "given") if regex else host_secret_regex()
     if not regex:
@@ -535,7 +535,10 @@ def report(state, grants, regex=None, skip=None, base_branch=None):
             section.append("files that run later, changed in the session's commits (any branch):")
             section += [f"  {f}" for f in committed]
             summary.append(f"{work}: files that run later changed in commits: {', '.join(committed)}")
-        mv, mv_summary = _movement(work, before, base_branch, regex)
+        try:
+            mv, mv_summary = _movement(work, before, base_branch, regex)
+        except (OSError, subprocess.SubprocessError) as e:          # a git timeout included
+            mv, mv_summary = [f"the ref movement could not be read: {e}"], [f"{work}: ref movement not read ({e})"]
         section += mv
         summary += mv_summary
         lines += section + [""]

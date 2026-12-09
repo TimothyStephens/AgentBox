@@ -342,6 +342,23 @@ class RefMovement(TempCase):
         self.assertTrue(any("main dropped 2 commit(s)" in s for s in summary), summary)
         self.assertIn("commits added this session: 0", text, "and it is not a new-commit report")
 
+    def test_a_git_timeout_is_a_report_line_not_a_lost_report(self):
+        """`report` never raises for a git failure: a timeout comparing a moved ref (or listing the base
+        branch) must not drop the whole end-of-session report, the file checks included."""
+        git(self.repo, "reset", "--hard", "-q", "HEAD~2")
+        self.write("proj/Makefile", "all:\n")
+        real = scan.git
+
+        def slow(work, *args, **kw):
+            if args[:2] == ("rev-list", "--count") or args[:1] == ("log",):
+                raise subprocess.TimeoutExpired(["git", *args], 1)
+            return real(work, *args, **kw)
+        with mock.patch.object(scan, "git", side_effect=slow):
+            summary, text = self.report(base_branch="main")
+        self.assertIn("timed out", text)
+        self.assertTrue(any("ref movement not read" in s for s in summary), summary)
+        self.assertIn("Makefile", text)
+
     def test_a_branch_moved_forward_is_in_the_report_but_not_the_summary(self):
         """Work looks like this. `commits added this session` already says it happened."""
         before = self.head()
