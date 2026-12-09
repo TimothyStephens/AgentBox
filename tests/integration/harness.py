@@ -65,6 +65,10 @@ def need_host(key):
     return HOST[key]
 
 
+# `ab` as `make install`'s launcher runs it: the checkout on PYTHONPATH, with -P -s (nothing from the cwd or the user
+# site-packages, and no note about it in every test's output).
+AB = (sys.executable, "-P", "-s", "-m", "agentbox")
+
 class Env:
     def __init__(self):
         arm_cleanup()
@@ -84,7 +88,8 @@ class Env:
         with open(tok, "w") as f:
             f.write(FAKE_TOKEN + "\n")
         os.chmod(tok, 0o600)
-        self.env = dict(os.environ, AB_CONFIG_DIR=self.cfg, AB_DATA_DIR=self.data, AB_RUN_DIR=self.run_dir)
+        self.env = dict(os.environ, AB_CONFIG_DIR=self.cfg, AB_DATA_DIR=self.data, AB_RUN_DIR=self.run_dir,
+                        PYTHONPATH=REPO)
 
     def ab(self, *args, timeout=900, check=False, input=None):
         """`ab <args>` with **stdin closed** unless a test passes `input`.
@@ -94,7 +99,7 @@ class Env:
         it had printed -- never a bare TimeoutExpired, and never a test that just stops."""
         kw = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
         try:
-            p = subprocess.run([sys.executable, "-m", "agentbox", *args], cwd=REPO, env=self.env,
+            p = subprocess.run([*AB, *args], cwd=REPO, env=self.env,
                                capture_output=True, text=True, timeout=timeout, **kw)
         except subprocess.TimeoutExpired as e:
             out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -107,7 +112,7 @@ class Env:
 
     def ab_bg(self, *args):
         """A background `ab` with pipes and no stdin. For the interactive path, use `ab_pty`."""
-        return subprocess.Popen([sys.executable, "-m", "agentbox", *args], cwd=REPO, env=self.env,
+        return subprocess.Popen([*AB, *args], cwd=REPO, env=self.env,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def ab_pty(self, *args):
@@ -123,7 +128,7 @@ class Env:
         itself: same signal, same handler, deterministic."""
         import pty
         master, slave = pty.openpty()
-        p = subprocess.Popen([sys.executable, "-m", "agentbox", *args], cwd=REPO, env=self.env,
+        p = subprocess.Popen([*AB, *args], cwd=REPO, env=self.env,
                              stdin=slave, stdout=slave, stderr=slave, text=True, start_new_session=True)
         os.close(slave)
         return p, master

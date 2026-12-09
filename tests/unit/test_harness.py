@@ -136,3 +136,17 @@ class TheIntegrationHarnessToo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HarnessRunsTheInstalledWay(unittest.TestCase):
+    """The integration harness starts `ab` as the installed launcher does (-P -s, the checkout on PYTHONPATH), so
+    its sessions see the same import rules and print no note about running without them."""
+
+    def test_the_command_and_environment(self):
+        import sys
+        from tests.integration import harness
+        self.assertEqual(harness.AB, (sys.executable, "-P", "-s", "-m", "agentbox"))
+        with open(harness.__file__) as f:
+            src = f.read()
+        self.assertNotIn('"-m", "agentbox", *args', src)
+        self.assertIn("PYTHONPATH=REPO", src)
