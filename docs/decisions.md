@@ -4326,3 +4326,85 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   scoping work, each by checking `alpine` while the builder used `localhost/foreign` (another project's image).
   Builder semantics are from the Dockerfile reference and imagebuilder v1.2.19 as read before, not re-run here;
   tests/unit/test_gate_dockerfile_scoping.py pins each case.
+
+## 9 Dec 2026: the inbox ledger is locked, and never overwritten when damaged
+
+- **What:** ledger writes take an flock on `inbox-<agent>.json.lock`; an unparsable ledger makes a write raise
+  instead of being replaced (a warning at teardown; at an OMP/Pi start it refuses the start with a repair message).
+- **Why:** the ledger is the host's only record of reviews, and dismiss and teardown could race on it.
+- **Rejected:** reading damage as an empty ledger (silently loses every record); keeping a backup copy (more state
+  for a rare case).
+
+## 9 Dec 2026: sidecar claims are six string keys, and stay unverified after review
+
+- **What:** only `project, agent, session, preset, egress, added` are read from a sidecar, and only from a regular
+  file; a ledger record made from claims keeps `unverified: true`, and teardown replaces it.
+- **Why:** a symlinked sidecar copied a host file into the inbox, and one review turned forged provenance into
+  "host-recorded" (9 Dec review).
+- **Rejected:** dropping sidecar claims entirely (harvest would lose useful hints).
+
+## 9 Dec 2026: promote refuses `.git`; the profile's git runs with core.fsmonitor off
+
+- **What:** an inbox item holding a `.git` directory or file is refused by promote; copies skip `.git`; every git
+  call on the profile passes `-c core.fsmonitor=false`.
+- **Why:** an embedded repository's config ran a session-chosen command on the host at every `git status`.
+- **Rejected:** stripping `.git` silently while copying (the user would not see what was dropped).
+
+## 9 Dec 2026: user image layers build from an empty context
+
+- **What:** `ab image build` passes the checked recipe through `-f` with an empty context directory.
+- **Why:** `RUN --mount=type=bind` read profile files the layer key does not cover, so an edited file left a stale
+  layer.
+- **Rejected:** adding the profile hash to the key (every skill edit would force a rebuild, against the 4 Nov
+  decision).
+
+## 9 Dec 2026: only git object sources pass the catalog check
+
+- **What:** an object `source` passes only as `github`, `url` or `git-subdir` with a 40-hex sha.
+- **Why:** an npm source ignores `sha`, so a decoy sha passed the pin check.
+- **Rejected:** refusing all object sources (the existing GitHub-sha form would break).
+
+## 9 Dec 2026: the resolved record holds installed packages only
+
+- **What:** npm `dev` entries, and optional (npm) or os/cpu-limited (Bun) entries absent from the tree, are left
+  out of `install.json`.
+- **Why:** dev-only bumps and other-platform builds were reported as changes.
+- **Rejected:** matching os/cpu against the container's platform (the architecture is not known on the host side).
+
+## 9 Dec 2026: Pi seed resource paths may not hold the agent dir
+
+- **What:** a seed `skills`/`prompts`/`themes` entry that is the agent dir, inside it, or an ancestor of it is
+  refused.
+- **Why:** Pi discovers skills recursively (agentbox-profile-pi reference/pi/skills.md), so `~/.pi` would load the
+  writable agent dir and the inbox.
+
+## 9 Dec 2026: the personal-layer keep window counts from supersession
+
+- **What:** `gc_user_layers` records when each layer is first seen superseded (`<data>/superseded-layers.json`)
+  and removes it `image_keep_days` after that; if the record cannot be written, nothing is removed.
+- **Why:** counting from the build deleted an old layer at the first sweep after a rebuild, breaking the
+  `podman tag` rollback window design.md promises.
+- **Rejected:** keeping build-time counting and changing the docs (gives up the rollback); estimating supersession
+  from image or Containerfile times (a guess; the Containerfile mtime cannot be trusted).
+
+## 9 Dec 2026: a mask path under a symlinked parent masks the real path in another grant
+
+- **What:** replaces the 22 Nov "skipped with a note" (#27c): the mask goes on the real path when it lies in a
+  session grant; nothing is created through the link; a target outside every grant is still skipped with a note.
+- **Why:** the skip made a working mask disappear, with advice ("mask the real path") a root-relative mask
+  cannot follow.
+- **Rejected:** allowing `..` or absolute mask entries.
+
+## 9 Dec 2026: `dev_images` reserved names stay a probe list
+
+- **What:** the pi, base and per-agent `-user:latest` images join RESERVED_IMAGES; the test loops over
+  `adapters.NAMES`.
+- **Rejected:** refusing any pattern that starts with `localhost/agentbox-` (closer to design.md's wording, but a
+  larger behaviour change than the fix needs). A pattern naming an exact user-layer tag key is still not caught.
+
+## 9 Dec 2026: the deploy review escapes what it prints
+
+- **What:** non-printable characters (except newline and tab in shown file text) and non-UTF-8 bytes print as
+  `\xNN`; the returned path list stays raw so paths round-trip into git.
+- **Why:** a committed file name could forge or erase lines in the review shown before a deploy.
+- **Rejected:** git's own C-quoting (broke key-file matching).

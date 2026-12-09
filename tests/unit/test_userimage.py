@@ -147,8 +147,8 @@ class Verifying(SettingsCase):
         self.assertEqual(bad, [f"rg present in {HARNESS} but not in this layer"])
 
     def test_a_tool_missing_from_BOTH_is_not_the_layers_fault(self):
-        """A tool the harness image lacks too (`rg` arrives with agentbox-base, not every harness image) is not
-        reported missing from the layer: a layer can only be asked not to have broken anything."""
+        """A tool the harness image lacks too is not reported missing from the layer: a layer can only be asked
+        not to have broken anything."""
         bad = self.run_verify(dict(BASE_DOC, Id="x"), check_out=check(BANNER, "rg"),
                               base_out=check(BANNER, "rg"))
         self.assertEqual(bad, [])

@@ -568,7 +568,7 @@ class OmpSession(OmpSessionBase):
         self.assertEqual(s.setup.project_covers, [])
 
     def test_the_notes_describe_the_installed_tree_not_the_old_omp_snapshot(self):
-        """The notes name no `repos`, `pylibs` or `versions`: those were host `~/.omp` paths, never mounted."""
+        """The notes name no `repos`, `pylibs` or `versions`: those were host `~/.omp` paths, mounted only until ~/.omp stopped being an input."""
         notes = omp._omp_notes({"providers": {}})
         self.assertIn("~/.config/agentbox/omp/plugins", notes)
         for gone in ("pylibs", "versions", "`repos`"):

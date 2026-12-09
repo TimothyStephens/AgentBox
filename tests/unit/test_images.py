@@ -387,8 +387,7 @@ class TheAgentLayers(unittest.TestCase):
     def test_each_builds_on_agentbox_base_and_nothing_else(self):
         """Not on an image built outside this repo, which would ship whatever CLI it happened to have.
 
-        Checked on the DIRECTIVES, not the file: both files explain in prose what they do not build on,
-        and matching the whole text would trip on those comments (the same trap as the ripgrep check)."""
+        Checked on the directives, not the whole text, so prose that names another base can never fail it."""
         for agent in self.AGENTS:
             with self.subTest(agent=agent):
                 lines = logical_lines(self.layer(agent))
