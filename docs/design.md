@@ -755,8 +755,9 @@ wants in every session without it entering agentbox's own images. Four things bo
   harness image gives a key nothing is tagged under: `ab session start` says `personal layer out of date:
   ab image build <agent>` and runs the plain harness image. A layer built on an older harness is never run.
   Adding a skill does not invalidate it — the profile hash is not part of the key — and since nothing else is
-  in the key, the recipe may not `COPY`/`ADD` from the build context (the profile), whose edits would never
-  reach the image (`COPY --from=`, heredocs and `ADD <url>` are fine; 30 Nov 2026). A `Containerfile` that
+  in the key, the build context is an empty directory (9 Dec 2026), and the recipe may not `COPY`/`ADD` from
+  it, so no profile file, whose edits would never reach the image, is read by the build (`COPY --from=`,
+  heredocs and `ADD <url>` are fine; 30 Nov 2026). The recipe built is the bytes that were checked and keyed. A `Containerfile` that
   has never been built says *that* instead, naming the file: "out of date" about an image that never
   existed is a wrong answer, not a terse one.
 - **`--no-profile` never selects it**, since a layer is profile content like a skill is.

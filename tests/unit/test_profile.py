@@ -965,11 +965,14 @@ class SnapshotAndContent30(SettingsCase):
         never be rebuilt when the copied file changes."""
         head = "ARG BASE\nFROM ${BASE}\n"
         for bad in ("COPY tools/x /usr/local/bin/x", "ADD local.tar /opt", "COPY --chown=1:1 a b",
-                    'COPY ["a", "/b"]'):
+                    'COPY ["a", "/b"]', "COPY <<EOF /etc/motd\nhi\nEOF\nCOPY a /b"):
             with self.subTest(bad=bad), self.assertRaises(AgentboxError):
                 profile.check_user_containerfile((head + bad + "\n").encode())
         for ok in ("COPY --from=docker.io/library/busybox:1.36 /bin/busybox /x",
-                   "ADD --checksum=sha256:00 https://example.org/x.tar /opt", "RUN true"):
+                   "ADD --checksum=sha256:00 https://example.org/x.tar /opt", "RUN true",
+                   "COPY <<EOF /etc/motd\nCopy files to /data before you start.\nEOF",
+                   "COPY <<-'EOT' /etc/a\nAdd this line\n\tEOT\nRUN true",
+                   "RUN <<EOF\nadd x y\nEOF"):
             with self.subTest(ok=ok):
                 profile.check_user_containerfile((head + ok + "\n").encode())
 

@@ -29,6 +29,7 @@ runs a layer built on an older harness.
 """
 import os
 import shlex
+import tempfile
 
 from . import adapters, profile
 from .errors import AgentboxError
@@ -185,10 +186,18 @@ def build(settings, podman, agent, *, force=False, run_check=True, out=print):
     out(f"ab: building {ref}\n    from {os.path.join(src, profile.CONTAINERFILE)}\n"
         f"    on  {adapter.image} ({harness_id[:12]})")
     # --pull=never: the base is the local harness image, and a layer must never reach for a registry one.
-    podman.run(["build", "--pull=never", "--build-arg", f"BASE={adapter.image}",
-                "--label", f"{USER_LAYER_LABEL}={agent}",
-                "--label", f"agentbox.harness-id={harness_id}",
-                "-t", candidate, src], capture=False, timeout=3600)
+    # The recipe built is the one checked and keyed, and the context is empty: the key covers only the harness
+    # and the recipe, so nothing else (a COPY, a RUN --mount=type=bind) may reach into the build.
+    with tempfile.TemporaryDirectory(prefix="ab-userimage-") as tmp:
+        recipe_file = os.path.join(tmp, profile.CONTAINERFILE)
+        with open(recipe_file, "wb") as f:
+            f.write(recipe)
+        context = os.path.join(tmp, "context")
+        os.mkdir(context, 0o700)
+        podman.run(["build", "--pull=never", "--build-arg", f"BASE={adapter.image}",
+                    "--label", f"{USER_LAYER_LABEL}={agent}",
+                    "--label", f"agentbox.harness-id={harness_id}",
+                    "-t", candidate, "-f", recipe_file, context], capture=False, timeout=3600)
     try:
         bad = verify(podman, adapter.image, candidate, adapter.command[0], pinned, run_check=run_check)
     except AgentboxError as e:

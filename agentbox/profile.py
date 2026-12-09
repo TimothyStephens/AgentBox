@@ -21,6 +21,7 @@ item's provenance in the message, and `git log` is the history of what the agent
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -499,8 +500,8 @@ def user_image_key(harness_id, recipe):
     """The tag a user layer built on THIS harness image from THIS recipe carries.
 
     Keyed on the harness image ID and the Containerfile, deliberately NOT on the profile hash: adding a
-    skill must not invalidate a built image, and a new harness image must. The build context adds nothing
-    (`check_user_containerfile` refuses a COPY/ADD from it). See docs/decisions.md, "4 November 2026 -- the
+    skill must not invalidate a built image, and a new harness image must. The build context adds nothing:
+    `ab image build` passes an empty one (and `check_user_containerfile` refuses a COPY/ADD from it). See docs/decisions.md, "4 November 2026 -- the
     personal image layer, and why it is keyed on the harness image ID"."""
     h = hashlib.sha256()
     h.update(harness_id.encode() + b"\0" + recipe)
@@ -512,10 +513,25 @@ def user_image_ref(agent, harness_id, recipe):
     return f"{USER_IMAGE_REPO.format(agent=agent)}:{user_image_key(harness_id, recipe)}"
 
 
+_HEREDOC = re.compile(r"<<(-?)([\"']?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
 def _directives(recipe):
-    """(KEYWORD, rest) for each Containerfile instruction, continuations joined and comments dropped."""
+    """(KEYWORD, rest) for each Containerfile instruction, continuations joined, comments and heredoc bodies
+    (`COPY <<EOF /dst` ... `EOF`) dropped."""
     out, buf = [], ""
-    for raw in recipe.decode("utf-8", errors="replace").splitlines():
+    lines = iter(recipe.decode("utf-8", errors="replace").splitlines())
+
+    def emit(text):
+        word, _, rest = text.strip().partition(" ")
+        out.append((word.upper(), rest.strip()))
+        # The body lines are file content, not instructions; skip to each heredoc's terminator in turn.
+        for dash, _q, term in _HEREDOC.findall(text):
+            for body in lines:
+                if (body.lstrip("\t") if dash else body) == term:
+                    break
+
+    for raw in lines:
         if raw.lstrip().startswith("#"):
             continue
         stripped = raw.rstrip()
@@ -524,12 +540,10 @@ def _directives(recipe):
             continue
         buf += stripped
         if buf.strip():
-            word, _, rest = buf.strip().partition(" ")
-            out.append((word.upper(), rest.strip()))
+            emit(buf)
         buf = ""
     if buf.strip():
-        word, _, rest = buf.strip().partition(" ")
-        out.append((word.upper(), rest.strip()))
+        emit(buf)
     return out
 
 

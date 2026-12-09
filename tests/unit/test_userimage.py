@@ -295,6 +295,18 @@ class Building(SettingsCase):
         self.assertNotIn(want + userimage.CANDIDATE_SUFFIX, self.tags(), "the candidate tag is removed")
         self.assertIn("built", said)
 
+    def test_the_build_context_is_empty_and_not_the_profile(self):
+        """The key covers the harness and the recipe only, so nothing in the profile may reach the build
+        (a RUN --mount=type=bind reads the context too)."""
+        self.write("config/claude/profile/requirements.txt", "x\n")
+        self.good_build(self.write_recipe())
+        self.build()
+        [argv] = [a for a in self.podman_calls() if "build" in a[:2]]
+        context, recipe = argv[-1], argv[argv.index("-f") + 1]
+        for path in (context, recipe):
+            self.assertFalse(path == self.src or path.startswith(self.src + "/"), path)
+        self.assertEqual(os.path.basename(recipe), "Containerfile")
+
     def test_a_rejected_build_is_discarded_and_nothing_is_tagged(self):
         recipe = self.write_recipe()
         want = self.good_build(recipe, check_out=check(BANNER, "git"))
