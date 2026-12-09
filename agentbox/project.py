@@ -124,9 +124,20 @@ def _check_read_only_root(name, root, data_rw, eff):
                             "(code = ro); use `--podman none` (or observe), or `--code rw`")
 
 
+def check_grant_set(name, root, data_ro, data_rw, eff):
+    """The rules over a project's resolved grants as a whole that a session load and a save both apply: no
+    comma or newline in a grant (a `--mount=` argument), and the read-only-root rules. Raises AgentboxError."""
+    for g in [root] + list(data_ro) + list(data_rw):
+        _no_commas(g, "grant")
+    if eff["code"][0] == "ro":
+        _check_read_only_root(name, root, data_rw, eff)
+
+
 def load_project(settings, name):
-    """The registered project `name`, validated exactly as `ab project set` validates before saving, with its
-    grants resolved and checked. Raises AgentboxError for an unknown name or anything invalid."""
+    """The registered project `name`, with its grants resolved and checked: every rule `ab project add` and
+    `set` apply to the stored entry before saving (grantcheck, the review and deploy-bind checks excepted:
+    those read the disk or the registry and run where an entry is saved, or at session start). Raises
+    AgentboxError for an unknown name or anything invalid."""
     reg = registry.load(settings.registry_path)
     if name not in reg:
         raise AgentboxError(f"no project named {name!r}; add it with `ab project add`")
@@ -136,12 +147,9 @@ def load_project(settings, name):
     root = paths.check_grant(p.get("root", ""), kind=f"project {name} root", **kw)
     data_ro = [paths.check_grant(d, kind="data_ro", **kw) for d in p.get("data_ro", [])]
     data_rw = [paths.check_grant(d, kind="data_rw", **kw) for d in p.get("data_rw", [])]
-    for g in [root] + data_ro + data_rw:
-        _no_commas(g, "grant")
+    check_grant_set(name, root, data_ro, data_rw, eff)
     # A hand-written overlap is caught here too, not only where it was registered.
     paths.check_overlaps(name, {"root": root, "data_ro": data_ro, "data_rw": data_rw}, reg)
-    if eff["code"][0] == "ro":
-        _check_read_only_root(name, root, data_rw, eff)
     data_env = _check(name, "data_env", p.get("data_env", "off"))
     data_bind = _check(name, "data_bind", p.get("data_bind", "off"))
     check_trust(name, root, eff, data_env=data_env, data_bind=data_bind, mount=p.get("mount", ""),
@@ -196,8 +204,9 @@ def trust_warnings(name, root, data_env, data_bind):
 
 
 def check_trust(name, root, eff, *, data_env="off", data_bind="off", mount="", toulmin=False, mask=()):
-    """Refuse a trusted opt-out (`data_env`, `data_bind`) where it cannot mean what it says: with a read-only
-    root or data, clone mode, or a mask over `./data`. Raises AgentboxError. (A ceiling preset is refused
+    """Refuse a trusted opt-out where it cannot mean what it says: either one (`data_env`, `data_bind`) in
+    clone mode; `data_bind` also with a read-only root (`code = ro`), a read-only-data preset (`data =
+    ro-only`) or a mask over `./data`. Raises AgentboxError. (A ceiling preset is refused
     earlier, by presets.effective.) Run where the entry is saved (add/set/init) and where a session loads it.
     See docs/decisions.md, "19 Nov 2026: the trusted opt-outs, `data_env` and `data_bind` (Tim)"."""
     on = [k for k, v in (("data_env", data_env), ("data_bind", data_bind)) if v == "on"]

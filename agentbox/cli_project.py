@@ -11,6 +11,7 @@ from .config import HOME
 from .errors import AgentboxError
 from . import paths
 from .paths import check_grant
+from .project import check_grant_set
 from .podman import Podman
 
 
@@ -273,8 +274,9 @@ def _check_trust(name, entry, eff):
 
 
 def _validate_and_save(s, reg, name, entry, a, presets_map):
-    """Validate a registry entry (preset exists, lockdown ceiling, grant overlap, build_memory, grantcheck,
-    history secrets) and save it. Shared by `ab project add` and `ab project set`."""
+    """Validate a registry entry (preset exists, lockdown ceiling, the grant-set rules load_project applies,
+    grant overlap, build_memory, grantcheck, history secrets) and save it. Shared by `ab project add` and
+    `ab project set`."""
     # The WHOLE entry, not just what this command touched, all before anything is written.
     entry.update(projectkeys.validate_entry(name, entry, settings=s))
     grant_kw = _grant_kw(s)
@@ -282,7 +284,9 @@ def _validate_and_save(s, reg, name, entry, a, presets_map):
     for key in ("data_ro", "data_rw"):
         if entry.get(key):
             entry[key] = [check_grant(d, kind=key, **grant_kw) for d in entry[key]]
-    _check_trust(name, entry, presets.effective(name, entry, presets_map))
+    eff = presets.effective(name, entry, presets_map)
+    check_grant_set(name, entry["root"], entry.get("data_ro", []), entry.get("data_rw", []), eff)
+    _check_trust(name, entry, eff)
     paths.check_overlaps(name, entry, reg)
     if entry.get("deploy_binds"):
         entry["deploy_binds"] = paths.check_deploy_binds(name, entry["deploy_binds"], entry, reg, **grant_kw)

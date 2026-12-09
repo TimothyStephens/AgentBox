@@ -88,6 +88,30 @@ class Validation(SettingsCase):
         self.assertIn("read-only", str(cm.exception))
 
 
+class SetRefusesWhatLoadRefuses(SettingsCase):
+    """`ab project set` must not save an entry every later load refuses: the read-only-root rules and the
+    comma check run where the entry is saved too."""
+
+    def test_code_ro_with_a_writable_grant_inside_the_root_is_refused_at_set(self):
+        root = self.project("p1", preset="build")
+        inner = os.path.join(root, "plans")
+        os.makedirs(inner)
+        code, out = self.ab("project", "set", "p1", "--data-rw", inner)
+        self.assertEqual(code, 0, out)
+        code, out = self.ab("project", "set", "p1", "--code", "ro")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("read-only", out)
+        session.load_project(self.settings, "p1")            # still loadable: nothing was saved
+
+    def test_a_grant_with_a_comma_is_refused_at_set(self):
+        self.project("p1", preset="build")
+        odd = self.mkdir("a,b")
+        code, out = self.ab("project", "set", "p1", "--data-ro", odd)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("commas", out)
+        session.load_project(self.settings, "p1")
+
+
 class TheSession(SettingsCase):
     def make(self, **extra):
         self.project("p1", preset="planner", **extra)
