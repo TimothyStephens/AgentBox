@@ -234,8 +234,10 @@ define build_agent_image
 endef
 
 # Variables, not inline: a line continuation inside $(call ...) is easy to get wrong. Every ARG an image declares
-# without a default is passed, and nothing else (tests/unit/test_images.py checks both: an unsupplied ARG is silently
-# empty, an unconsumed one a pin that is not applied). PODMAN_REMOTE_ARGS go to the base only.
+# without a default is passed, and every arg passed is one the image declares (tests/unit/test_images.py checks
+# both: an unsupplied ARG is silently empty, an unconsumed one a pin that is not applied). The version pins and
+# AB_HOME are passed although their ARGs have defaults: the Makefile's values are the ones that must reach the
+# image. PODMAN_REMOTE_ARGS go to the base only.
 OMP_BUILD_ARGS := --build-arg OMP_VERSION=$(OMP_VERSION) --build-arg BUN_VERSION=$(BUN_VERSION) \
 	--build-arg BUN_SHA256=$(BUN_SHA256) --build-arg AB_HOME=$(HOME)
 CLAUDE_BUILD_ARGS := --build-arg CLAUDE_VERSION=$(CLAUDE_VERSION)

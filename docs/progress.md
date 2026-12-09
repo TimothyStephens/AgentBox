@@ -2,7 +2,7 @@
 
 The builder's running state, updated in every commit, so a crashed session loses nothing. The spec is `docs/design.md`; deviations are in `docs/decisions.md`.
 
-**Updated:** 22 Nov 2026
+**Updated:** 30 Nov 2026
 
 ## Status (single source of truth — what this tool does and does not do)
 

@@ -27,14 +27,15 @@ def path_for(data_dir, project):
 
 
 def load(path):
-    """{image id: entry} from the record at `path`; {} when it is missing or unreadable. Bad IDs are dropped."""
+    """{image id: entry} from the record at `path`; {} when it is missing, unreadable (a directory, no
+    permission), not JSON or not the record's shape. Bad IDs are dropped."""
     try:
         with open(path) as f:
             doc = json.load(f)
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
         return {}
     images = doc.get("images") if isinstance(doc, dict) else None
-    return {k: v for k, v in (images or {}).items() if ID.match(k)}
+    return {k: v for k, v in images.items() if ID.match(k)} if isinstance(images, dict) else {}
 
 
 def ids(path):
