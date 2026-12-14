@@ -206,7 +206,8 @@ def add_verbs(sess, add, ex):
             "  `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,\n"
             "  ~/.local/share/agentbox/projects/<p>/clones/<session>/, made from the root's current commit:\n"
             "  git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.\n"
-            "before: the grants are scanned (a refusal: `ab project check <p>`) and the root is backed up.\n"
+            "before: the grants are scanned (a refusal: `ab project check <p>`) and the root is copied to\n"
+            "  ~/.local/share/agentbox/projects/<p>/backups/ (copy it back by hand to undo a session).\n"
             "after: the sandbox is removed and what changed is scanned (anything notable is printed; the\n"
             "  report is in ~/.local/share/agentbox/logs/).\n\n"
             + ex("ab session start claude web",
@@ -227,7 +228,8 @@ def add_verbs(sess, add, ex):
                    help="time limit for a non-interactive run (default 3600; ignored for interactive sessions)")
     x.set_defaults(fn=cmd_run)
 
-    x = add(sess, "attach", "open another terminal on a running session (detach it with ctrl-p ctrl-q)",
+    x = add(sess, "attach", "open another terminal on a running session (ctrl-p ctrl-q leaves this terminal "
+                            "only)",
             ex("ab session attach web", "ab session attach ab-claude-web-1   by session id"))
     x.add_argument("project", help="the project whose running session to attach to (one per project), or the "
                                    "session id itself")

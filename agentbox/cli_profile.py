@@ -342,8 +342,7 @@ def add_verbs(prof_p, add, ex):
                         "plainly a skill directory)")
     x.set_defaults(fn=cmd_profile_promote)
     x = add(prof_p, "install", "install the plugins the profile's plugins.toml names (after changing it)",
-            ex("ab profile install omp", "ab profile install claude", "ab profile install pi",
-               "ab profile install omp --dry-run", "ab profile install omp --resolve"))
+            ex("ab profile install omp", "ab profile install omp --resolve"))
     x.add_argument("agent", choices=adapters.NAMES,
                    help="whose plugins.toml to install (for pi: Pi packages, npm and git)")
     x.add_argument("--dry-run", action="store_true",

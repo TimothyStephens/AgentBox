@@ -580,15 +580,15 @@ def add_verbs(scr, add, ex):
     x.add_argument("--config", metavar="FILE", help=f"layout config (default: <config dir>/{CONFIG_NAME})")
     x.add_argument("--dry-run", action="store_true", help="print the tmux commands, run nothing")
     x = add(scr, "attach", "join a project's open workspace (from inside tmux: switch to it)",
-            ex("ab screen attach web"))
+            None)
     x.add_argument("project", help="the project whose workspace to join")
     x.add_argument("--dry-run", action="store_true", help="print the tmux command, run nothing")
     add(scr, "ls", "list open workspaces with their project and its live session")
     x = add(scr, "kill", "close a project's workspace; the sessions in it end",
-            ex("ab screen kill web"))
+            None)
     x.add_argument("project", help="the project whose workspace to end")
     x.add_argument("--dry-run", action="store_true", help="print the tmux command, run nothing")
     x = add(scr, "layouts", "list the layouts available, and which one auto would pick here",
-            ex("ab screen layouts"))
+            None)
     x.add_argument("--config", metavar="FILE", help=f"layout config (default: <config dir>/{CONFIG_NAME})")
     add(scr, "config", "print a commented starter config", ex(f"ab screen config > ~/.config/agentbox/{CONFIG_NAME}"))

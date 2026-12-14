@@ -41,6 +41,12 @@ def parser(settings=None):
     presets_map = presets.load_presets(settings.presets_dir) if settings else dict(presets.BUILTIN)
     preset_choices = presets.names_in_order(presets_map)
 
+    def quiet_help(parser_obj):
+        """`-h/--help` still works, but is not listed on every leaf screen (the top-level help shows it)."""
+        for act in parser_obj._actions:
+            if isinstance(act, argparse._HelpAction):
+                act.help = argparse.SUPPRESS
+
     def ex(*lines):
         """Format an examples epilog block."""
         return "examples:\n" + "\n".join("  " + line for line in lines)
@@ -48,7 +54,9 @@ def parser(settings=None):
     def add(subparsers, name, summary, epilog=None):
         """A subparser whose one-line help also serves as its description, with an examples epilog that
         keeps its own line breaks."""
-        return subparsers.add_parser(name, help=summary, description=summary, epilog=epilog, formatter_class=raw)
+        sp = subparsers.add_parser(name, help=summary, description=summary, epilog=epilog, formatter_class=raw)
+        quiet_help(sp)
+        return sp
 
     def demote(subparsers, names):
         """Advanced verbs (or nouns): they still parse, but leave the listed block of `--help` for an
@@ -153,10 +161,11 @@ def parser(settings=None):
 
     ks_noun = sub.add_parser(
         "keys", help="the Claude token and provider API keys", formatter_class=raw,
-        description="model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses "
-                    "a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a session gets the "
-                    "keys its model config names, as the environment variable AB_KEY_<PROVIDER> (upper case, "
-                    "`-` as `_`). New sessions pick up a change.",
+        description="model credentials, kept under ~/.config/agentbox/ (never in a grant).\n"
+                    "Claude Code uses a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a\n"
+                    "session gets the keys named in ~/.config/agentbox/omp/models.yml (both agents' model config),\n"
+                    "as the environment variable AB_KEY_<PROVIDER> (upper case, `-` as `_`). New sessions pick up\n"
+                    "a change.",
         epilog=ex("ab keys rotate claude", "ab keys set openai", "ab keys ls", "ab keys rm openai"))
     ks = ks_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_keys.add_verbs(ks, add, ex)

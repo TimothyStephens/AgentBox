@@ -150,7 +150,9 @@ class TheCli(SettingsCase):
         for flag in ("--data-env", "--data-bind"):
             self.assertIn(flag, flat)
         self.assertEqual(flat.count("only for an agent you trust: the agent can read/print/send these secrets; "
-                                    "masks are the safety net you are turning off"), 2, flat)
+                                    "masks are the safety net you are turning off"), 1, flat)
+        self.assertIn("only for an agent you trust: it can change or delete that data",
+                      flat[flat.index("--data-bind on|off"):], "--data-bind warns about the data it exposes")
         self.assertIn("*.pem", flat[flat.index("--data-env on|off"):])
 
 

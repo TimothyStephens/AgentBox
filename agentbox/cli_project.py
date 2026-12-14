@@ -839,6 +839,7 @@ _KEPT_HELP = ", ".join([*(f"`{p}`" for p in mounts.MASK_FILES if p not in mounts
 # The argparse help's form of project.TRUST_WARNING, worded as the user asked.
 _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these secrets; masks are the safety net "
                "you are turning off")
+_TRUST_DATA_HELP = "only for an agent you trust: it can change or delete that data"
 
 
 def _add_project_setting_args(x, *, preset_required, preset_default=None, preset_choices=None,
@@ -890,8 +891,8 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                           "masks and `.env.dev`; " + _KEPT_HELP + " stay masked. WARNING: " + _TRUST_HELP
                           + ". Default: off"))
     x.add_argument("--data-bind", choices=projectkeys.BY_NAME["data_bind"].values, metavar="on|off",
-                   help=h("`on`: the live data in `./data` is visible and writable, and not backed up. WARNING: "
-                          + _TRUST_HELP + ". Default: off"))
+                   help=h("`on`: the live data in `./data` is visible and writable, and not backed up (secret files "
+                          "in it stay masked). WARNING: " + _TRUST_DATA_HELP + ". Default: off"))
     x.add_argument("--mount", choices=projectkeys.MOUNT_MODES, metavar="MODE",
                    help=h("`checkout` (default): sessions edit your folder; `clone`: each session works in its "
                           "own clone, on branch agentbox/<session>"))
@@ -967,7 +968,7 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x.set_defaults(fn=cmd_init)
 
     x = add(proj, "add", "register an existing code folder",
-            "presets:\n" + presets.table(presets_map)
+            "presets (the root is writable unless noted):\n" + presets.table(presets_map)
             + "\n\nAny `ab project set` flag works here too (see `ab project set --help`).\n"
             "Then: ab session start claude <name>. Refused? `ab project check <name>` says why.\n\n"
             + ex("ab project add web ~/repos/web --preset build",
@@ -985,11 +986,11 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x.set_defaults(fn=cmd_project_add)
     add(proj, "ls", "list registered projects (name, preset, root)").set_defaults(fn=cmd_project_ls)
     x = add(proj, "show", "print every effective setting and whether it came from the preset or an override",
-            ex("ab project show web"))
-    x.add_argument("name", help="the registered project to inspect")
+            None)
+    x.add_argument("name", help="project")
     x.set_defaults(fn=cmd_project_show)
     x = add(proj, "set", "change a project's settings (not while its session runs)",
-            "presets:\n" + presets.table(presets_map) + "\n\n"
+            "presets: `ab project add --help`.\n\n"
             + ex("ab project set web --egress open",
                  "ab project set web --preset analysis-offline",
                  "ab project set web --unset egress --unset extra_domains"))
@@ -1001,7 +1002,8 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                               presets_map=presets_map)
     _add_project_unset_args(x)
     x.set_defaults(fn=cmd_project_set)
-    x = add(proj, "rm", "unregister projects (files, agent state and backups stay; see purge, clean)",
+    x = add(proj, "rm", "unregister projects, not while a session runs (files, state, inbox, backups and clones "
+                        "stay: purge and clean work after rm)",
             ex("ab project rm web", "ab project rm web old-thing"))
     x.add_argument("name", nargs="+", help="project names (a bad name removes none)")
     x.set_defaults(fn=cmd_project_rm)
@@ -1019,8 +1021,9 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
 
     x = add(proj, "check", "show why a start is refused: secrets or live data the grant scan finds",
             "To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:\n"
-            "`ab project accept-grant-exposure <p>`.\n\n" + ex("ab project check web"))
-    x.add_argument("name", help="the registered project to scan")
+            "`ab project accept-grant-exposure <p>`.\n"
+            "live data: a *.db, *.sqlite, *.duckdb, *.sql or *.dump over 1 MB, or data a compose file binds.")
+    x.add_argument("name", help="project")
     x.set_defaults(fn=cmd_project_check)
     x = add(proj, "clean", "delete the clones that clone-mode sessions left (fetch what you want from them first)",
             ex("ab project clean web", "ab project clean web --yes"))
@@ -1031,24 +1034,24 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                               "session",
             ex("ab project selftest claude web", "ab project selftest claude web --json"))
     x.add_argument("agent", choices=adapters.NAMES, help="agent to run the checks as")
-    x.add_argument("name", help="the registered project to test")
+    x.add_argument("name", help="project")
     x.add_argument("--json", action="store_true", help="print results as JSON instead of a table")
     x.set_defaults(fn=cmd_selftest)
 
     x = add(proj, "accept-grant-exposure",
             "last resort: let sessions start although a grant holds secrets or live data (for what the "
             "scan finds now)",
-            ex("ab project accept-grant-exposure web"))
-    x.add_argument("name", help="the registered project to record the acknowledgement for")
+            None)
+    x.add_argument("name", help="project")
     x.set_defaults(fn=cmd_project_accept_grant_exposure)
     x = add(proj, "accept-history-secrets",
             "let sessions start although secret file names are in git history (revoke those secrets first)",
-            ex("ab project accept-history-secrets web"))
-    x.add_argument("name", help="the registered project to record the acknowledgement for")
+            None)
+    x.add_argument("name", help="project")
     x.set_defaults(fn=cmd_project_accept_history_secrets)
     x = add(proj, "reset-state",
             "wipe a project's agent memory, settings and transcripts (asks; a copy goes to its backups)", ex("ab project reset-state web", "ab project reset-state web --yes"))
-    x.add_argument("name", help="the registered project whose agent state to wipe")
+    x.add_argument("name", help="project")
     x.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     x.set_defaults(fn=cmd_project_reset_state)
     x = add(proj, "purge", "delete a project's agent state, inbox and backups for good (lists them; --yes deletes)",

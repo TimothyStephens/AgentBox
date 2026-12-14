@@ -216,8 +216,8 @@ def add_command(sub, add, ex):
                  "ab deploy filelab --down                    stop it (data volumes stay)"))
     x.add_argument("project", help="the registered project to deploy")
     x.add_argument("--lan", metavar="ADDR:PORT",
-                   help="this host's LAN address and a host port the compose file publishes; stored, so later "
-                        "deploys omit it")
+                   help="this host's LAN address and a host port the compose file publishes; stored (as `ab "
+                        "project set --lan-addr ADDR --deploy-port PORT`), so later deploys omit it")
     x.add_argument("--commit", metavar="REF",
                    help="deploy this commit instead of HEAD (a redeploy or a rollback)")
     x.add_argument("--yes", action="store_true",
