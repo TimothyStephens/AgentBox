@@ -145,7 +145,7 @@ class TheCli(SettingsCase):
         self.assertIn("data_env", out)
 
     def test_the_help_of_both_flags_carries_the_warning(self):
-        code, out = self.ab("project", "add", "--help")
+        code, out = self.ab("project", "set", "--help")
         flat = " ".join(out.split())
         for flag in ("--data-env", "--data-bind"):
             self.assertIn(flag, flat)

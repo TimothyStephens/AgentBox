@@ -204,31 +204,29 @@ def _deploy(s, a, p, lan, host):
 
 def add_command(sub, add, ex):
     """The `ab deploy` subparser, built with the CLI's own `add` and `ex` helpers."""
-    x = add(sub, "deploy", "start a project's live stack from a reviewed commit (host only)",
-            ex("ab deploy filelab --check", "ab deploy filelab --lan 192.0.2.10:8095", "ab deploy filelab",
-               "ab deploy filelab --commit 3f2a9c1", "ab deploy filelab --down"))
-    x.add_argument("project", help="the registered project whose live stack to deploy")
+    x = add(sub, "deploy", "run a project's live stack from a git commit (on the host, not in a session)",
+            "Deploys the project's compose file at HEAD (commit your changes first) or --commit: it shows\n"
+            "what changed since the last deploy and asks first. The first deploy needs --lan. Running: podman ps --filter\n"
+            "label=agentbox.deploy=<project>. Settings (extra ports, binds, files): `ab project set --help`.\n\n"
+            + ex("ab deploy filelab --lan 192.0.2.10:8095     first deploy",
+                 "ab deploy filelab                           redeploy after new commits",
+                 "ab deploy filelab --check                   review and check only",
+                 "ab deploy filelab --commit 3f2a9c1          roll back",
+                 "ab deploy filelab --down                    stop it (data volumes stay)"))
+    x.add_argument("project", help="the registered project to deploy")
     x.add_argument("--lan", metavar="ADDR:PORT",
-                   help="the address of this host the stack publishes on, and a port it may publish; after a "
-                        "successful deploy the address is stored as lan_addr and the port added to deploy_ports, "
-                        "so later deploys may omit it. Only those ports, only on that address, are published")
+                   help="this host's LAN address to publish on, and a port; stored, so later deploys omit it")
     x.add_argument("--commit", metavar="REF",
-                   help="deploy this commit instead of HEAD (a redeploy or a rollback); the working tree "
-                        "need not be clean then, since nothing is taken from it but the real .env")
+                   help="deploy this commit instead of HEAD (a redeploy or a rollback)")
     x.add_argument("--yes", action="store_true",
-                   help="skip the prompt: only from a script (stdin not a terminal), and only to redeploy the "
-                        "commit deployed last")
+                   help="from a script only: skip the prompt to redeploy the last commit")
     x.add_argument("--adopt-volumes", action="store_true",
-                   help="take over, by name, the <compose_project>_* volumes a stack run by hand left (after "
-                        "you stopped it with `podman-compose down`), so their data carries over; asks first, "
-                        "then deploys nothing")
+                   help="take over the <compose_project>_* volumes of a stack you ran by hand (stopped), so their "
+                        "data carries over; asks first, deploys nothing")
     x.add_argument("--down", action="store_true",
-                   help="stop and remove the live stack's containers and networks (what `ab deploy` made, by "
-                        "label); its volumes stay unless --volumes. Asks first; --yes from a script")
+                   help="stop and remove the stack's containers and networks; volumes stay unless --volumes")
     x.add_argument("--volumes", action="store_true",
-                   help="with --down: also delete the stack's own volumes and their data (off by default; always "
-                        "asks on a terminal; adopted and external volumes are never deleted)")
+                   help="with --down: also delete the stack's own volumes and their data (asks first)")
     x.add_argument("--check", action="store_true",
-                   help="show the review and run every check (including the contract check, a no-network YAML parse in "
-                        "the base image), then stop: start no service or stack, record nothing")
+                   help="show the review and run every check, then stop (starts nothing)")
     x.set_defaults(fn=cmd_deploy)

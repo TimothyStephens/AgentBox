@@ -57,18 +57,16 @@ BUILTIN = {
 
 # One line each, for `--preset`'s --help and the unknown-preset error. Aliases say so.
 DESCRIPTIONS = {
-    "lockdown": "review-only: no network beyond the model API, no podman access, approvals on",
-    "build": "build, run and test the project's own pod/dev stack (packages egress)",
+    "lockdown": "review only: model API only, no podman, approvals on",
+    "build": "build, run and test the project's own dev stack (package registries)",
     "pods": "alias of build",
-    "build-open": "like build, with open web egress for fetching arbitrary sites",
-    "script": "scripts and data processing, no podman access (packages egress)",
+    "build-open": "like build, plus the open web",
+    "script": "scripts and data processing, no podman (package registries)",
     "python": "alias of script",
-    "research": "review, planning and open web research; no podman access; the project root is read-write "
-                "(see planner for a read-only one)",
-    "planner": "read and plan, never edit: the project root is read-only; write the plan to a data_rw grant "
-               "(packages egress, no podman access)",
-    "operate": "inspect a live stack (observe tier); data grants are read-only",
-    "analysis-offline": "sensitive data, no egress beyond the model API, no podman access, data read-only",
+    "research": "review, plan and research on the open web; no podman; root writable",
+    "planner": "read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman",
+    "operate": "inspect the deployed stack (observe tier); data read-only",
+    "analysis-offline": "sensitive data: model API only, no podman, data read-only",
 }
 
 
@@ -105,6 +103,19 @@ def describe(presets_map, sep="; "):
     """Every preset that actually exists, with its one-line description: `--preset`'s help, and the list an
     unknown preset name is answered with."""
     return sep.join(f"{n} — {DESCRIPTIONS.get(n, 'custom preset')}" for n in names_in_order(presets_map))
+
+
+def table(presets_map):
+    """Every preset that exists, one per line with its description, aliases folded onto their target: the
+    preset list in `ab project init/add/set --help`."""
+    aliases = {}
+    for alias, target in ALIASES.items():
+        if alias in presets_map:
+            aliases.setdefault(target, []).append(alias)
+    rows = [(n + (f" ({', '.join(aliases[n])})" if n in aliases else ""), DESCRIPTIONS.get(n, "your own preset"))
+            for n in names_in_order(presets_map) if n not in ALIASES]
+    width = max(len(n) for n, _ in rows)
+    return "\n".join(f"  {n:<{width}}  {d}" for n, d in rows)
 
 
 def materialize_open_egress(entry, presets):

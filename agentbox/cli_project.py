@@ -240,7 +240,7 @@ def _settle_history_secrets(name, entry, a, presets_map, before, found):
 def _settle_grant_exposure(s, name, entry, a, presets_map, before, exposure):
     """What an add/set does about a grant exposure: the stored acknowledgement is honoured, and an edit that
     grants nothing new is never blocked by one; otherwise a changed exposure needs
-    --i-understand-grant-exposure (else AgentboxError). This only decides whether the registry may be
+    --accept-grant-exposure (else AgentboxError). This only decides whether the registry may be
     edited: an unacknowledged exposure still refuses to RUN."""
     from . import grantcheck
     accepted = (before or {}).get("grant_exposure_accepted")
@@ -842,130 +842,84 @@ _TRUST_HELP = ("only for an agent you trust: the agent can read/print/send these
 
 
 def _add_project_setting_args(x, *, preset_required, preset_default=None, preset_choices=None,
-                              preset_note="", presets_map=None, show_reviews=True):
+                              preset_note="", presets_map=None, show_reviews=True, brief=False):
     """The override flags shared by `ab project init`, `ab project add` and `ab project set`: same flag spellings,
-    choices and help text everywhere, so they cannot drift (one shared definition instead of three)."""
-    catalog = presets_map if presets_map is not None else dict(presets.BUILTIN)
+    choices and help text everywhere, so they cannot drift (one shared definition instead of three). With
+    `brief`, only --preset and the data folders are listed; every flag still parses (`ab project set --help`
+    lists them all)."""
+    def h(text, keep=False):
+        return text if keep or not brief else argparse.SUPPRESS
     x.add_argument("--preset", required=preset_required, default=preset_default, choices=preset_choices,
-                   metavar="PRESET",
-                   help="security profile" + preset_note + ". One of: " + presets.describe(catalog)
-                        + ". A file in ~/.config/agentbox/presets/ adds one of your own (it inherits "
-                          "lockdown's values for every key it omits). `ab project show` prints what a "
-                          "preset resolves to, and where each value came from")
+                   metavar="PRESET", help="security preset" + preset_note + " (the list is below)")
     x.add_argument("--data-ro", action="append", default=[], metavar="DIR",
-                   help="an extra directory to mount read-only (repeatable); for input data that lives outside "
-                        "the code grant")
+                   help=h("also mount this folder read-only (input data outside the root; repeatable)", True))
     x.add_argument("--data-rw", action="append", default=[], metavar="DIR",
-                   help="an extra directory to mount read-write (repeatable); for output data outside the code "
-                        "grant")
+                   help=h("also mount this folder read-write (output data outside the root; repeatable)", True))
     x.add_argument("--egress", choices=presets.EGRESS, metavar="MODE",
-                   help="network egress: `locked` (model API only), `packages` (+ package registries), or "
-                        "`open` (+ any public host); the LAN and host are always refused. Overrides the "
-                        "preset (default: inherited from the preset)")
+                   help=h("network: `locked` (model API only), `packages` (+ package registries) or `open` (+ any "
+                          "public host); the LAN is always refused"))
     x.add_argument("--code", choices=projectkeys.BY_NAME["code"].values, metavar="ro|rw",
-                   help="the project root: `ro` mounts it read-only (write plans and notes to a --data-rw "
-                        "directory outside it), `rw` read-write. Overrides the preset (planner is ro, the "
-                        "others rw)")
+                   help=h("mount the root read-only or read-write"))
     x.add_argument("--extra-domain", action="append", default=[], metavar="DOMAIN",
-                   help="add a domain to the egress allowlist (repeatable)")
+                   help=h("allow one more domain through the network filter (repeatable)"))
     x.add_argument("--build-memory", metavar="SIZE",
-                   help="memory limit for each build in the dev tier (default: 2g, e.g. 4g)")
+                   help=h("memory limit for each build in the dev tier (default 2g)"))
     x.add_argument("--base-branch", metavar="BRANCH",
-                   help="the branch this project's work lands on (e.g. mags/integration). The "
-                        "end-of-session scan names that branch's new commits one by one instead of "
-                        "reporting a count. agentbox neither creates nor checks out the branch; when a "
-                        "tool like MAGS-CodeDev has its own base_branch setting, give the same name here")
+                   help=h("the branch work lands on: the end-of-session scan lists its new commits"))
     x.add_argument("--profile", choices=projectkeys.BY_NAME["profile"].values, metavar="on|off",
-                   help="whether this project's sessions load the host-owned profile (skills, sub-agents, "
-                        "commands, instructions, settings) and the agent's plugins (default: on). `off` also "
-                        "means the harness image rather than any user image layer; agentbox's own session "
-                        "notes still apply. `ab session start --no-profile` does the same for one run")
+                   help=h("load your profile, plugins and personal image in sessions (default: on)"))
     x.add_argument("--mask-skip", action="append", default=[], metavar="DIR",
-                   help="a folder (relative to root) the secret-mask walk skips for speed on huge trees; NOT "
-                        "an exemption — grantcheck still scans it (repeatable)")
+                   help=h("a huge folder the secret-mask walk skips for speed; still scanned (repeatable)"))
     x.add_argument("--mask", action="append", default=[], metavar="PATH",
-                   help="mask a file or directory in sessions, on top of the secret masks: it exists, reads "
-                        "empty and is read-only, in the agent's container and in any it starts. A bare name "
-                        "(`data`) masks every file or directory of that name anywhere in the grants, as `.env` "
-                        "is; `./data` or `deploy/state` masks that one path under the root. A masked "
-                        "directory is left out of the pre-session backup and the end-of-session scan: it is "
-                        "yours to back up (repeatable)")
+                   help=h("hide a file or folder from sessions (it reads empty); a bare name (`data`) everywhere, "
+                          "`./data` that one path. Left out of the backup (repeatable)"))
     x.add_argument("--podman", choices=presets.PODMAN_TIERS, metavar="TIER",
-                   help="podman tier: `none`, `observe` (read the live stack), or `dev` (run the agent's own "
-                        "<project>-dev stack). `observe` and `dev` keep the preset's live-stack component "
-                        "(`live = observe` on build, pods and operate); `none` removes it too, so the agent "
-                        "has no podman access at all. `--unset podman` returns the whole value to the preset's. "
-                        "`exec` is refused — not built (default: inherited from the preset)")
+                   help=h("podman access: `none`, `observe` (read the deployed stack) or `dev` (run the agent's "
+                          "own <project>-dev stack)"))
     x.add_argument("--compose-project", metavar="NAME",
-                   help="the live stack's compose project name for the observe tier (default: the project name)")
+                   help=h("the deployed stack's compose project, for observe (default: the project name)"))
     x.add_argument("--dev-image", action="append", default=[], metavar="PATTERN",
-                   help="dev tier: also allow running or building from images matching this name pattern "
-                        "(e.g. localhost/myapp:*); by default only allowlisted registries and this project's "
-                        "builds (repeatable)")
-    from . import mounts                  # the mask list is mounts.py's; the help must not keep its own copy
+                   help=h("dev tier: also allow images matching this pattern, e.g. localhost/myapp:* (repeatable)"))
     x.add_argument("--swap", action="append", default=[], metavar="TARGET=STANDIN",
-                   help="show the agent `STANDIN` in place of the masked file `TARGET`, in every directory "
-                        "that has one (repeatable), e.g. --swap .env.local=.env.dev. TARGET must be a name "
-                        f"the masks cover ({', '.join(mounts.MASK_FILES)}; anything under "
-                        f"{', '.join(d + '/' for d in mounts.MASK_DIRS)}) and STANDIN must not be, so a swap "
-                        "can never uncover a secret. Merged with the default .env=.env.dev; a mapping for the "
-                        "same target replaces it")
+                   help=h("show STANDIN in place of the masked file TARGET, e.g. .env.local=.env.dev (repeatable; "
+                          "the default is .env=.env.dev)"))
     x.add_argument("--toulmin", action=argparse.BooleanOptionalAction, default=None,
-                   help="the Toulmin integration: sessions ask `tm` for a socket directory and a bridge, mount "
-                        "them, hand the agent an MCP entry for the tool server, and report the session's "
-                        "clone, base and head back (docs/agentbox_toulmin_integration.md). Default: off")
+                   help=h("connect sessions to the Toulmin tool server (needs `tm`; default: off)"))
     x.add_argument("--data-env", choices=projectkeys.BY_NAME["data_env"].values, metavar="on|off",
-                   help="`on`: sessions see the REAL env files (" + _ENV_HELP + ") anywhere in the project "
-                        "root, read-write, instead of the masks and the dev swap (`.env.dev` shown at `.env`). "
-                        + _KEPT_HELP + " and every "
-                        "env file in a --data-ro/--data-rw grant stay masked. WARNING: " + _TRUST_HELP + ". "
-                        "Refused under a ceiling preset (lockdown) and in clone mode. Default: off")
+                   help=h("`on`: sessions see the REAL env files (" + _ENV_HELP + ") in the root, instead of the "
+                          "masks and `.env.dev`; " + _KEPT_HELP + " stay masked. WARNING: " + _TRUST_HELP
+                          + ". Default: off"))
     x.add_argument("--data-bind", choices=projectkeys.BY_NAME["data_bind"].values, metavar="on|off",
-                   help="`on`: the live data in the project's `./data` is visible and WRITABLE to the agent; the "
-                        "grant check does not refuse live data or compose data binds under it, and the "
-                        "pre-session snapshot leaves it out (it is not a data backup: `./data` is yours to back "
-                        "up). Secret files in it stay masked. WARNING: " + _TRUST_HELP + ". Refused under a "
-                        "ceiling preset (lockdown), in clone mode, with a read-only root (`--code ro`), with a "
-                        "read-only-data preset and with a mask over ./data. Default: off")
+                   help=h("`on`: the live data in `./data` is visible and writable, and not backed up. WARNING: "
+                          + _TRUST_HELP + ". Default: off"))
     x.add_argument("--mount", choices=projectkeys.MOUNT_MODES, metavar="MODE",
-                   help="how the root reaches a session: `checkout` binds your working tree (the default); "
-                        "`clone` binds a fresh clone on branch agentbox/<session> at the same path and never "
-                        "mounts your checkout, its .git or anything untracked (the default when --toulmin "
-                        "is on and the root is a git repository; the clone stays under the project's "
-                        "directory until `ab project clean`)")
+                   help=h("`checkout` (default): sessions edit your folder; `clone`: each session works in its "
+                          "own clone, on branch agentbox/<session>"))
     # `ab project init` still parses it, so its refusal can say to use `ab project add`, but does not offer it.
     x.add_argument("--reviews", metavar="BUILDER",
-                   help=("make this a reviewer of project BUILDER: its root is a clone of BUILDER's repository "
-                         "(`ab project add` makes one next to BUILDER's root when no root is given), which "
-                         "`ab project sync` brings to BUILDER's last commit, handing the reviewer's reviews/*.md "
-                         "to BUILDER's .review/") if show_reviews else argparse.SUPPRESS)
+                   help=("make this a reviewer of project BUILDER, in a clone of its repo (made next to it when no "
+                         "root is given); `ab project sync` updates it" if show_reviews else argparse.SUPPRESS))
     x.add_argument("--observe-logs", action=argparse.BooleanOptionalAction, default=None,
-                   help="let the observe tier read the live stack's logs (default: off; logs can hold "
-                        "secrets, and what the agent reads goes to its model provider)")
+                   help=h("let observe read the deployed stack's logs (default: off; logs can hold secrets)"))
     x.add_argument("--lan-addr", metavar="ADDR",
-                   help="`ab deploy`: the IPv4 address of this host the live stack publishes on (`ab deploy "
-                        "--lan ADDR:PORT` stores it too)")
+                   help=h("`ab deploy`: this host's LAN address to publish on"))
     x.add_argument("--deploy-port", action="append", default=[], type=int, metavar="PORT",
-                   help="`ab deploy`: a host port the live stack may publish on the LAN address (repeatable; "
-                        "`ab deploy --lan ADDR:PORT` adds one)")
+                   help=h("`ab deploy`: a port the stack may publish (repeatable)"))
     x.add_argument("--deploy-bind", action="append", default=[], metavar="DIR",
-                   help="`ab deploy`: a host directory the live stack may bind (a media library, a data dir; "
-                        "repeatable). Not the project's root, another project's grant, $HOME, a system or "
-                        "agentbox directory")
+                   help=h("`ab deploy`: a host folder the stack may bind, e.g. a media library (repeatable)"))
     x.add_argument("--deploy-file", action="append", default=[], metavar="PATH",
-                   help="`ab deploy`: an untracked file (root-relative) copied into the deploy copy next to the "
-                        "real .env, which is always copied (repeatable)")
+                   help=h("`ab deploy`: an untracked file copied in beside .env (repeatable)"))
     x.add_argument("--deploy-compose", metavar="PATH",
-                   help="`ab deploy`: the compose file, root-relative, when it is not at the root (e.g. "
-                        "deploy/compose.yaml); the real .env is still the root's")
+                   help=h("`ab deploy`: the compose file, when it is not at the root"))
     x.add_argument("--deploy-external", action="append", default=[], metavar="NAME",
-                   help="`ab deploy`: an `external:` volume or network the live stack may use (repeatable); "
-                        "agentbox never creates or removes it")
+                   help=h("`ab deploy`: an `external:` volume or network the stack may use (repeatable)"))
     x.add_argument("--accept-history-secrets", action="store_true",
-                   help="register even though masked file names (.env, *.key, ...) are in git history")
-    x.add_argument("--i-understand-grant-exposure", action="store_true",
-                   help="register even though the grant holds secrets or live data (a grant is for code; "
-                        "move them outside it or add a mask)")
+                   help=h("go ahead although secret file names (.env, *.key, ...) are in git history"))
+    x.add_argument("--accept-grant-exposure", dest="i_understand_grant_exposure", action="store_true",
+                   help=h("go ahead although a grant holds secrets or live data (better: move them out or "
+                          "--mask them)"))
+    x.add_argument("--i-understand-grant-exposure", dest="i_understand_grant_exposure", action="store_true",
+                   help=argparse.SUPPRESS)
 
 
 def _add_identity_args(x):
@@ -973,60 +927,59 @@ def _add_identity_args(x):
     root (layout.py). Without either, that is refused."""
     g = x.add_mutually_exclusive_group()
     g.add_argument("--reattach", action="store_true",
-                   help="the name has agent state on disk that was made for a different root: carry it over "
-                        "to this root on purpose (memory, inbox, backups and built-image record included)")
+                   help="only when the name has old agent state from another folder: keep it")
     g.add_argument("--fresh", action="store_true",
-                   help="the name has agent state on disk: archive it first (every agent's state and the "
-                        "built-image record go to <project>/backups/agent-state-<stamp>/) and start empty")
+                   help="only when the name has old agent state: archive it to backups and start empty")
 
 
 def _add_project_unset_args(x):
     """`ab project set`'s own flags for taking a setting away again (the add/init side has nothing to
     unset)."""
     x.add_argument("--unset", action="append", default=[], choices=UNSETTABLE, metavar="KEY",
-                   help="drop a stored setting so the preset's value applies again (repeatable); one of: "
-                        + ", ".join(UNSETTABLE))
-    for dest, key in CLEAR_FLAGS.items():
-        x.add_argument("--" + dest.replace("_", "-"), action="store_true",
-                       help=f"empty the {key} list (the same as --unset {key})")
+                   help="drop a setting so the preset's value applies again; a list is emptied (repeatable). "
+                        "One of: " + ", ".join(UNSETTABLE))
+    for dest in CLEAR_FLAGS:            # older spellings of --unset <list>: still parsed, not listed
+        x.add_argument("--" + dest.replace("_", "-"), action="store_true", help=argparse.SUPPRESS)
 
 
 def add_verbs(proj, add, ex, preset_choices, presets_map):
     """The `ab project` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is);
     `--preset` takes its choices and help from the presets that exist (parser() loads them)."""
     from . import initproj
-    x = add(proj, "init",
-            "scaffold a new project with a grantcheck-clean layout (secrets masked, live data in a named "
-            "volume), then register it",
-            ex("ab project init pod filelab",
-               "ab project init python dataproc --upstream git@github.com:me/dataproc.git"))
+    x = add(proj, "init", "create a new git repo from a template and register it",
+            "presets (default: the template's; pod: build, python: script):\n" + presets.table(presets_map)
+            + "\n\nAny `ab project set` flag works here too (see `ab project set --help`).\n"
+            "Then: ab session start claude <name>\n\n"
+            + ex("ab project init pod filelab",
+                 "ab project init python dataproc --upstream git@github.com:me/dataproc.git"))
+    x.description = ("create ~/repos/<name> (AB_REPOS_DIR) from a template, as a git repo that keeps secrets and "
+                     "live data out of the code, and register it")
     x.add_argument("template", choices=initproj.TEMPLATES,
-                   help="which scaffold to create: `pod` (a compose/dev-stack service, live data in a named "
-                        "volume) or `python` (a script/library, data path from DATA_DIR)")
-    x.add_argument("name", help="project name; the repo is created at <repos_dir>/<name> and registered under it")
+                   help="`pod`: a compose service, its data in a named volume; `python`: a script or library "
+                        "that reads its data folder from DATA_DIR")
+    x.add_argument("name", help="project name (also the folder name)")
     x.add_argument("--upstream", metavar="URL",
-                   help="git URL to add as origin and push to (an off-box CODE backup; it does NOT back up "
-                        ".env or the data volume)")
+                   help="git remote to push the first commit to (code only, not .env or data)")
     _add_project_setting_args(x, preset_required=False, preset_choices=preset_choices,
-                              presets_map=presets_map,
-                              preset_note=" (default: the template's own — pod: build, python: script)",
-                              show_reviews=False)
+                              presets_map=presets_map, show_reviews=False, brief=True)
     _add_identity_args(x)
     x.set_defaults(fn=cmd_init)
 
-    x = add(proj, "add", "register a project with a preset (validated against overlap and grant exposure)",
-            ex("ab project add web ~/repos/web --preset build",
+    x = add(proj, "add", "register an existing code folder",
+            "presets:\n" + presets.table(presets_map)
+            + "\n\nAny `ab project set` flag works here too (see `ab project set --help`).\n"
+            "Then: ab session start claude <name>. Refused? `ab project check <name>` says why.\n\n"
+            + ex("ab project add web ~/repos/web --preset build",
                "ab project add dataproc ~/repos/dataproc --preset script --data-ro ~/data/raw --data-rw ~/data/out",
                "ab project add notes ~/repos/notes --preset research",
                "ab project add svc ~/repos/svc --preset build-open --podman dev",
                "ab project add web-review --reviews web --preset script   clone web to ~/repos/web-review"))
     x.add_argument("name", help="a short name for the project (lower-case letters, digits, '-' or '_')")
     x.add_argument("root", nargs="?",
-                   help="path to the project's code directory — the read-write grant; must exist and not overlap "
-                        "another project or a protected path. Optional with --reviews: a clone of the builder "
-                        "is made next to the builder's root")
+                   help="the code folder (the root): it must not overlap another project's. Not needed with "
+                        "--reviews")
     _add_project_setting_args(x, preset_required=True, preset_choices=preset_choices,
-                              presets_map=presets_map)
+                              presets_map=presets_map, brief=True)
     _add_identity_args(x)
     x.set_defaults(fn=cmd_project_add)
     add(proj, "ls", "list registered projects (name, preset, root)",
@@ -1035,26 +988,26 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
             ex("ab project show web"))
     x.add_argument("name", help="the registered project to inspect")
     x.set_defaults(fn=cmd_project_show)
-    x = add(proj, "set", "change a registered project's settings in place (re-validated; refused while a "
-                         "session for it is live)",
-            ex("ab project set web --egress open",
-               "ab project set web --preset analysis-offline",
-               "ab project set web --unset egress --clear-extra-domains"))
-    x.add_argument("name", help="the registered project to change (its root cannot be changed: use "
-                                "`ab project rm` + `ab project add` to move a code grant)")
+    x = add(proj, "set", "change a project's settings (not while its session runs)",
+            "presets:\n" + presets.table(presets_map) + "\n\n"
+            + ex("ab project set web --egress open",
+                 "ab project set web --preset analysis-offline",
+                 "ab project set web --unset egress --unset extra_domains"))
+    x.description = ("change a project's settings (not while its session runs). A flag you give overrides the "
+                     "preset;\na list flag replaces the stored list. `ab project show` prints the result. To "
+                     "move the root: rm, then add.")
+    x.add_argument("name", help="the project to change")
     _add_project_setting_args(x, preset_required=False, preset_choices=preset_choices,
-                              presets_map=presets_map,
-                              preset_note=" (default: the project's current preset)")
+                              presets_map=presets_map)
     _add_project_unset_args(x)
     x.set_defaults(fn=cmd_project_set)
-    x = add(proj, "rm", "remove one or more projects from the registry (files, state and backups are untouched)",
+    x = add(proj, "rm", "unregister projects (files, agent state and backups stay; see purge, clean)",
             ex("ab project rm web", "ab project rm web old-thing"))
-    x.add_argument("name", nargs="+", help="one or more registered project names (all-or-nothing: a bad name "
-                                           "removes none)")
+    x.add_argument("name", nargs="+", help="project names (a bad name removes none)")
     x.set_defaults(fn=cmd_project_rm)
 
-    x = add(proj, "sync", "bring a reviewer's clone to its builder's last commit and hand the reviewer's "
-                          "reviews to the builder (host side; neither agent can reach the other's tree)",
+    x = add(proj, "sync", "reviewer projects: move the reviewer's clone to the builder's last commit and copy "
+                          "its reviews/*.md to the builder's .review/",
             ex("ab project sync web-review                 fetch, check out web's branch detached, copy reviews",
                "ab project sync web                        every reviewer of web",
                "ab project sync web-review --branch feature-x"))
@@ -1063,19 +1016,18 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                    help="the builder's branch to check out (default: the branch the builder is on)")
     x.set_defaults(fn=cmd_project_sync)
 
-    x = add(proj, "check",
-            "show what the grant scan finds now and whether it matches what was accepted (read-only)",
-            ex("ab project check web"))
+    x = add(proj, "check", "show why a start is refused: secrets or live data the grant scan finds",
+            "To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:\n"
+            "`ab project accept-grant-exposure <p>`.\n\n" + ex("ab project check web"))
     x.add_argument("name", help="the registered project to scan")
     x.set_defaults(fn=cmd_project_check)
-    x = add(proj, "clean", "remove the per-session clones a project's clone-mode sessions left (not a live "
-                           "session's); the owner fetches or merges from a clone before removing it",
+    x = add(proj, "clean", "delete the clones that clone-mode sessions left (fetch what you want from them first)",
             ex("ab project clean web", "ab project clean web --yes"))
     x.add_argument("name", help="the project whose clones to remove")
     x.add_argument("--yes", action="store_true", help="remove them (without it: list what would go)")
     x.set_defaults(fn=cmd_project_clean)
-    x = add(proj, "selftest", "prove the sandbox boundaries hold for a project (posture, egress, mounts, "
-                              "podman scoping), in a throwaway session",
+    x = add(proj, "selftest", "check the sandbox holds for a project (network, mounts, podman) in a throwaway "
+                              "session",
             ex("ab project selftest claude web", "ab project selftest claude web --json"))
     x.add_argument("agent", choices=adapters.NAMES, help="agent to run the checks as")
     x.add_argument("name", help="the registered project to test")
@@ -1083,23 +1035,22 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x.set_defaults(fn=cmd_selftest)
 
     x = add(proj, "accept-grant-exposure",
-            "accept that this project's grant holds secrets or live data the agent can read",
+            "last resort: let sessions start although a grant holds secrets or live data (for what the "
+            "scan finds now)",
             ex("ab project accept-grant-exposure web"))
     x.add_argument("name", help="the registered project to record the acknowledgement for")
     x.set_defaults(fn=cmd_project_accept_grant_exposure)
     x = add(proj, "accept-history-secrets",
-            "accept (after rotating them) the masked file names now in a project's git history",
+            "let sessions start although secret file names are in git history (revoke those secrets first)",
             ex("ab project accept-history-secrets web"))
     x.add_argument("name", help="the registered project to record the acknowledgement for")
     x.set_defaults(fn=cmd_project_accept_history_secrets)
     x = add(proj, "reset-state",
-            "wipe a project's agent state (memory, settings, transcripts); asks first, keeps a copy in the "
-            "backups dir", ex("ab project reset-state web", "ab project reset-state web --yes"))
+            "wipe a project's agent memory, settings and transcripts (asks; a copy goes to its backups)", ex("ab project reset-state web", "ab project reset-state web --yes"))
     x.add_argument("name", help="the registered project whose agent state to wipe")
     x.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     x.set_defaults(fn=cmd_project_reset_state)
-    x = add(proj, "purge", "delete a project's agent state and inbox outright (asks for --yes; the only "
-                           "command that deletes them)",
+    x = add(proj, "purge", "delete a project's agent state, inbox and backups for good (lists them; --yes deletes)",
             ex("ab project purge web", "ab project purge web --yes"))
     x.add_argument("name", help="the project whose agent state to delete (registered or not)")
     x.add_argument("--yes", action="store_true", help="go ahead and delete")

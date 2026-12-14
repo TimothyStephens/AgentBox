@@ -4408,3 +4408,21 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   `\xNN`; the returned path list stays raw so paths round-trip into git.
 - **Why:** a committed file name could forge or erase lines in the review shown before a deploy.
 - **Rejected:** git's own C-quoting (broke key-file matching).
+
+## 14 Dec 2026: `--help` teaches a first session on its own; `--accept-grant-exposure`
+
+- **What:** the help text was rewritten so a user who installed `ab` can work from `--help` alone; the README and
+  docs/ are for depth. The top level defines project, grant and session, gives the first-run commands and says
+  where files live. `keys` moved into the everyday list (a first run needs it); `profile` and `image` are
+  "setup commands". `session start` says how a session ends (quitting the agent or closing the terminal: the
+  launcher tears down when podman returns, so ctrl-p ctrl-q there ends it too), that `ab screen` is how to leave
+  one running, and where clone-mode work lands. `project init` and `add` list only their own flags plus the
+  data folders; every settings flag still parses there and is listed once, in `project set --help`. Presets are
+  one per line, aliases folded (`build (pods)`), with shorter descriptions. The `--clear-<list>` flags no longer
+  show (they still parse; `--unset <list>` empties a list). `--i-understand-grant-exposure` is now
+  `--accept-grant-exposure`, matching `ab project accept-grant-exposure`; the old spelling still parses.
+- **Why:** a naive review of the help alone (help text only, no README or code) could not finish detaching,
+  getting clone-mode work out, or a first run, and found "grant" used about 15 times without a definition;
+  `init`/`add`/`set` each printed the same ~140 lines.
+- **Rejected:** a separate `ab project presets` command (the table is eight lines); dropping the old flag
+  spelling (scripts and older notes use it).

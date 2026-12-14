@@ -201,11 +201,17 @@ def cmd_gc(s, a):
 
 def add_verbs(sess, add, ex):
     """The `ab session` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is)."""
-    x = add(sess, "start", "start an agent session in the foreground (one per project)",
-            ex("ab session start claude web",
-               "ab session start claude web --shell         a bash shell in the sandbox instead of the agent",
-               "ab session start claude web -- --resume     pass everything after -- to the agent",
-               "ab session attach web                       re-attach to the session already running"))
+    x = add(sess, "start", "run an agent on a project in this terminal",
+            "the work: by default the agent edits your folder itself (review it with git). With\n"
+            "  `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,\n"
+            "  ~/.local/share/agentbox/projects/<p>/clones/<session>/; fetch that branch from there.\n"
+            "before: the grants are scanned (a refusal: `ab project check <p>`) and the root is backed up.\n"
+            "after: the sandbox is removed and what changed is scanned (anything notable is printed).\n\n"
+            + ex("ab session start claude web",
+                 "ab session start claude web --shell         a bash shell in the sandbox instead of the agent",
+                 "ab session start claude web -- --resume     pass everything after -- to the agent"))
+    x.description = ("run an agent on a project in this terminal. The session ends when you quit the agent or\n"
+                     "close the terminal; to leave it running and come back later, use `ab screen start`.")
     x.add_argument("agent", choices=adapters.NAMES, help="the agent to run")
     x.add_argument("project", help="the registered project to run against; anything after a `--` is passed "
                                    "through to the agent or shell")
@@ -213,27 +219,26 @@ def add_verbs(sess, add, ex):
     x.add_argument("--no-tty", action="store_true",
                    help="do not allocate a TTY (for non-interactive or piped runs)")
     x.add_argument("--no-profile", action="store_true",
-                   help="for this run only: load no host-owned profile (skills, sub-agents, commands, "
-                        "instructions, settings) and no plugins, and use the harness image. agentbox's own "
-                        "session notes still apply. `ab project set <p> --profile off` makes it permanent")
+                   help="this run only: no profile, plugins or personal image (`ab project set <p> --profile "
+                        "off` for good)")
     x.add_argument("--timeout", type=int, default=3600, metavar="SECONDS",
                    help="time limit for a non-interactive run (default 3600; ignored for interactive sessions)")
     x.set_defaults(fn=cmd_run)
 
-    x = add(sess, "attach", "re-attach a terminal to the session already running for a project",
+    x = add(sess, "attach", "open another terminal on a running session (detach it with ctrl-p ctrl-q)",
             ex("ab session attach web", "ab session attach ab-claude-web-1   by session id"))
     x.add_argument("project", help="the project whose running session to attach to (one per project), or the "
                                    "session id itself")
     x.set_defaults(fn=cmd_attach)
     add(sess, "ls", "list sessions with their project, start time, age and idle time",
         ex("ab session ls")).set_defaults(fn=cmd_ls)
-    x = add(sess, "kill", "tear down a session and everything it created (keeps its logs and end-of-session scan)",
+    x = add(sess, "kill", "end a session you cannot quit normally (your files stay; logs and the scan are kept)",
             ex("ab session kill web", "ab session kill ab-claude-web-1   by session id"))
     x.add_argument("session", help="the project whose session to tear down, or the session id itself "
                                    "(`ab session ls` shows both)")
     x.set_defaults(fn=cmd_kill)
     x = add(sess, "preview",
-            "open a session's dev service on 127.0.0.1 (reach it from your desktop with ssh -L)",
+            "serve a port of a service the session started (its dev stack) on 127.0.0.1; reach it with ssh -L",
             ex("ab session preview web web:8000",
                "ab session preview web web:8000 --port 18080",
                "ab session preview web --stop"))
@@ -246,7 +251,6 @@ def add_verbs(sess, add, ex):
                    help="host port to publish on 127.0.0.1 (default: a free one, printed on start)")
     x.add_argument("--stop", action="store_true", help="remove this session's previews instead of opening one")
     x.set_defaults(fn=cmd_preview)
-    add(sess, "gc", "remove what dead sessions left (containers, networks, sockets) and storage nothing "
-                    "can use: session-built images, superseded personal image layers, unused profile "
-                    "snapshots (runs automatically after boot)",
+    add(sess, "gc", "remove what dead sessions left and images nothing uses (runs by itself after a boot; "
+                    "backups, state and clones stay)",
         ex("ab session gc")).set_defaults(fn=cmd_gc)

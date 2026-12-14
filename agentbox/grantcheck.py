@@ -13,7 +13,7 @@ read-write:
   * files that look like live data: `*.db` / `*.sqlite` / `*.sqlite3` / `*.duckdb` / `*.sql` / `*.dump` over
     LIVE_DATA_MB, and any host path a compose file in the grant binds as a volume holding such data.
 
-If any are found, the session refuses to start and names them. `ab project add --i-understand-grant-exposure`,
+If any are found, the session refuses to start and names them. `ab project add --accept-grant-exposure`,
 or `ab project accept-grant-exposure <name>`, records an acknowledgement per project (like history secrets);
 the ack is over each finding's content, so a change to the file's content (not only its path) re-prompts.
 
@@ -440,7 +440,7 @@ def change_message(name, findings, accepted, loosenings):
     lines += _diff_lines(accepted, findings)
     lines.append("  this edit would also grant: " + "; ".join(loosenings))
     lines.append(f"Accept the new state with `ab project accept-grant-exposure {name}` (or pass "
-                 f"--i-understand-grant-exposure here), or move the findings out of the grant. "
+                 f"--accept-grant-exposure here), or move the findings out of the grant. "
                  f"`ab project check {name}` lists everything in it.")
     return "\n".join(lines)
 
@@ -474,5 +474,5 @@ def message(name, findings):
              "*.pem, *.key, *.p12, or a secrets/ directory — also covers it). Found:"]
     lines += [f"  - {f['text'] if isinstance(f, dict) else f}" for f in findings]
     lines.append(f"To run anyway, recording that you accept this exposure: "
-                 f"`ab project accept-grant-exposure {name}` (or `--i-understand-grant-exposure` at add time).")
+                 f"`ab project accept-grant-exposure {name}` (or `--accept-grant-exposure` at add time).")
     return "\n".join(lines)

@@ -625,6 +625,9 @@ class PresetHelpAndOutputTest(SettingsCase):
         for argv in (("project", "add"), ("project", "set"), ("project", "init")):
             _code, out, _err = self._run(*argv, "--help")
             for name, desc in presets.DESCRIPTIONS.items():
+                if name in presets.ALIASES:       # folded onto its target's line: `build (pods)`
+                    self.assertIn(f"{presets.ALIASES[name]} ({name})", out, f"{argv}: {name}")
+                    continue
                 self.assertIn(name, out, f"{argv}: {name}")
                 self.assertIn(" ".join(desc.split())[:40], out, f"{argv}: {name}'s description")
 

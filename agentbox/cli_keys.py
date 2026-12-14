@@ -37,19 +37,19 @@ def cmd_keys_rotate(s, a):
 
 def add_verbs(ks, add, ex):
     """The `ab keys` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is)."""
-    x = add(ks, "rotate", "replace the Claude subscription token (from `claude setup-token`)",
+    x = add(ks, "rotate", "set or replace the Claude token: run `claude setup-token`, then paste it at the prompt",
             ex("ab keys rotate claude"))
     # Only the agents that take a subscription token.
     x.add_argument("agent", choices=[n for n in adapters.NAMES if adapters.get(n).token_env],
-                   help="the agent whose subscription token to replace (currently: claude)")
+                   help="the agent whose token to set (only claude takes one)")
     x.set_defaults(fn=cmd_keys_rotate)
-    x = add(ks, "set", "set a provider's API key (pay-per-use: make it dedicated and spend-capped)",
+    x = add(ks, "set", "set or replace a provider's API key (prompts; use a dedicated, spend-capped key)",
             ex("ab keys set openai"))
     x.add_argument("provider", help="the provider name; its key becomes AB_KEY_<PROVIDER> in sessions "
                                     "(you are prompted for the value, which is never on the command line)")
     x.set_defaults(fn=cmd_keys_set)
     add(ks, "ls", "list providers that have a key (names only, never values)",
         ex("ab keys ls")).set_defaults(fn=cmd_keys_ls)
-    x = add(ks, "rm", "remove a provider's key file", ex("ab keys rm openai"))
+    x = add(ks, "rm", "remove a provider's key (revoke it at the provider too)", ex("ab keys rm openai"))
     x.add_argument("provider", help="the provider whose key file to remove")
     x.set_defaults(fn=cmd_keys_rm)

@@ -64,56 +64,62 @@ def parser(settings=None):
         subparsers._choices_actions[:] = keep           # the choice itself stays: it still parses
         return [(n, rows[n]) for n in names if n in rows]
 
-    def finish(parser_obj, rows, what):
-        """Put the demoted entries into the parser's epilog, above its examples."""
+    def finish(parser_obj, rows, what, heading=None):
+        """Put the demoted entries into the parser's epilog, above its examples, under `heading` (default: the
+        `advanced` one)."""
         if not rows:
             return
         import textwrap
-        lines = [f"advanced {what} (rarely needed; `--help` on each):"]
+        lines = [heading or f"advanced {what} (rarely needed; `--help` on each):"]
         for n, h in rows:
             lines.append(textwrap.fill(h, width=100, initial_indent=f"  {n:<26} ", subsequent_indent=" " * 29))
         parser_obj.epilog = "\n".join(lines) + "\n\n" + (parser_obj.epilog or "")
 
     p = argparse.ArgumentParser(
         prog="ab", formatter_class=raw,
-        description="agentbox: coding agents (Claude Code, OMP, Pi) in hardened rootless podman sandboxes, one "
-                    "project per session.",
-        epilog="Two nouns: `ab project` is the saved configuration (init, add, set, ...), `ab session` is the "
-               "live run (start, attach, kill, ...). `ab screen` opens the tmux workspace. The advanced "
-               "commands listed above are host setup and rare repairs. Full reference: docs/USAGE.md.\n\n"
-               + ex("ab project init pod web              scaffold and register a new project",
-                    "ab session start claude web          start a session",
-                    "ab session ls                     list running sessions",
-                    "ab project show web               a project's effective settings"))
+        description="agentbox: run coding agents (Claude Code, OMP, Pi) in rootless podman sandboxes.",
+        epilog="terms:\n"
+               "  project  a saved setup: a code folder (its root) and a preset (network, podman, what is writable)\n"
+               "  grant    a host folder a session mounts: the root, and any --data-ro/--data-rw folders\n"
+               "  session  one live agent run in a project (one per project at a time)\n\n"
+               "first run (after docs/INSTALL.md):\n"
+               "  ab keys rotate claude                          store the token from `claude setup-token`\n"
+               "  ab project add web ~/repos/web --preset build  register a code folder\n"
+               "  ab session start claude web                    run the agent; the session ends when you quit\n"
+               "  ab screen start web                            or in tmux: Ctrl-b d leaves it running,\n"
+               "                                                 `ab screen attach web` returns\n\n"
+               "files: ~/.config/agentbox (settings, keys, profiles); ~/.local/share/agentbox (state, backups,\n"
+               "  clones, logs). Reference: docs/USAGE.md in the agentbox source.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
 
     proj_noun = sub.add_parser(
-        "project", help="manage registered projects (the saved configuration)", formatter_class=raw,
-        description="manage registered projects (the saved configuration). A project names a code grant, a "
-                    "preset and any extra data grants.",
-        epilog=ex("ab project add web ~/repos/web --preset build",
+        "project", help="register and configure projects", formatter_class=raw,
+        description="register and configure projects (a code folder and a preset; `ab --help` defines the terms)",
+        epilog="refused at start? `ab project check <p>` says why.\n\n" + ex("ab project add web ~/repos/web --preset build",
                   "ab project set web --egress open", "ab project show web", "ab project ls",
                   "ab project rm web"))
     proj = proj_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_project.add_verbs(proj, add, ex, preset_choices, presets_map)
-    finish(proj_noun, demote(proj, ['check', 'selftest', 'accept-grant-exposure', 'accept-history-secrets', 'reset-state', 'purge', 'clean']), "verbs")
+    finish(proj_noun, demote(proj, ['check', 'selftest', 'accept-grant-exposure', 'accept-history-secrets',
+                                    'reset-state', 'purge', 'clean']), "verbs",
+           "checks, repairs and cleanup (`--help` on each):")
 
     sess_noun = sub.add_parser(
-        "session", help="the live runs: start, attach, list, preview, kill, gc", formatter_class=raw,
-        description="the live runs. `start` creates one in the foreground (one per project); every other "
-                    "verb names a project or a session id.",
+        "session", help="start, list and end agent runs", formatter_class=raw,
+        description="agent runs, one per project. A session ends when its agent exits or its terminal closes; "
+                    "to leave one running, start it in `ab screen`. Verbs take a project or a session id.",
         epilog=ex("ab session start claude web", "ab session attach web", "ab session ls",
                   "ab session preview web web:8000", "ab session kill web", "ab session gc"))
     sess = sess_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_session.add_verbs(sess, add, ex)
-    finish(sess_noun, demote(sess, ['preview', 'gc']), "verbs")
+    finish(sess_noun, demote(sess, ['preview', 'gc']), "verbs", "less common (`--help` on each):")
 
     scr_noun = sub.add_parser(
-        "screen", help="tmux workspaces: one per project, agent panes and host shells in a layout",
+        "screen", help="tmux workspaces: agent panes and host shells for a project",
         formatter_class=raw,
-        description="tmux workspaces, one per project (`ab-<project>`): agent panes that enter the sandbox "
-                    "through `ab session start` and host shells, laid out from ~/.config/agentbox/screen.toml. "
-                    "Both projects must be registered; every pane opens in the project's root.",
+        description="tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and "
+                    "optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. "
+                    "Detach with Ctrl-b d; the agents keep running.",
         epilog=ex("ab screen start web", "ab screen start web web-review --layout wide", "ab screen ls",
                   "ab screen attach web", "ab screen kill web", "ab screen layouts",
                   "ab screen config > ~/.config/agentbox/screen.toml"))
@@ -122,15 +128,15 @@ def parser(settings=None):
     _screen.add_verbs(scr, add, ex)
     for verb in _screen.VERBS:
         scr.choices[verb].set_defaults(fn=cmd_screen)
-    finish(scr_noun, demote(scr, ["layouts", "config"]), "verbs")
+    finish(scr_noun, demote(scr, ["layouts", "config"]), "verbs", "layout config (`--help` on each):")
 
     prof_p_noun = sub.add_parser(
-        "profile", help="the host-owned agent profile: what every session loads, and the inbox it feeds",
+        "profile", help="your skills for every session, and the inbox sessions write to",
         formatter_class=raw,
-        description="The host-owned profile (~/.config/agentbox/<agent>/profile/) holds the skills, "
-                    "sub-agents, commands and instructions every session loads, read-only, in every "
-                    "project and under every preset. Sessions cannot write it; what they want to keep goes "
-                    "to the project's inbox, which nothing loads. These commands review that queue.",
+        description="Optional. A profile (~/.config/agentbox/<agent>/profile/, a clone of your profile repo) holds "
+                    "the skills, sub-agents, commands and instructions every session loads read-only. Sessions "
+                    "put what they want to keep in the project's inbox, which nothing loads; these commands "
+                    "review it. See docs/PERSONALIZATION.md.",
         epilog=ex("ab profile harvest", "ab profile harvest --agent claude --all",
                   "ab profile promote web/skills-deploy --as skills/deploy",
                   "ab profile dismiss web/notes.md"))
@@ -138,36 +144,28 @@ def parser(settings=None):
     cli_profile.add_verbs(prof_p, add, ex)
 
     img_p_noun = sub.add_parser(
-        "image", help="your own image layer on top of an agent's harness image", formatter_class=raw,
-        description="A personal layer for what you want in every session -- a language toolchain, a "
-                    "linter, a private CLI -- without it going into agentbox's own images, and without a "
-                    "session being able to put it there. Write a Containerfile in your profile "
-                    "(~/.config/agentbox/<agent>/profile/Containerfile); it must begin `ARG BASE` then "
-                    "`FROM ${BASE}`, and `ab image build` supplies BASE as the current harness image.\n\n"
-                    "The built image is checked before it is tagged: USER, ENTRYPOINT, CMD and PATH must "
-                    "match the harness image, and the image must still report the pinned agent version and "
-                    "have git, rg, python3 and the podman client. A build that fails any of those is "
-                    "discarded, so what you were using stays in place.\n\n"
-                    "The tag covers the harness image ID and the Containerfile. When the harness image is "
-                    "rebuilt your layer no longer matches it, and `ab session start` says `personal layer out of "
-                    "date` and runs the plain harness image -- it never runs a layer built on an older "
-                    "harness. Build it again and the next session picks it up.",
+        "image", help="your own image layer on top of an agent's image", formatter_class=raw,
+        description="Optional: your own layer (a toolchain, a linter, a CLI) on top of an agent's image, built from\n"
+                    "~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.\n"
+                    "A build that breaks the agent is discarded. When the agent image is rebuilt, sessions run\n"
+                    "without your layer (and say so) until you build it again.",
         epilog=ex("ab image build claude", "ab image build omp --force"))
     img_p = img_p_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_profile.add_image_verbs(img_p, add, ex)
 
     ks_noun = sub.add_parser(
-        "keys", help="model tokens and provider API keys", formatter_class=raw,
-        description="manage model tokens and provider API keys. Keys live in ~/.config/agentbox/keys/ (0600), "
-                    "outside every grant, and reach a session read-only as AB_KEY_<PROVIDER>.",
+        "keys", help="the Claude token and provider API keys", formatter_class=raw,
+        description="model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses "
+                    "a subscription token (`rotate`); other providers an API key (`set`), which sessions get as "
+                    "the environment variable AB_KEY_<PROVIDER>. New sessions pick up a change.",
         epilog=ex("ab keys rotate claude", "ab keys set openai", "ab keys ls", "ab keys rm openai"))
     ks = ks_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_keys.add_verbs(ks, add, ex)
 
     cli_deploy.add_command(sub, add, ex)
 
-    # Everyday nouns first; the host-setup and repair nouns still parse but list under `advanced`.
-    finish(p, demote(sub, ["profile", "image", "keys"]), "commands")
+    # Everyday nouns first; the setup nouns still parse but list under their own heading.
+    finish(p, demote(sub, ["profile", "image"]), "commands", "setup commands (optional; `--help` on each):")
     return p
 
 

@@ -28,32 +28,38 @@ The launcher. Two nouns: `ab project` is the saved configuration (init, add, set
 ```text
 usage: ab [-h] <command> ...
 
-agentbox: coding agents (Claude Code, OMP, Pi) in hardened rootless podman sandboxes, one project per session.
+agentbox: run coding agents (Claude Code, OMP, Pi) in rootless podman sandboxes.
 
 positional arguments:
   <command>
-    project   manage registered projects (the saved configuration)
-    session   the live runs: start, attach, list, preview, kill, gc
-    screen    tmux workspaces: one per project, agent panes and host shells in
-              a layout
-    deploy    start a project's live stack from a reviewed commit (host only)
+    project   register and configure projects
+    session   start, list and end agent runs
+    screen    tmux workspaces: agent panes and host shells for a project
+    keys      the Claude token and provider API keys
+    deploy    run a project's live stack from a git commit (on the host, not
+              in a session)
 
 options:
   -h, --help  show this help message and exit
 
-advanced commands (rarely needed; `--help` on each):
-  profile                    the host-owned agent profile: what every session loads, and the inbox
-                             it feeds
-  image                      your own image layer on top of an agent's harness image
-  keys                       model tokens and provider API keys
+setup commands (optional; `--help` on each):
+  profile                    your skills for every session, and the inbox sessions write to
+  image                      your own image layer on top of an agent's image
 
-Two nouns: `ab project` is the saved configuration (init, add, set, ...), `ab session` is the live run (start, attach, kill, ...). `ab screen` opens the tmux workspace. The advanced commands listed above are host setup and rare repairs. Full reference: docs/USAGE.md.
+terms:
+  project  a saved setup: a code folder (its root) and a preset (network, podman, what is writable)
+  grant    a host folder a session mounts: the root, and any --data-ro/--data-rw folders
+  session  one live agent run in a project (one per project at a time)
 
-examples:
-  ab project init pod web              scaffold and register a new project
-  ab session start claude web          start a session
-  ab session ls                     list running sessions
-  ab project show web               a project's effective settings
+first run (after docs/INSTALL.md):
+  ab keys rotate claude                          store the token from `claude setup-token`
+  ab project add web ~/repos/web --preset build  register a code folder
+  ab session start claude web                    run the agent; the session ends when you quit
+  ab screen start web                            or in tmux: Ctrl-b d leaves it running,
+                                                 `ab screen attach web` returns
+
+files: ~/.config/agentbox (settings, keys, profiles); ~/.local/share/agentbox (state, backups,
+  clones, logs). Reference: docs/USAGE.md in the agentbox source.
 ```
 
 ## ab project
@@ -65,44 +71,40 @@ Manage the durable registry entries — a project names a code grant, a preset a
 ```text
 usage: ab project [-h] <verb> ...
 
-manage registered projects (the saved configuration). A project names a code grant, a preset and any extra data grants.
+register and configure projects (a code folder and a preset; `ab --help` defines the terms)
 
 positional arguments:
   <verb>
-    init      scaffold a new project with a grantcheck-clean layout (secrets
-              masked, live data in a named volume), then register it
-    add       register a project with a preset (validated against overlap and
-              grant exposure)
+    init      create a new git repo from a template and register it
+    add       register an existing code folder
     ls        list registered projects (name, preset, root)
     show      print every effective setting and whether it came from the
               preset or an override
-    set       change a registered project's settings in place (re-validated;
-              refused while a session for it is live)
-    rm        remove one or more projects from the registry (files, state and
-              backups are untouched)
-    sync      bring a reviewer's clone to its builder's last commit and hand
-              the reviewer's reviews to the builder (host side; neither agent
-              can reach the other's tree)
+    set       change a project's settings (not while its session runs)
+    rm        unregister projects (files, agent state and backups stay; see
+              purge, clean)
+    sync      reviewer projects: move the reviewer's clone to the builder's
+              last commit and copy its reviews/*.md to the builder's .review/
 
 options:
   -h, --help  show this help message and exit
 
-advanced verbs (rarely needed; `--help` on each):
-  check                      show what the grant scan finds now and whether it matches what was
-                             accepted (read-only)
-  selftest                   prove the sandbox boundaries hold for a project (posture, egress,
-                             mounts, podman scoping), in a throwaway session
-  accept-grant-exposure      accept that this project's grant holds secrets or live data the agent
-                             can read
-  accept-history-secrets     accept (after rotating them) the masked file names now in a project's
-                             git history
-  reset-state                wipe a project's agent state (memory, settings, transcripts); asks
-                             first, keeps a copy in the backups dir
-  purge                      delete a project's agent state and inbox outright (asks for --yes; the
-                             only command that deletes them)
-  clean                      remove the per-session clones a project's clone-mode sessions left (not
-                             a live session's); the owner fetches or merges from a clone before
-                             removing it
+checks, repairs and cleanup (`--help` on each):
+  check                      show why a start is refused: secrets or live data the grant scan finds
+  selftest                   check the sandbox holds for a project (network, mounts, podman) in a
+                             throwaway session
+  accept-grant-exposure      last resort: let sessions start although a grant holds secrets or live
+                             data (for what the scan finds now)
+  accept-history-secrets     let sessions start although secret file names are in git history
+                             (revoke those secrets first)
+  reset-state                wipe a project's agent memory, settings and transcripts (asks; a copy
+                             goes to its backups)
+  purge                      delete a project's agent state, inbox and backups for good (lists them;
+                             --yes deletes)
+  clean                      delete the clones that clone-mode sessions left (fetch what you want
+                             from them first)
+
+refused at start? `ab project check <p>` says why.
 
 examples:
   ab project add web ~/repos/web --preset build
@@ -118,196 +120,43 @@ Scaffold a new project with a safe-by-construction layout (secrets masked, live 
 
 ```text
 usage: ab project init [-h] [--upstream URL] [--preset PRESET] [--data-ro DIR]
-                       [--data-rw DIR] [--egress MODE] [--code ro|rw]
-                       [--extra-domain DOMAIN] [--build-memory SIZE]
-                       [--base-branch BRANCH] [--profile on|off]
-                       [--mask-skip DIR] [--mask PATH] [--podman TIER]
-                       [--compose-project NAME] [--dev-image PATTERN]
-                       [--swap TARGET=STANDIN] [--toulmin | --no-toulmin]
-                       [--data-env on|off] [--data-bind on|off] [--mount MODE]
-                       [--observe-logs | --no-observe-logs] [--lan-addr ADDR]
-                       [--deploy-port PORT] [--deploy-bind DIR]
-                       [--deploy-file PATH] [--deploy-compose PATH]
-                       [--deploy-external NAME] [--accept-history-secrets]
-                       [--i-understand-grant-exposure] [--reattach | --fresh]
+                       [--data-rw DIR] [--reattach | --fresh]
                        {pod,python} name
 
-scaffold a new project with a grantcheck-clean layout (secrets masked, live data in a named volume), then register it
+create ~/repos/<name> (AB_REPOS_DIR) from a template, as a git repo that keeps secrets and live data out of the code, and register it
 
 positional arguments:
-  {pod,python}          which scaffold to create: `pod` (a compose/dev-stack
-                        service, live data in a named volume) or `python` (a
-                        script/library, data path from DATA_DIR)
-  name                  project name; the repo is created at
-                        <repos_dir>/<name> and registered under it
+  {pod,python}     `pod`: a compose service, its data in a named volume;
+                   `python`: a script or library that reads its data folder
+                   from DATA_DIR
+  name             project name (also the folder name)
 
 options:
-  -h, --help            show this help message and exit
-  --upstream URL        git URL to add as origin and push to (an off-box CODE
-                        backup; it does NOT back up .env or the data volume)
-  --preset PRESET       security profile (default: the template's own — pod:
-                        build, python: script). One of: lockdown — review-
-                        only: no network beyond the model API, no podman
-                        access, approvals on; build — build, run and test the
-                        project's own pod/dev stack (packages egress); pods —
-                        alias of build; build-open — like build, with open web
-                        egress for fetching arbitrary sites; script — scripts
-                        and data processing, no podman access (packages
-                        egress); python — alias of script; research — review,
-                        planning and open web research; no podman access; the
-                        project root is read-write (see planner for a read-
-                        only one); planner — read and plan, never edit: the
-                        project root is read-only; write the plan to a data_rw
-                        grant (packages egress, no podman access); operate —
-                        inspect a live stack (observe tier); data grants are
-                        read-only; analysis-offline — sensitive data, no
-                        egress beyond the model API, no podman access, data
-                        read-only. A file in ~/.config/agentbox/presets/ adds
-                        one of your own (it inherits lockdown's values for
-                        every key it omits). `ab project show` prints what a
-                        preset resolves to, and where each value came from
-  --data-ro DIR         an extra directory to mount read-only (repeatable);
-                        for input data that lives outside the code grant
-  --data-rw DIR         an extra directory to mount read-write (repeatable);
-                        for output data outside the code grant
-  --egress MODE         network egress: `locked` (model API only), `packages`
-                        (+ package registries), or `open` (+ any public host);
-                        the LAN and host are always refused. Overrides the
-                        preset (default: inherited from the preset)
-  --code ro|rw          the project root: `ro` mounts it read-only (write
-                        plans and notes to a --data-rw directory outside it),
-                        `rw` read-write. Overrides the preset (planner is ro,
-                        the others rw)
-  --extra-domain DOMAIN
-                        add a domain to the egress allowlist (repeatable)
-  --build-memory SIZE   memory limit for each build in the dev tier (default:
-                        2g, e.g. 4g)
-  --base-branch BRANCH  the branch this project's work lands on (e.g.
-                        mags/integration). The end-of-session scan names that
-                        branch's new commits one by one instead of reporting a
-                        count. agentbox neither creates nor checks out the
-                        branch; when a tool like MAGS-CodeDev has its own
-                        base_branch setting, give the same name here
-  --profile on|off      whether this project's sessions load the host-owned
-                        profile (skills, sub-agents, commands, instructions,
-                        settings) and the agent's plugins (default: on). `off`
-                        also means the harness image rather than any user
-                        image layer; agentbox's own session notes still apply.
-                        `ab session start --no-profile` does the same for one
-                        run
-  --mask-skip DIR       a folder (relative to root) the secret-mask walk skips
-                        for speed on huge trees; NOT an exemption — grantcheck
-                        still scans it (repeatable)
-  --mask PATH           mask a file or directory in sessions, on top of the
-                        secret masks: it exists, reads empty and is read-only,
-                        in the agent's container and in any it starts. A bare
-                        name (`data`) masks every file or directory of that
-                        name anywhere in the grants, as `.env` is; `./data` or
-                        `deploy/state` masks that one path under the root. A
-                        masked directory is left out of the pre-session backup
-                        and the end-of-session scan: it is yours to back up
-                        (repeatable)
-  --podman TIER         podman tier: `none`, `observe` (read the live stack),
-                        or `dev` (run the agent's own <project>-dev stack).
-                        `observe` and `dev` keep the preset's live-stack
-                        component (`live = observe` on build, pods and
-                        operate); `none` removes it too, so the agent has no
-                        podman access at all. `--unset podman` returns the
-                        whole value to the preset's. `exec` is refused — not
-                        built (default: inherited from the preset)
-  --compose-project NAME
-                        the live stack's compose project name for the observe
-                        tier (default: the project name)
-  --dev-image PATTERN   dev tier: also allow running or building from images
-                        matching this name pattern (e.g. localhost/myapp:*);
-                        by default only allowlisted registries and this
-                        project's builds (repeatable)
-  --swap TARGET=STANDIN
-                        show the agent `STANDIN` in place of the masked file
-                        `TARGET`, in every directory that has one
-                        (repeatable), e.g. --swap .env.local=.env.dev. TARGET
-                        must be a name the masks cover (.env, .env.*, *.env,
-                        .netrc, .pgpass, *.pem, *.key, *.p12, *.pfx, *.jks;
-                        anything under secrets/) and STANDIN must not be, so a
-                        swap can never uncover a secret. Merged with the
-                        default .env=.env.dev; a mapping for the same target
-                        replaces it
-  --toulmin, --no-toulmin
-                        the Toulmin integration: sessions ask `tm` for a
-                        socket directory and a bridge, mount them, hand the
-                        agent an MCP entry for the tool server, and report the
-                        session's clone, base and head back
-                        (docs/agentbox_toulmin_integration.md). Default: off
-  --data-env on|off     `on`: sessions see the REAL env files (`.env`,
-                        `.env.*`, `*.env`) anywhere in the project root, read-
-                        write, instead of the masks and the dev swap
-                        (`.env.dev` shown at `.env`). `.netrc`, `.pgpass`,
-                        `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
-                        `secrets/` and every env file in a --data-ro/--data-rw
-                        grant stay masked. WARNING: only for an agent you
-                        trust: the agent can read/print/send these secrets;
-                        masks are the safety net you are turning off. Refused
-                        under a ceiling preset (lockdown) and in clone mode.
-                        Default: off
-  --data-bind on|off    `on`: the live data in the project's `./data` is
-                        visible and WRITABLE to the agent; the grant check
-                        does not refuse live data or compose data binds under
-                        it, and the pre-session snapshot leaves it out (it is
-                        not a data backup: `./data` is yours to back up).
-                        Secret files in it stay masked. WARNING: only for an
-                        agent you trust: the agent can read/print/send these
-                        secrets; masks are the safety net you are turning off.
-                        Refused under a ceiling preset (lockdown), in clone
-                        mode, with a read-only root (`--code ro`), with a
-                        read-only-data preset and with a mask over ./data.
-                        Default: off
-  --mount MODE          how the root reaches a session: `checkout` binds your
-                        working tree (the default); `clone` binds a fresh
-                        clone on branch agentbox/<session> at the same path
-                        and never mounts your checkout, its .git or anything
-                        untracked (the default when --toulmin is on and the
-                        root is a git repository; the clone stays under the
-                        project's directory until `ab project clean`)
-  --observe-logs, --no-observe-logs
-                        let the observe tier read the live stack's logs
-                        (default: off; logs can hold secrets, and what the
-                        agent reads goes to its model provider)
-  --lan-addr ADDR       `ab deploy`: the IPv4 address of this host the live
-                        stack publishes on (`ab deploy --lan ADDR:PORT` stores
-                        it too)
-  --deploy-port PORT    `ab deploy`: a host port the live stack may publish on
-                        the LAN address (repeatable; `ab deploy --lan
-                        ADDR:PORT` adds one)
-  --deploy-bind DIR     `ab deploy`: a host directory the live stack may bind
-                        (a media library, a data dir; repeatable). Not the
-                        project's root, another project's grant, $HOME, a
-                        system or agentbox directory
-  --deploy-file PATH    `ab deploy`: an untracked file (root-relative) copied
-                        into the deploy copy next to the real .env, which is
-                        always copied (repeatable)
-  --deploy-compose PATH
-                        `ab deploy`: the compose file, root-relative, when it
-                        is not at the root (e.g. deploy/compose.yaml); the
-                        real .env is still the root's
-  --deploy-external NAME
-                        `ab deploy`: an `external:` volume or network the live
-                        stack may use (repeatable); agentbox never creates or
-                        removes it
-  --accept-history-secrets
-                        register even though masked file names (.env, *.key,
-                        ...) are in git history
-  --i-understand-grant-exposure
-                        register even though the grant holds secrets or live
-                        data (a grant is for code; move them outside it or add
-                        a mask)
-  --reattach            the name has agent state on disk that was made for a
-                        different root: carry it over to this root on purpose
-                        (memory, inbox, backups and built-image record
-                        included)
-  --fresh               the name has agent state on disk: archive it first
-                        (every agent's state and the built-image record go to
-                        <project>/backups/agent-state-<stamp>/) and start
-                        empty
+  -h, --help       show this help message and exit
+  --upstream URL   git remote to push the first commit to (code only, not .env
+                   or data)
+  --preset PRESET  security preset (the list is below)
+  --data-ro DIR    also mount this folder read-only (input data outside the
+                   root; repeatable)
+  --data-rw DIR    also mount this folder read-write (output data outside the
+                   root; repeatable)
+  --reattach       only when the name has old agent state from another folder:
+                   keep it
+  --fresh          only when the name has old agent state: archive it to
+                   backups and start empty
+
+presets (default: the template's; pod: build, python: script):
+  lockdown          review only: model API only, no podman, approvals on
+  build (pods)      build, run and test the project's own dev stack (package registries)
+  build-open        like build, plus the open web
+  script (python)   scripts and data processing, no podman (package registries)
+  research          review, plan and research on the open web; no podman; root writable
+  planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
+  operate           inspect the deployed stack (observe tier); data read-only
+  analysis-offline  sensitive data: model API only, no podman, data read-only
+
+Any `ab project set` flag works here too (see `ab project set --help`).
+Then: ab session start claude <name>
 
 examples:
   ab project init pod filelab
@@ -320,200 +169,44 @@ Register a project with a preset, validating it against overlap and grant exposu
 
 ```text
 usage: ab project add [-h] --preset PRESET [--data-ro DIR] [--data-rw DIR]
-                      [--egress MODE] [--code ro|rw] [--extra-domain DOMAIN]
-                      [--build-memory SIZE] [--base-branch BRANCH]
-                      [--profile on|off] [--mask-skip DIR] [--mask PATH]
-                      [--podman TIER] [--compose-project NAME]
-                      [--dev-image PATTERN] [--swap TARGET=STANDIN]
-                      [--toulmin | --no-toulmin] [--data-env on|off]
-                      [--data-bind on|off] [--mount MODE] [--reviews BUILDER]
-                      [--observe-logs | --no-observe-logs] [--lan-addr ADDR]
-                      [--deploy-port PORT] [--deploy-bind DIR]
-                      [--deploy-file PATH] [--deploy-compose PATH]
-                      [--deploy-external NAME] [--accept-history-secrets]
-                      [--i-understand-grant-exposure] [--reattach | --fresh]
+                      [--reviews BUILDER] [--reattach | --fresh]
                       name [root]
 
-register a project with a preset (validated against overlap and grant exposure)
+register an existing code folder
 
 positional arguments:
-  name                  a short name for the project (lower-case letters,
-                        digits, '-' or '_')
-  root                  path to the project's code directory — the read-write
-                        grant; must exist and not overlap another project or a
-                        protected path. Optional with --reviews: a clone of
-                        the builder is made next to the builder's root
+  name               a short name for the project (lower-case letters, digits,
+                     '-' or '_')
+  root               the code folder (the root): it must not overlap another
+                     project's. Not needed with --reviews
 
 options:
-  -h, --help            show this help message and exit
-  --preset PRESET       security profile. One of: lockdown — review-only: no
-                        network beyond the model API, no podman access,
-                        approvals on; build — build, run and test the
-                        project's own pod/dev stack (packages egress); pods —
-                        alias of build; build-open — like build, with open web
-                        egress for fetching arbitrary sites; script — scripts
-                        and data processing, no podman access (packages
-                        egress); python — alias of script; research — review,
-                        planning and open web research; no podman access; the
-                        project root is read-write (see planner for a read-
-                        only one); planner — read and plan, never edit: the
-                        project root is read-only; write the plan to a data_rw
-                        grant (packages egress, no podman access); operate —
-                        inspect a live stack (observe tier); data grants are
-                        read-only; analysis-offline — sensitive data, no
-                        egress beyond the model API, no podman access, data
-                        read-only. A file in ~/.config/agentbox/presets/ adds
-                        one of your own (it inherits lockdown's values for
-                        every key it omits). `ab project show` prints what a
-                        preset resolves to, and where each value came from
-  --data-ro DIR         an extra directory to mount read-only (repeatable);
-                        for input data that lives outside the code grant
-  --data-rw DIR         an extra directory to mount read-write (repeatable);
-                        for output data outside the code grant
-  --egress MODE         network egress: `locked` (model API only), `packages`
-                        (+ package registries), or `open` (+ any public host);
-                        the LAN and host are always refused. Overrides the
-                        preset (default: inherited from the preset)
-  --code ro|rw          the project root: `ro` mounts it read-only (write
-                        plans and notes to a --data-rw directory outside it),
-                        `rw` read-write. Overrides the preset (planner is ro,
-                        the others rw)
-  --extra-domain DOMAIN
-                        add a domain to the egress allowlist (repeatable)
-  --build-memory SIZE   memory limit for each build in the dev tier (default:
-                        2g, e.g. 4g)
-  --base-branch BRANCH  the branch this project's work lands on (e.g.
-                        mags/integration). The end-of-session scan names that
-                        branch's new commits one by one instead of reporting a
-                        count. agentbox neither creates nor checks out the
-                        branch; when a tool like MAGS-CodeDev has its own
-                        base_branch setting, give the same name here
-  --profile on|off      whether this project's sessions load the host-owned
-                        profile (skills, sub-agents, commands, instructions,
-                        settings) and the agent's plugins (default: on). `off`
-                        also means the harness image rather than any user
-                        image layer; agentbox's own session notes still apply.
-                        `ab session start --no-profile` does the same for one
-                        run
-  --mask-skip DIR       a folder (relative to root) the secret-mask walk skips
-                        for speed on huge trees; NOT an exemption — grantcheck
-                        still scans it (repeatable)
-  --mask PATH           mask a file or directory in sessions, on top of the
-                        secret masks: it exists, reads empty and is read-only,
-                        in the agent's container and in any it starts. A bare
-                        name (`data`) masks every file or directory of that
-                        name anywhere in the grants, as `.env` is; `./data` or
-                        `deploy/state` masks that one path under the root. A
-                        masked directory is left out of the pre-session backup
-                        and the end-of-session scan: it is yours to back up
-                        (repeatable)
-  --podman TIER         podman tier: `none`, `observe` (read the live stack),
-                        or `dev` (run the agent's own <project>-dev stack).
-                        `observe` and `dev` keep the preset's live-stack
-                        component (`live = observe` on build, pods and
-                        operate); `none` removes it too, so the agent has no
-                        podman access at all. `--unset podman` returns the
-                        whole value to the preset's. `exec` is refused — not
-                        built (default: inherited from the preset)
-  --compose-project NAME
-                        the live stack's compose project name for the observe
-                        tier (default: the project name)
-  --dev-image PATTERN   dev tier: also allow running or building from images
-                        matching this name pattern (e.g. localhost/myapp:*);
-                        by default only allowlisted registries and this
-                        project's builds (repeatable)
-  --swap TARGET=STANDIN
-                        show the agent `STANDIN` in place of the masked file
-                        `TARGET`, in every directory that has one
-                        (repeatable), e.g. --swap .env.local=.env.dev. TARGET
-                        must be a name the masks cover (.env, .env.*, *.env,
-                        .netrc, .pgpass, *.pem, *.key, *.p12, *.pfx, *.jks;
-                        anything under secrets/) and STANDIN must not be, so a
-                        swap can never uncover a secret. Merged with the
-                        default .env=.env.dev; a mapping for the same target
-                        replaces it
-  --toulmin, --no-toulmin
-                        the Toulmin integration: sessions ask `tm` for a
-                        socket directory and a bridge, mount them, hand the
-                        agent an MCP entry for the tool server, and report the
-                        session's clone, base and head back
-                        (docs/agentbox_toulmin_integration.md). Default: off
-  --data-env on|off     `on`: sessions see the REAL env files (`.env`,
-                        `.env.*`, `*.env`) anywhere in the project root, read-
-                        write, instead of the masks and the dev swap
-                        (`.env.dev` shown at `.env`). `.netrc`, `.pgpass`,
-                        `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
-                        `secrets/` and every env file in a --data-ro/--data-rw
-                        grant stay masked. WARNING: only for an agent you
-                        trust: the agent can read/print/send these secrets;
-                        masks are the safety net you are turning off. Refused
-                        under a ceiling preset (lockdown) and in clone mode.
-                        Default: off
-  --data-bind on|off    `on`: the live data in the project's `./data` is
-                        visible and WRITABLE to the agent; the grant check
-                        does not refuse live data or compose data binds under
-                        it, and the pre-session snapshot leaves it out (it is
-                        not a data backup: `./data` is yours to back up).
-                        Secret files in it stay masked. WARNING: only for an
-                        agent you trust: the agent can read/print/send these
-                        secrets; masks are the safety net you are turning off.
-                        Refused under a ceiling preset (lockdown), in clone
-                        mode, with a read-only root (`--code ro`), with a
-                        read-only-data preset and with a mask over ./data.
-                        Default: off
-  --mount MODE          how the root reaches a session: `checkout` binds your
-                        working tree (the default); `clone` binds a fresh
-                        clone on branch agentbox/<session> at the same path
-                        and never mounts your checkout, its .git or anything
-                        untracked (the default when --toulmin is on and the
-                        root is a git repository; the clone stays under the
-                        project's directory until `ab project clean`)
-  --reviews BUILDER     make this a reviewer of project BUILDER: its root is a
-                        clone of BUILDER's repository (`ab project add` makes
-                        one next to BUILDER's root when no root is given),
-                        which `ab project sync` brings to BUILDER's last
-                        commit, handing the reviewer's reviews/*.md to
-                        BUILDER's .review/
-  --observe-logs, --no-observe-logs
-                        let the observe tier read the live stack's logs
-                        (default: off; logs can hold secrets, and what the
-                        agent reads goes to its model provider)
-  --lan-addr ADDR       `ab deploy`: the IPv4 address of this host the live
-                        stack publishes on (`ab deploy --lan ADDR:PORT` stores
-                        it too)
-  --deploy-port PORT    `ab deploy`: a host port the live stack may publish on
-                        the LAN address (repeatable; `ab deploy --lan
-                        ADDR:PORT` adds one)
-  --deploy-bind DIR     `ab deploy`: a host directory the live stack may bind
-                        (a media library, a data dir; repeatable). Not the
-                        project's root, another project's grant, $HOME, a
-                        system or agentbox directory
-  --deploy-file PATH    `ab deploy`: an untracked file (root-relative) copied
-                        into the deploy copy next to the real .env, which is
-                        always copied (repeatable)
-  --deploy-compose PATH
-                        `ab deploy`: the compose file, root-relative, when it
-                        is not at the root (e.g. deploy/compose.yaml); the
-                        real .env is still the root's
-  --deploy-external NAME
-                        `ab deploy`: an `external:` volume or network the live
-                        stack may use (repeatable); agentbox never creates or
-                        removes it
-  --accept-history-secrets
-                        register even though masked file names (.env, *.key,
-                        ...) are in git history
-  --i-understand-grant-exposure
-                        register even though the grant holds secrets or live
-                        data (a grant is for code; move them outside it or add
-                        a mask)
-  --reattach            the name has agent state on disk that was made for a
-                        different root: carry it over to this root on purpose
-                        (memory, inbox, backups and built-image record
-                        included)
-  --fresh               the name has agent state on disk: archive it first
-                        (every agent's state and the built-image record go to
-                        <project>/backups/agent-state-<stamp>/) and start
-                        empty
+  -h, --help         show this help message and exit
+  --preset PRESET    security preset (the list is below)
+  --data-ro DIR      also mount this folder read-only (input data outside the
+                     root; repeatable)
+  --data-rw DIR      also mount this folder read-write (output data outside
+                     the root; repeatable)
+  --reviews BUILDER  make this a reviewer of project BUILDER, in a clone of
+                     its repo (made next to it when no root is given); `ab
+                     project sync` updates it
+  --reattach         only when the name has old agent state from another
+                     folder: keep it
+  --fresh            only when the name has old agent state: archive it to
+                     backups and start empty
+
+presets:
+  lockdown          review only: model API only, no podman, approvals on
+  build (pods)      build, run and test the project's own dev stack (package registries)
+  build-open        like build, plus the open web
+  script (python)   scripts and data processing, no podman (package registries)
+  research          review, plan and research on the open web; no podman; root writable
+  planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
+  operate           inspect the deployed stack (observe tier); data read-only
+  analysis-offline  sensitive data: model API only, no podman, data read-only
+
+Any `ab project set` flag works here too (see `ab project set --help`).
+Then: ab session start claude <name>. Refused? `ab project check <name>` says why.
 
 examples:
   ab project add web ~/repos/web --preset build
@@ -575,221 +268,118 @@ usage: ab project set [-h] [--preset PRESET] [--data-ro DIR] [--data-rw DIR]
                       [--deploy-port PORT] [--deploy-bind DIR]
                       [--deploy-file PATH] [--deploy-compose PATH]
                       [--deploy-external NAME] [--accept-history-secrets]
-                      [--i-understand-grant-exposure] [--unset KEY]
-                      [--clear-data-ro] [--clear-data-rw]
-                      [--clear-extra-domains] [--clear-dev-images]
-                      [--clear-mask-skip] [--clear-mask]
-                      [--clear-deploy-ports] [--clear-deploy-binds]
-                      [--clear-deploy-files] [--clear-deploy-external]
-                      [--clear-deploy-adopted]
+                      [--accept-grant-exposure] [--unset KEY]
                       name
 
-change a registered project's settings in place (re-validated; refused while a session for it is live)
+change a project's settings (not while its session runs). A flag you give overrides the preset;
+a list flag replaces the stored list. `ab project show` prints the result. To move the root: rm, then add.
 
 positional arguments:
-  name                  the registered project to change (its root cannot be
-                        changed: use `ab project rm` + `ab project add` to
-                        move a code grant)
+  name                  the project to change
 
 options:
   -h, --help            show this help message and exit
-  --preset PRESET       security profile (default: the project's current
-                        preset). One of: lockdown — review-only: no network
-                        beyond the model API, no podman access, approvals on;
-                        build — build, run and test the project's own pod/dev
-                        stack (packages egress); pods — alias of build; build-
-                        open — like build, with open web egress for fetching
-                        arbitrary sites; script — scripts and data processing,
-                        no podman access (packages egress); python — alias of
-                        script; research — review, planning and open web
-                        research; no podman access; the project root is read-
-                        write (see planner for a read-only one); planner —
-                        read and plan, never edit: the project root is read-
-                        only; write the plan to a data_rw grant (packages
-                        egress, no podman access); operate — inspect a live
-                        stack (observe tier); data grants are read-only;
-                        analysis-offline — sensitive data, no egress beyond
-                        the model API, no podman access, data read-only. A
-                        file in ~/.config/agentbox/presets/ adds one of your
-                        own (it inherits lockdown's values for every key it
-                        omits). `ab project show` prints what a preset
-                        resolves to, and where each value came from
-  --data-ro DIR         an extra directory to mount read-only (repeatable);
-                        for input data that lives outside the code grant
-  --data-rw DIR         an extra directory to mount read-write (repeatable);
-                        for output data outside the code grant
-  --egress MODE         network egress: `locked` (model API only), `packages`
-                        (+ package registries), or `open` (+ any public host);
-                        the LAN and host are always refused. Overrides the
-                        preset (default: inherited from the preset)
-  --code ro|rw          the project root: `ro` mounts it read-only (write
-                        plans and notes to a --data-rw directory outside it),
-                        `rw` read-write. Overrides the preset (planner is ro,
-                        the others rw)
+  --preset PRESET       security preset (the list is below)
+  --data-ro DIR         also mount this folder read-only (input data outside
+                        the root; repeatable)
+  --data-rw DIR         also mount this folder read-write (output data outside
+                        the root; repeatable)
+  --egress MODE         network: `locked` (model API only), `packages` (+
+                        package registries) or `open` (+ any public host); the
+                        LAN is always refused
+  --code ro|rw          mount the root read-only or read-write
   --extra-domain DOMAIN
-                        add a domain to the egress allowlist (repeatable)
-  --build-memory SIZE   memory limit for each build in the dev tier (default:
-                        2g, e.g. 4g)
-  --base-branch BRANCH  the branch this project's work lands on (e.g.
-                        mags/integration). The end-of-session scan names that
-                        branch's new commits one by one instead of reporting a
-                        count. agentbox neither creates nor checks out the
-                        branch; when a tool like MAGS-CodeDev has its own
-                        base_branch setting, give the same name here
-  --profile on|off      whether this project's sessions load the host-owned
-                        profile (skills, sub-agents, commands, instructions,
-                        settings) and the agent's plugins (default: on). `off`
-                        also means the harness image rather than any user
-                        image layer; agentbox's own session notes still apply.
-                        `ab session start --no-profile` does the same for one
-                        run
-  --mask-skip DIR       a folder (relative to root) the secret-mask walk skips
-                        for speed on huge trees; NOT an exemption — grantcheck
-                        still scans it (repeatable)
-  --mask PATH           mask a file or directory in sessions, on top of the
-                        secret masks: it exists, reads empty and is read-only,
-                        in the agent's container and in any it starts. A bare
-                        name (`data`) masks every file or directory of that
-                        name anywhere in the grants, as `.env` is; `./data` or
-                        `deploy/state` masks that one path under the root. A
-                        masked directory is left out of the pre-session backup
-                        and the end-of-session scan: it is yours to back up
+                        allow one more domain through the network filter
                         (repeatable)
-  --podman TIER         podman tier: `none`, `observe` (read the live stack),
-                        or `dev` (run the agent's own <project>-dev stack).
-                        `observe` and `dev` keep the preset's live-stack
-                        component (`live = observe` on build, pods and
-                        operate); `none` removes it too, so the agent has no
-                        podman access at all. `--unset podman` returns the
-                        whole value to the preset's. `exec` is refused — not
-                        built (default: inherited from the preset)
+  --build-memory SIZE   memory limit for each build in the dev tier (default
+                        2g)
+  --base-branch BRANCH  the branch work lands on: the end-of-session scan
+                        lists its new commits
+  --profile on|off      load your profile, plugins and personal image in
+                        sessions (default: on)
+  --mask-skip DIR       a huge folder the secret-mask walk skips for speed;
+                        still scanned (repeatable)
+  --mask PATH           hide a file or folder from sessions (it reads empty);
+                        a bare name (`data`) everywhere, `./data` that one
+                        path. Left out of the backup (repeatable)
+  --podman TIER         podman access: `none`, `observe` (read the deployed
+                        stack) or `dev` (run the agent's own <project>-dev
+                        stack)
   --compose-project NAME
-                        the live stack's compose project name for the observe
-                        tier (default: the project name)
-  --dev-image PATTERN   dev tier: also allow running or building from images
-                        matching this name pattern (e.g. localhost/myapp:*);
-                        by default only allowlisted registries and this
-                        project's builds (repeatable)
+                        the deployed stack's compose project, for observe
+                        (default: the project name)
+  --dev-image PATTERN   dev tier: also allow images matching this pattern,
+                        e.g. localhost/myapp:* (repeatable)
   --swap TARGET=STANDIN
-                        show the agent `STANDIN` in place of the masked file
-                        `TARGET`, in every directory that has one
-                        (repeatable), e.g. --swap .env.local=.env.dev. TARGET
-                        must be a name the masks cover (.env, .env.*, *.env,
-                        .netrc, .pgpass, *.pem, *.key, *.p12, *.pfx, *.jks;
-                        anything under secrets/) and STANDIN must not be, so a
-                        swap can never uncover a secret. Merged with the
-                        default .env=.env.dev; a mapping for the same target
-                        replaces it
+                        show STANDIN in place of the masked file TARGET, e.g.
+                        .env.local=.env.dev (repeatable; the default is
+                        .env=.env.dev)
   --toulmin, --no-toulmin
-                        the Toulmin integration: sessions ask `tm` for a
-                        socket directory and a bridge, mount them, hand the
-                        agent an MCP entry for the tool server, and report the
-                        session's clone, base and head back
-                        (docs/agentbox_toulmin_integration.md). Default: off
+                        connect sessions to the Toulmin tool server (needs
+                        `tm`; default: off)
   --data-env on|off     `on`: sessions see the REAL env files (`.env`,
-                        `.env.*`, `*.env`) anywhere in the project root, read-
-                        write, instead of the masks and the dev swap
-                        (`.env.dev` shown at `.env`). `.netrc`, `.pgpass`,
-                        `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`,
-                        `secrets/` and every env file in a --data-ro/--data-rw
-                        grant stay masked. WARNING: only for an agent you
-                        trust: the agent can read/print/send these secrets;
-                        masks are the safety net you are turning off. Refused
-                        under a ceiling preset (lockdown) and in clone mode.
-                        Default: off
-  --data-bind on|off    `on`: the live data in the project's `./data` is
-                        visible and WRITABLE to the agent; the grant check
-                        does not refuse live data or compose data binds under
-                        it, and the pre-session snapshot leaves it out (it is
-                        not a data backup: `./data` is yours to back up).
-                        Secret files in it stay masked. WARNING: only for an
+                        `.env.*`, `*.env`) in the root, instead of the masks
+                        and `.env.dev`; `.netrc`, `.pgpass`, `*.pem`, `*.key`,
+                        `*.p12`, `*.pfx`, `*.jks`, `secrets/` stay masked.
+                        WARNING: only for an agent you trust: the agent can
+                        read/print/send these secrets; masks are the safety
+                        net you are turning off. Default: off
+  --data-bind on|off    `on`: the live data in `./data` is visible and
+                        writable, and not backed up. WARNING: only for an
                         agent you trust: the agent can read/print/send these
                         secrets; masks are the safety net you are turning off.
-                        Refused under a ceiling preset (lockdown), in clone
-                        mode, with a read-only root (`--code ro`), with a
-                        read-only-data preset and with a mask over ./data.
                         Default: off
-  --mount MODE          how the root reaches a session: `checkout` binds your
-                        working tree (the default); `clone` binds a fresh
-                        clone on branch agentbox/<session> at the same path
-                        and never mounts your checkout, its .git or anything
-                        untracked (the default when --toulmin is on and the
-                        root is a git repository; the clone stays under the
-                        project's directory until `ab project clean`)
-  --reviews BUILDER     make this a reviewer of project BUILDER: its root is a
-                        clone of BUILDER's repository (`ab project add` makes
-                        one next to BUILDER's root when no root is given),
-                        which `ab project sync` brings to BUILDER's last
-                        commit, handing the reviewer's reviews/*.md to
-                        BUILDER's .review/
+  --mount MODE          `checkout` (default): sessions edit your folder;
+                        `clone`: each session works in its own clone, on
+                        branch agentbox/<session>
+  --reviews BUILDER     make this a reviewer of project BUILDER, in a clone of
+                        its repo (made next to it when no root is given); `ab
+                        project sync` updates it
   --observe-logs, --no-observe-logs
-                        let the observe tier read the live stack's logs
-                        (default: off; logs can hold secrets, and what the
-                        agent reads goes to its model provider)
-  --lan-addr ADDR       `ab deploy`: the IPv4 address of this host the live
-                        stack publishes on (`ab deploy --lan ADDR:PORT` stores
-                        it too)
-  --deploy-port PORT    `ab deploy`: a host port the live stack may publish on
-                        the LAN address (repeatable; `ab deploy --lan
-                        ADDR:PORT` adds one)
-  --deploy-bind DIR     `ab deploy`: a host directory the live stack may bind
-                        (a media library, a data dir; repeatable). Not the
-                        project's root, another project's grant, $HOME, a
-                        system or agentbox directory
-  --deploy-file PATH    `ab deploy`: an untracked file (root-relative) copied
-                        into the deploy copy next to the real .env, which is
-                        always copied (repeatable)
+                        let observe read the deployed stack's logs (default:
+                        off; logs can hold secrets)
+  --lan-addr ADDR       `ab deploy`: this host's LAN address to publish on
+  --deploy-port PORT    `ab deploy`: a port the stack may publish (repeatable)
+  --deploy-bind DIR     `ab deploy`: a host folder the stack may bind, e.g. a
+                        media library (repeatable)
+  --deploy-file PATH    `ab deploy`: an untracked file copied in beside .env
+                        (repeatable)
   --deploy-compose PATH
-                        `ab deploy`: the compose file, root-relative, when it
-                        is not at the root (e.g. deploy/compose.yaml); the
-                        real .env is still the root's
+                        `ab deploy`: the compose file, when it is not at the
+                        root
   --deploy-external NAME
-                        `ab deploy`: an `external:` volume or network the live
-                        stack may use (repeatable); agentbox never creates or
-                        removes it
+                        `ab deploy`: an `external:` volume or network the
+                        stack may use (repeatable)
   --accept-history-secrets
-                        register even though masked file names (.env, *.key,
-                        ...) are in git history
-  --i-understand-grant-exposure
-                        register even though the grant holds secrets or live
-                        data (a grant is for code; move them outside it or add
-                        a mask)
-  --unset KEY           drop a stored setting so the preset's value applies
-                        again (repeatable); one of: compose, egress, podman,
-                        caps, secrets, approvals, data, code, data_ro,
+                        go ahead although secret file names (.env, *.key, ...)
+                        are in git history
+  --accept-grant-exposure
+                        go ahead although a grant holds secrets or live data
+                        (better: move them out or --mask them)
+  --unset KEY           drop a setting so the preset's value applies again; a
+                        list is emptied (repeatable). One of: compose, egress,
+                        podman, caps, secrets, approvals, data, code, data_ro,
                         data_rw, extra_domains, compose_project, observe_logs,
                         dev_images, mask_skip, swap, mask, toulmin, data_env,
                         data_bind, mount, reviews, base_branch, build_memory,
                         profile, lan_addr, deploy_ports, deploy_binds,
                         deploy_files, deploy_compose, deploy_external,
                         deploy_adopted
-  --clear-data-ro       empty the data_ro list (the same as --unset data_ro)
-  --clear-data-rw       empty the data_rw list (the same as --unset data_rw)
-  --clear-extra-domains
-                        empty the extra_domains list (the same as --unset
-                        extra_domains)
-  --clear-dev-images    empty the dev_images list (the same as --unset
-                        dev_images)
-  --clear-mask-skip     empty the mask_skip list (the same as --unset
-                        mask_skip)
-  --clear-mask          empty the mask list (the same as --unset mask)
-  --clear-deploy-ports  empty the deploy_ports list (the same as --unset
-                        deploy_ports)
-  --clear-deploy-binds  empty the deploy_binds list (the same as --unset
-                        deploy_binds)
-  --clear-deploy-files  empty the deploy_files list (the same as --unset
-                        deploy_files)
-  --clear-deploy-external
-                        empty the deploy_external list (the same as --unset
-                        deploy_external)
-  --clear-deploy-adopted
-                        empty the deploy_adopted list (the same as --unset
-                        deploy_adopted)
+
+presets:
+  lockdown          review only: model API only, no podman, approvals on
+  build (pods)      build, run and test the project's own dev stack (package registries)
+  build-open        like build, plus the open web
+  script (python)   scripts and data processing, no podman (package registries)
+  research          review, plan and research on the open web; no podman; root writable
+  planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
+  operate           inspect the deployed stack (observe tier); data read-only
+  analysis-offline  sensitive data: model API only, no podman, data read-only
 
 examples:
   ab project set web --egress open
   ab project set web --preset analysis-offline
-  ab project set web --unset egress --clear-extra-domains
+  ab project set web --unset egress --unset extra_domains
 ```
 
 ### `ab project rm`
@@ -799,11 +389,10 @@ Remove projects from the registry; their files, state and backups are left untou
 ```text
 usage: ab project rm [-h] name [name ...]
 
-remove one or more projects from the registry (files, state and backups are untouched)
+unregister projects (files, agent state and backups stay; see purge, clean)
 
 positional arguments:
-  name        one or more registered project names (all-or-nothing: a bad name
-              removes none)
+  name        project names (a bad name removes none)
 
 options:
   -h, --help  show this help message and exit
@@ -820,7 +409,7 @@ Bring a reviewer project's clone up to date with its builder (allowed while eith
 ```text
 usage: ab project sync [-h] [--branch BRANCH] name
 
-bring a reviewer's clone to its builder's last commit and hand the reviewer's reviews to the builder (host side; neither agent can reach the other's tree)
+reviewer projects: move the reviewer's clone to the builder's last commit and copy its reviews/*.md to the builder's .review/
 
 positional arguments:
   name             a reviewer project (`--reviews`), or a builder to sync all
@@ -844,13 +433,16 @@ Read-only: run the grant scan a session runs, print the findings, and say whethe
 ```text
 usage: ab project check [-h] name
 
-show what the grant scan finds now and whether it matches what was accepted (read-only)
+show why a start is refused: secrets or live data the grant scan finds
 
 positional arguments:
   name        the registered project to scan
 
 options:
   -h, --help  show this help message and exit
+
+To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:
+`ab project accept-grant-exposure <p>`.
 
 examples:
   ab project check web
@@ -863,7 +455,7 @@ Remove a project's per-session clones (clone mode) that no live session uses.
 ```text
 usage: ab project clean [-h] [--yes] name
 
-remove the per-session clones a project's clone-mode sessions left (not a live session's); the owner fetches or merges from a clone before removing it
+delete the clones that clone-mode sessions left (fetch what you want from them first)
 
 positional arguments:
   name        the project whose clones to remove
@@ -884,7 +476,7 @@ Spin up a throwaway session and prove the sandbox boundaries hold (posture, egre
 ```text
 usage: ab project selftest [-h] [--json] {claude,omp,pi} name
 
-prove the sandbox boundaries hold for a project (posture, egress, mounts, podman scoping), in a throwaway session
+check the sandbox holds for a project (network, mounts, podman) in a throwaway session
 
 positional arguments:
   {claude,omp,pi}  agent to run the checks as
@@ -906,7 +498,7 @@ Record that you accept the secrets/live data grantcheck found in a project's gra
 ```text
 usage: ab project accept-grant-exposure [-h] name
 
-accept that this project's grant holds secrets or live data the agent can read
+last resort: let sessions start although a grant holds secrets or live data (for what the scan finds now)
 
 positional arguments:
   name        the registered project to record the acknowledgement for
@@ -925,7 +517,7 @@ Record that you accept (after rotating) the masked file names in a project's git
 ```text
 usage: ab project accept-history-secrets [-h] name
 
-accept (after rotating them) the masked file names now in a project's git history
+let sessions start although secret file names are in git history (revoke those secrets first)
 
 positional arguments:
   name        the registered project to record the acknowledgement for
@@ -944,7 +536,7 @@ Wipe a project's agent state (memory, settings, transcripts), keeping a copy.
 ```text
 usage: ab project reset-state [-h] [--yes] name
 
-wipe a project's agent state (memory, settings, transcripts); asks first, keeps a copy in the backups dir
+wipe a project's agent memory, settings and transcripts (asks; a copy goes to its backups)
 
 positional arguments:
   name        the registered project whose agent state to wipe
@@ -963,7 +555,7 @@ examples:
 ```text
 usage: ab project purge [-h] [--yes] name
 
-delete a project's agent state and inbox outright (asks for --yes; the only command that deletes them)
+delete a project's agent state, inbox and backups for good (lists them; --yes deletes)
 
 positional arguments:
   name        the project whose agent state to delete (registered or not)
@@ -986,26 +578,25 @@ The live runs — start one, attach to it, list, preview, kill and garbage-colle
 ```text
 usage: ab session [-h] <verb> ...
 
-the live runs. `start` creates one in the foreground (one per project); every other verb names a project or a session id.
+agent runs, one per project. A session ends when its agent exits or its terminal closes; to leave one running, start it in `ab screen`. Verbs take a project or a session id.
 
 positional arguments:
   <verb>
-    start     start an agent session in the foreground (one per project)
-    attach    re-attach a terminal to the session already running for a
-              project
+    start     run an agent on a project in this terminal
+    attach    open another terminal on a running session (detach it with
+              ctrl-p ctrl-q)
     ls        list sessions with their project, start time, age and idle time
-    kill      tear down a session and everything it created (keeps its logs
-              and end-of-session scan)
+    kill      end a session you cannot quit normally (your files stay; logs
+              and the scan are kept)
 
 options:
   -h, --help  show this help message and exit
 
-advanced verbs (rarely needed; `--help` on each):
-  preview                    open a session's dev service on 127.0.0.1 (reach it from your desktop
-                             with ssh -L)
-  gc                         remove what dead sessions left (containers, networks, sockets) and
-                             storage nothing can use: session-built images, superseded personal
-                             image layers, unused profile snapshots (runs automatically after boot)
+less common (`--help` on each):
+  preview                    serve a port of a service the session started (its dev stack) on
+                             127.0.0.1; reach it with ssh -L
+  gc                         remove what dead sessions left and images nothing uses (runs by itself
+                             after a boot; backups, state and clones stay)
 
 examples:
   ab session start claude web
@@ -1025,7 +616,8 @@ usage: ab session start [-h] [--shell] [--no-tty] [--no-profile]
                         [--timeout SECONDS]
                         {claude,omp,pi} project
 
-start an agent session in the foreground (one per project)
+run an agent on a project in this terminal. The session ends when you quit the agent or
+close the terminal; to leave it running and come back later, use `ab screen start`.
 
 positional arguments:
   {claude,omp,pi}    the agent to run
@@ -1036,19 +628,21 @@ options:
   -h, --help         show this help message and exit
   --shell            run a bash shell in the sandbox instead of the agent
   --no-tty           do not allocate a TTY (for non-interactive or piped runs)
-  --no-profile       for this run only: load no host-owned profile (skills,
-                     sub-agents, commands, instructions, settings) and no
-                     plugins, and use the harness image. agentbox's own
-                     session notes still apply. `ab project set <p> --profile
-                     off` makes it permanent
+  --no-profile       this run only: no profile, plugins or personal image (`ab
+                     project set <p> --profile off` for good)
   --timeout SECONDS  time limit for a non-interactive run (default 3600;
                      ignored for interactive sessions)
+
+the work: by default the agent edits your folder itself (review it with git). With
+  `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,
+  ~/.local/share/agentbox/projects/<p>/clones/<session>/; fetch that branch from there.
+before: the grants are scanned (a refusal: `ab project check <p>`) and the root is backed up.
+after: the sandbox is removed and what changed is scanned (anything notable is printed).
 
 examples:
   ab session start claude web
   ab session start claude web --shell         a bash shell in the sandbox instead of the agent
   ab session start claude web -- --resume     pass everything after -- to the agent
-  ab session attach web                       re-attach to the session already running
 ```
 
 ### `ab session attach`
@@ -1058,7 +652,7 @@ Re-attach a terminal to the session already running for a project (or a session 
 ```text
 usage: ab session attach [-h] project
 
-re-attach a terminal to the session already running for a project
+open another terminal on a running session (detach it with ctrl-p ctrl-q)
 
 positional arguments:
   project     the project whose running session to attach to (one per
@@ -1095,7 +689,7 @@ Tear down a session and everything it created, keeping its logs and end-of-sessi
 ```text
 usage: ab session kill [-h] session
 
-tear down a session and everything it created (keeps its logs and end-of-session scan)
+end a session you cannot quit normally (your files stay; logs and the scan are kept)
 
 positional arguments:
   session     the project whose session to tear down, or the session id itself
@@ -1116,7 +710,7 @@ Publish one dev-stack service of a session on 127.0.0.1 so you can reach it over
 ```text
 usage: ab session preview [-h] [--port PORT] [--stop] session [SERVICE:PORT]
 
-open a session's dev service on 127.0.0.1 (reach it from your desktop with ssh -L)
+serve a port of a service the session started (its dev stack) on 127.0.0.1; reach it with ssh -L
 
 positional arguments:
   session       the project whose session to preview, or the session id itself
@@ -1143,7 +737,7 @@ Remove containers, networks and sockets left by dead sessions (also runs after b
 ```text
 usage: ab session gc [-h]
 
-remove what dead sessions left (containers, networks, sockets) and storage nothing can use: session-built images, superseded personal image layers, unused profile snapshots (runs automatically after boot)
+remove what dead sessions left and images nothing uses (runs by itself after a boot; backups, state and clones stay)
 
 options:
   -h, --help  show this help message and exit
@@ -1161,7 +755,7 @@ tmux workspaces, one per project: agent panes (each an `ab session start`) and h
 ```text
 usage: ab screen [-h] <verb> ...
 
-tmux workspaces, one per project (`ab-<project>`): agent panes that enter the sandbox through `ab session start` and host shells, laid out from ~/.config/agentbox/screen.toml. Both projects must be registered; every pane opens in the project's root.
+tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. Detach with Ctrl-b d; the agents keep running.
 
 positional arguments:
   <verb>
@@ -1175,7 +769,7 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 
-advanced verbs (rarely needed; `--help` on each):
+layout config (`--help` on each):
   layouts                    list the layouts available, and which one auto would pick here
   config                     print a commented starter config
 
@@ -1322,43 +916,39 @@ usage: ab deploy [-h] [--lan ADDR:PORT] [--commit REF] [--yes]
                  [--adopt-volumes] [--down] [--volumes] [--check]
                  project
 
-start a project's live stack from a reviewed commit (host only)
+run a project's live stack from a git commit (on the host, not in a session)
 
 positional arguments:
-  project          the registered project whose live stack to deploy
+  project          the registered project to deploy
 
 options:
   -h, --help       show this help message and exit
-  --lan ADDR:PORT  the address of this host the stack publishes on, and a port
-                   it may publish; after a successful deploy the address is
-                   stored as lan_addr and the port added to deploy_ports, so
-                   later deploys may omit it. Only those ports, only on that
-                   address, are published
+  --lan ADDR:PORT  this host's LAN address to publish on, and a port; stored,
+                   so later deploys omit it
   --commit REF     deploy this commit instead of HEAD (a redeploy or a
-                   rollback); the working tree need not be clean then, since
-                   nothing is taken from it but the real .env
-  --yes            skip the prompt: only from a script (stdin not a terminal),
-                   and only to redeploy the commit deployed last
-  --adopt-volumes  take over, by name, the <compose_project>_* volumes a stack
-                   run by hand left (after you stopped it with `podman-compose
-                   down`), so their data carries over; asks first, then
-                   deploys nothing
-  --down           stop and remove the live stack's containers and networks
-                   (what `ab deploy` made, by label); its volumes stay unless
-                   --volumes. Asks first; --yes from a script
+                   rollback)
+  --yes            from a script only: skip the prompt to redeploy the last
+                   commit
+  --adopt-volumes  take over the <compose_project>_* volumes of a stack you
+                   ran by hand (stopped), so their data carries over; asks
+                   first, deploys nothing
+  --down           stop and remove the stack's containers and networks;
+                   volumes stay unless --volumes
   --volumes        with --down: also delete the stack's own volumes and their
-                   data (off by default; always asks on a terminal; adopted
-                   and external volumes are never deleted)
-  --check          show the review and run every check (including the contract
-                   check, a no-network YAML parse in the base image), then
-                   stop: start no service or stack, record nothing
+                   data (asks first)
+  --check          show the review and run every check, then stop (starts
+                   nothing)
+
+Deploys the project's compose file at HEAD (commit your changes first) or --commit: it shows
+what changed since the last deploy and asks first. The first deploy needs --lan. Running: podman ps --filter
+label=agentbox.deploy=<project>. Settings (extra ports, binds, files): `ab project set --help`.
 
 examples:
-  ab deploy filelab --check
-  ab deploy filelab --lan 192.0.2.10:8095
-  ab deploy filelab
-  ab deploy filelab --commit 3f2a9c1
-  ab deploy filelab --down
+  ab deploy filelab --lan 192.0.2.10:8095     first deploy
+  ab deploy filelab                           redeploy after new commits
+  ab deploy filelab --check                   review and check only
+  ab deploy filelab --commit 3f2a9c1          roll back
+  ab deploy filelab --down                    stop it (data volumes stay)
 ```
 
 ## ab profile
@@ -1368,20 +958,17 @@ examples:
 ```text
 usage: ab profile [-h] <verb> ...
 
-The host-owned profile (~/.config/agentbox/<agent>/profile/) holds the skills, sub-agents, commands and instructions every session loads, read-only, in every project and under every preset. Sessions cannot write it; what they want to keep goes to the project's inbox, which nothing loads. These commands review that queue.
+Optional. A profile (~/.config/agentbox/<agent>/profile/, a clone of your profile repo) holds the skills, sub-agents, commands and instructions every session loads read-only. Sessions put what they want to keep in the project's inbox, which nothing loads; these commands review it. See docs/PERSONALIZATION.md.
 
 positional arguments:
   <verb>
-    harvest   list what sessions have put in their inboxes, unreviewed first
-              (read-only)
-    promote   copy an inbox item into the profile and commit it, with its
-              provenance in the commit message; a deployed profile (one with
-              an origin) is refused and the steps to add the item to the
-              profile repo are printed instead
-    install   install the plugins the profile declares, in a sandbox, into a
-              tree sessions mount read-only
-    dismiss   mark an inbox item reviewed and leave it where it is (deletes
-              nothing)
+    harvest   list what sessions put in their inboxes, unreviewed first
+    promote   copy an inbox item into the profile and commit it (a profile
+              cloned from a remote gets the steps to add it to that repo
+              instead)
+    install   install the plugins the profile's plugins.toml names (after
+              changing it)
+    dismiss   mark an inbox item reviewed (deletes nothing)
 
 options:
   -h, --help  show this help message and exit
@@ -1398,7 +985,7 @@ examples:
 ```text
 usage: ab profile harvest [-h] [--agent {claude,omp,pi}] [--all]
 
-list what sessions have put in their inboxes, unreviewed first (read-only)
+list what sessions put in their inboxes, unreviewed first
 
 options:
   -h, --help            show this help message and exit
@@ -1416,7 +1003,7 @@ examples:
 ```text
 usage: ab profile promote [-h] [--agent {claude,omp,pi}] [--as PATH] item
 
-copy an inbox item into the profile and commit it, with its provenance in the commit message; a deployed profile (one with an origin) is refused and the steps to add the item to the profile repo are printed instead
+copy an inbox item into the profile and commit it (a profile cloned from a remote gets the steps to add it to that repo instead)
 
 positional arguments:
   item                  the item, as <project>/<name> (or just <name> when
@@ -1441,7 +1028,7 @@ Install the plugins a profile declares, in a sandbox, into the tree sessions mou
 ```text
 usage: ab profile install [-h] [--dry-run] [--resolve] {claude,omp,pi}
 
-install the plugins the profile declares, in a sandbox, into a tree sessions mount read-only
+install the plugins the profile's plugins.toml names (after changing it)
 
 positional arguments:
   {claude,omp,pi}  whose plugins.toml to install (for pi: Pi packages, npm and
@@ -1451,11 +1038,8 @@ options:
   -h, --help       show this help message and exit
   --dry-run        print what would be installed and the script that would
                    run; change nothing
-  --resolve        print each entry's pin beside what its source has today (a
-                   git source's default branch HEAD, an npm package's
-                   `latest`), checked in the same sandboxed container; install
-                   nothing and change nothing. Exit 1 if an entry could not be
-                   checked
+  --resolve        print each entry's pin beside its source's latest; install
+                   nothing (exit 1 if one could not be checked)
 
 examples:
   ab profile install omp
@@ -1470,7 +1054,7 @@ examples:
 ```text
 usage: ab profile dismiss [-h] [--agent {claude,omp,pi}] item
 
-mark an inbox item reviewed and leave it where it is (deletes nothing)
+mark an inbox item reviewed (deletes nothing)
 
 positional arguments:
   item                  the item, as <project>/<name> (or just <name> when
@@ -1492,11 +1076,10 @@ examples:
 ```text
 usage: ab image [-h] <verb> ...
 
-A personal layer for what you want in every session -- a language toolchain, a linter, a private CLI -- without it going into agentbox's own images, and without a session being able to put it there. Write a Containerfile in your profile (~/.config/agentbox/<agent>/profile/Containerfile); it must begin `ARG BASE` then `FROM ${BASE}`, and `ab image build` supplies BASE as the current harness image.
-
-The built image is checked before it is tagged: USER, ENTRYPOINT, CMD and PATH must match the harness image, and the image must still report the pinned agent version and have git, rg, python3 and the podman client. A build that fails any of those is discarded, so what you were using stays in place.
-
-The tag covers the harness image ID and the Containerfile. When the harness image is rebuilt your layer no longer matches it, and `ab session start` says `personal layer out of date` and runs the plain harness image -- it never runs a layer built on an older harness. Build it again and the next session picks it up.
+Optional: your own layer (a toolchain, a linter, a CLI) on top of an agent's image, built from
+~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.
+A build that breaks the agent is discarded. When the agent image is rebuilt, sessions run
+without your layer (and say so) until you build it again.
 
 positional arguments:
   <verb>
@@ -1540,16 +1123,16 @@ Manage model tokens and provider API keys; they live outside every grant and rea
 ```text
 usage: ab keys [-h] <verb> ...
 
-manage model tokens and provider API keys. Keys live in ~/.config/agentbox/keys/ (0600), outside every grant, and reach a session read-only as AB_KEY_<PROVIDER>.
+model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses a subscription token (`rotate`); other providers an API key (`set`), which sessions get as the environment variable AB_KEY_<PROVIDER>. New sessions pick up a change.
 
 positional arguments:
   <verb>
-    rotate    replace the Claude subscription token (from `claude setup-
-              token`)
-    set       set a provider's API key (pay-per-use: make it dedicated and
-              spend-capped)
+    rotate    set or replace the Claude token: run `claude setup-token`, then
+              paste it at the prompt
+    set       set or replace a provider's API key (prompts; use a dedicated,
+              spend-capped key)
     ls        list providers that have a key (names only, never values)
-    rm        remove a provider's key file
+    rm        remove a provider's key (revoke it at the provider too)
 
 options:
   -h, --help  show this help message and exit
@@ -1568,11 +1151,10 @@ Replace the Claude subscription token.
 ```text
 usage: ab keys rotate [-h] {claude}
 
-replace the Claude subscription token (from `claude setup-token`)
+set or replace the Claude token: run `claude setup-token`, then paste it at the prompt
 
 positional arguments:
-  {claude}    the agent whose subscription token to replace (currently:
-              claude)
+  {claude}    the agent whose token to set (only claude takes one)
 
 options:
   -h, --help  show this help message and exit
@@ -1588,7 +1170,7 @@ Set a provider's API key (use a dedicated, spend-capped key).
 ```text
 usage: ab keys set [-h] provider
 
-set a provider's API key (pay-per-use: make it dedicated and spend-capped)
+set or replace a provider's API key (prompts; use a dedicated, spend-capped key)
 
 positional arguments:
   provider    the provider name; its key becomes AB_KEY_<PROVIDER> in sessions
@@ -1625,7 +1207,7 @@ Remove a provider's key file.
 ```text
 usage: ab keys rm [-h] provider
 
-remove a provider's key file
+remove a provider's key (revoke it at the provider too)
 
 positional arguments:
   provider    the provider whose key file to remove

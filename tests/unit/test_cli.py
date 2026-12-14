@@ -418,6 +418,67 @@ class UsageReferenceCoversEveryCommand(SettingsCase):
         self.assertEqual(missing, [], "add these to docs/gen_usage.py GROUPS and regenerate docs/USAGE.md")
 
 
+class HelpTeachesTheBasics(SettingsCase):
+    """`--help` alone gets a new user through a first session: the terms, the first-run commands, how a session
+    ends or is left running, where the work and the files are, and what to do when a start is refused."""
+
+    def flat(self, *argv):
+        code, out = self.ab(*argv, "--help")
+        self.assertEqual(code, 0, out)
+        return " ".join(out.split())
+
+    def test_top_level_defines_the_terms_and_the_first_run(self):
+        out = self.flat()
+        for term in ("project ", "grant ", "session "):
+            self.assertIn(term, out.split("first run")[0], term)
+        first = out.split("first run")[1]
+        for step in ("ab keys rotate claude", "claude setup-token", "ab project add", "ab session start claude",
+                     "Ctrl-b d"):
+            self.assertIn(step, first, step)
+        for where in ("~/.config/agentbox", "~/.local/share/agentbox"):
+            self.assertIn(where, out, where)
+
+    def test_session_start_says_how_it_ends_and_where_the_work_is(self):
+        out = self.flat("session", "start")
+        self.assertIn("ends when", out)
+        self.assertIn("ab screen", out)
+        self.assertIn("agentbox/<session>", out)
+        self.assertIn("clones/<session>", out)
+
+    def test_attach_names_its_detach_keys(self):
+        self.assertIn("ctrl-p ctrl-q", self.flat("session", "attach"))
+
+    def test_keys_say_how_a_credential_is_given_and_used(self):
+        out = self.flat("keys")
+        self.assertIn("AB_KEY_<PROVIDER>", out)
+        self.assertIn("environment variable", out)
+        rotate = self.flat("keys", "rotate")
+        self.assertIn("set or replace", rotate)
+        self.assertIn("claude setup-token", rotate)
+
+    def test_a_refusal_has_a_next_step(self):
+        out = self.flat("project", "check")
+        self.assertIn("--mask", out)
+        self.assertIn("accept-grant-exposure", out)
+
+    def test_add_and_init_are_short_and_point_to_set(self):
+        for verb in ("add", "init"):
+            code, out = self.ab("project", verb, "--help")
+            self.assertLess(len(out.splitlines()), 60, f"{verb}: {len(out.splitlines())} lines")
+            self.assertIn("ab project set --help", out, verb)
+            self.assertNotIn("--data-bind", out, f"{verb}: settings flags live in `ab project set --help`")
+        # still accepted where they are not shown
+        root = self.mkdir("web")
+        code, out = self.ab("project", "add", "web", root, "--preset", "script", "--egress", "locked")
+        self.assertEqual(code, 0, out)
+
+    def test_the_grant_exposure_flag_matches_its_command(self):
+        out = self.flat("project", "set")
+        self.assertIn("--accept-grant-exposure", out)
+        self.assertNotIn("--i-understand-grant-exposure", out)
+        self.assertNotIn("--clear-", out, "the --clear-<list> flags are --unset <key> again")
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()
@@ -438,10 +499,11 @@ class HelpIsOrderedForPeople(SettingsCase):
         listed = self.block(out)
         order = [listed.index(f"\n    {n} ") for n in ("project", "session", "screen")]
         self.assertEqual(order, sorted(order), "project, session, screen, in that order")
-        for n in ("profile", "image", "keys"):
-            self.assertNotIn(f"\n    {n} ", listed, f"{n} is advanced, not in the everyday block")
-        adv = out.split("advanced commands")[1]
-        for n in ("profile", "image", "keys"):
+        self.assertIn("\n    keys ", listed, "a first run needs keys: it is an everyday command")
+        for n in ("profile", "image"):
+            self.assertNotIn(f"\n    {n} ", listed, f"{n} is setup, not in the everyday block")
+        adv = out.split("setup commands")[1]
+        for n in ("profile", "image"):
             self.assertIn(f"\n  {n} ", adv)
         self.assertNotIn("SUPPRESS", out)
 
@@ -452,7 +514,7 @@ class HelpIsOrderedForPeople(SettingsCase):
         everyday = ["init", "add", "ls", "show", "set", "rm"]
         pos = [listed.index(f"\n    {n} ") for n in everyday]
         self.assertEqual(pos, sorted(pos), everyday)
-        adv = out.split("advanced verbs")[1]
+        adv = out.split("checks, repairs and cleanup")[1]
         for n in ("check", "selftest", "accept-grant-exposure", "accept-history-secrets", "reset-state", "purge"):
             self.assertNotIn(f"\n    {n} ", listed, n)
             self.assertIn(f"\n  {n} ", adv, n)
@@ -462,9 +524,9 @@ class HelpIsOrderedForPeople(SettingsCase):
         listed = self.block(out)
         pos = [listed.index(f"\n    {n} ") for n in ("start", "attach", "ls", "kill")]
         self.assertEqual(pos, sorted(pos))
-        self.assertIn("preview", out.split("advanced verbs")[1])
+        self.assertIn("preview", out.split("less common")[1])
         code, out = self.ab("screen", "--help")
-        self.assertIn("layouts", out.split("advanced verbs")[1])
+        self.assertIn("layouts", out.split("layout config")[1])
         self.assertNotIn("\n    layouts ", self.block(out))
 
     def test_advanced_commands_still_parse(self):
