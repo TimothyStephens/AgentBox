@@ -32,15 +32,15 @@ agentbox: run coding agents (Claude Code, OMP, Pi) in rootless podman sandboxes.
 
 positional arguments:
   <command>
-    project   register and configure projects
-    session   start, list and end agent runs
-    screen    tmux workspaces: agent panes and host shells for a project
-    keys      the Claude token and provider API keys
-    deploy    run a project's live stack from a git commit (on the host, not
-              in a session)
+    project       register and configure projects
+    session       start, list and end agent runs
+    screen        tmux workspaces: agent panes and host shells for a project
+    keys          the Claude token and provider API keys
+    deploy        run a project's live stack from a git commit (on the host,
+                  not in a session)
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help      show this help message and exit
 
 setup commands (optional; `--help` on each):
   profile                    your skills for every session, and the inbox sessions write to
@@ -69,25 +69,23 @@ files: ~/.config/agentbox (settings, keys, profiles); ~/.local/share/agentbox (s
 Manage the durable registry entries — a project names a code grant, a preset and any extra data grants. One project has many sessions over time.
 
 ```text
-usage: ab project [-h] <verb> ...
+usage: ab project <verb> ...
 
 register and configure projects (a code folder and a preset; `ab --help` defines the terms)
 
 positional arguments:
   <verb>
-    init      create a new git repo from a template and register it
-    add       register an existing code folder
-    ls        list registered projects (name, preset, root)
-    show      print every effective setting and whether it came from the
-              preset or an override
-    set       change a project's settings (not while its session runs)
-    rm        unregister projects, not while a session runs (files, state,
-              inbox, backups and clones stay: purge and clean work after rm)
-    sync      update a reviewer to its builder's last commit and copy its
-              reviews to the builder's .review/
-
-options:
-  -h, --help  show this help message and exit
+    init          create a new git repo from a template and register it
+    add           register an existing code folder
+    ls            list registered projects (name, preset, root)
+    show          print every effective setting and whether it came from the
+                  preset or an override
+    set           change a project's settings (not while its session runs)
+    rm            unregister projects, not while a session runs (files, state,
+                  inbox, backups and clones stay; purge and clean still work
+                  after rm)
+    sync          update a reviewer to its builder's last commit and copy its
+                  reviews to the builder's .review/
 
 checks, repairs and cleanup (`--help` on each):
   check                      show why a start is refused: secrets or live data the grant scan finds
@@ -100,18 +98,13 @@ checks, repairs and cleanup (`--help` on each):
   reset-state                wipe a project's agent memory, settings and transcripts (asks; a copy
                              goes to its backups)
   purge                      delete a project's agent state, inbox and backups for good (lists them;
-                             --yes deletes)
+                             --yes deletes). Everything: clean, rm, purge
   clean                      delete the clones that clone-mode sessions left (fetch what you want
                              from them first)
-
-refused at start? `ab project check <p>` says why.
 
 examples:
   ab project add web ~/repos/web --preset build
   ab project set web --egress open
-  ab project show web
-  ab project ls
-  ab project rm web
 ```
 
 ### `ab project init`
@@ -134,7 +127,7 @@ positional arguments:
 options:
   --upstream URL   git remote to push the first commit to (code only, not .env
                    or data)
-  --preset PRESET  security preset (the list is below)
+  --preset PRESET  security preset (list: `ab project add --help`)
   --data-ro DIR    mount this folder read-only (input data outside the root;
                    repeatable)
   --data-rw DIR    mount this folder read-write (output data outside the root;
@@ -225,7 +218,7 @@ usage: ab project show name
 print every effective setting and whether it came from the preset or an override
 
 positional arguments:
-  name  project
+  name            project
 ```
 
 ### `ab project set`
@@ -256,7 +249,7 @@ positional arguments:
   name                  the project to change
 
 options:
-  --preset PRESET       security preset (the list is below)
+  --preset PRESET       security preset (list: `ab project add --help`)
   --data-ro DIR         mount this folder read-only (input data outside the
                         root; repeatable)
   --data-rw DIR         mount this folder read-write (output data outside the
@@ -266,7 +259,8 @@ options:
                         LAN is always refused
   --code ro|rw          mount the root read-only or read-write
   --extra-domain DOMAIN
-                        allow one more domain through the network filter
+                        allow one more domain with `packages` or `open`
+                        egress; `.example.com` covers its subdomains too
                         (repeatable)
   --build-memory SIZE   memory limit for each build in the dev tier (default
                         2g)
@@ -276,9 +270,10 @@ options:
                         sessions (default: on)
   --mask-skip DIR       a huge folder the secret-mask walk skips for speed;
                         still scanned (repeatable)
-  --mask PATH           hide a file or folder from sessions (it reads empty);
-                        a bare name (`data`) everywhere, `./data` that one
-                        path. Left out of the backup (repeatable)
+  --mask PATH           hide a file or folder from sessions (it reads empty),
+                        on top of the built-in secret masks; a bare name
+                        (`data`) everywhere, `./data` that one path. Not
+                        backed up (repeatable)
   --podman TIER         podman access: `none`, `observe` (read the deployed
                         stack) or `dev` (run the agent's own <project>-dev
                         stack)
@@ -289,7 +284,7 @@ options:
                         e.g. localhost/myapp:* (repeatable)
   --swap TARGET=STANDIN
                         show STANDIN in place of the masked file TARGET, e.g.
-                        .env.local=.env.dev (repeatable; the default is
+                        .env.local=.env.dev (repeatable; added to the default
                         .env=.env.dev)
   --toulmin, --no-toulmin
                         connect sessions to the Toulmin tool server (needs
@@ -352,10 +347,10 @@ Remove projects from the registry; their files, state and backups are left untou
 ```text
 usage: ab project rm name [name ...]
 
-unregister projects, not while a session runs (files, state, inbox, backups and clones stay: purge and clean work after rm)
+unregister projects, not while a session runs (files, state, inbox, backups and clones stay; purge and clean still work after rm)
 
 positional arguments:
-  name  project names (a bad name removes none)
+  name            project names (a bad name removes none)
 
 examples:
   ab project rm web
@@ -397,7 +392,7 @@ usage: ab project check name
 show why a start is refused: secrets or live data the grant scan finds
 
 positional arguments:
-  name  project
+  name            project
 
 To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:
 `ab project accept-grant-exposure <p>`.
@@ -414,10 +409,10 @@ usage: ab project clean [--yes] name
 delete the clones that clone-mode sessions left (fetch what you want from them first)
 
 positional arguments:
-  name   the project whose clones to remove
+  name            the project whose clones to remove
 
 options:
-  --yes  remove them (without it: list what would go)
+  --yes           remove them (without it: list what would go)
 
 examples:
   ab project clean web
@@ -455,7 +450,7 @@ usage: ab project accept-grant-exposure name
 last resort: let sessions start although a grant holds secrets or live data (for what the scan finds now)
 
 positional arguments:
-  name  project
+  name            project
 ```
 
 ### `ab project accept-history-secrets`
@@ -468,7 +463,7 @@ usage: ab project accept-history-secrets name
 let sessions start although secret file names are in git history (revoke those secrets first)
 
 positional arguments:
-  name  project
+  name            project
 ```
 
 ### `ab project reset-state`
@@ -481,10 +476,10 @@ usage: ab project reset-state [--yes] name
 wipe a project's agent memory, settings and transcripts (asks; a copy goes to its backups)
 
 positional arguments:
-  name   project
+  name            project
 
 options:
-  --yes  do not ask for confirmation
+  --yes           do not ask for confirmation
 
 examples:
   ab project reset-state web
@@ -496,13 +491,13 @@ examples:
 ```text
 usage: ab project purge [--yes] name
 
-delete a project's agent state, inbox and backups for good (lists them; --yes deletes)
+delete a project's agent state, inbox and backups for good (lists them; --yes deletes). Everything: clean, rm, purge
 
 positional arguments:
-  name   the project whose agent state to delete (registered or not)
+  name            the project whose agent state to delete (registered or not)
 
 options:
-  --yes  go ahead and delete
+  --yes           go ahead and delete
 
 examples:
   ab project purge web
@@ -516,21 +511,19 @@ examples:
 The live runs — start one, attach to it, list, preview, kill and garbage-collect.
 
 ```text
-usage: ab session [-h] <verb> ...
+usage: ab session <verb> ...
 
-agent runs, one per project. Verbs take a project or a session id.
+agent runs, one per project. `start` takes a project; the others a project or a session id.
 
 positional arguments:
   <verb>
-    start     run an agent on a project in this terminal
-    attach    open another terminal on a running session (ctrl-p ctrl-q leaves
-              this terminal only)
-    ls        list sessions with their project, start time, age and idle time
-    kill      end a session you cannot quit normally (your files stay; logs
-              and the scan are kept)
-
-options:
-  -h, --help  show this help message and exit
+    start         run an agent on a project in this terminal
+    attach        open another terminal on a running session (ctrl-p ctrl-q
+                  leaves this terminal only)
+    ls            list sessions with their project, start time, age and idle
+                  time
+    kill          end a session you cannot quit normally (your files stay;
+                  logs and the scan are kept)
 
 less common (`--help` on each):
   preview                    serve a port of a service the session started (its dev stack) on
@@ -540,8 +533,6 @@ less common (`--help` on each):
 
 examples:
   ab session start claude web
-  ab session attach web
-  ab session ls
   ab session kill web
 ```
 
@@ -574,8 +565,9 @@ the work: by default the agent edits your folder itself (review it with git). Wi
   `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,
   ~/.local/share/agentbox/projects/<p>/clones/<session>/, made from the root's current commit:
   git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.
-before: the grants are scanned (a refusal: `ab project check <p>`) and the root is copied to
-  ~/.local/share/agentbox/projects/<p>/backups/ (copy it back by hand to undo a session).
+before: the grants are scanned (a refusal: `ab project check <p>`) and copied, masked paths left
+  out, to ~/.local/share/agentbox/projects/<p>/backups/<date>-<session>/<full path>/. To undo a
+  session: rsync -a <that folder>/ <your folder>/
 after: the sandbox is removed and what changed is scanned (anything notable is printed; the
   report is in ~/.local/share/agentbox/logs/).
 
@@ -595,8 +587,8 @@ usage: ab session attach project
 open another terminal on a running session (ctrl-p ctrl-q leaves this terminal only)
 
 positional arguments:
-  project  the project whose running session to attach to (one per project),
-           or the session id itself
+  project         the project whose running session to attach to (one per
+                  project), or the session id itself
 
 examples:
   ab session attach web
@@ -623,8 +615,8 @@ usage: ab session kill session
 end a session you cannot quit normally (your files stay; logs and the scan are kept)
 
 positional arguments:
-  session  the project whose session to tear down, or the session id itself
-           (`ab session ls` shows both)
+  session         the project whose session to tear down, or the session id
+                  itself (`ab session ls` shows both)
 
 examples:
   ab session kill web
@@ -641,15 +633,15 @@ usage: ab session preview [--port PORT] [--stop] session [SERVICE:PORT]
 serve a port of a service the session started (its dev stack) on 127.0.0.1; reach it with ssh -L
 
 positional arguments:
-  session       the project whose session to preview, or the session id itself
-                (`ab session ls` shows both)
-  SERVICE:PORT  the dev-stack service (or container) and the port inside it,
-                e.g. web:8000; omit with --stop
+  session         the project whose session to preview, or the session id
+                  itself (`ab session ls` shows both)
+  SERVICE:PORT    the dev-stack service (or container) and the port inside it,
+                  e.g. web:8000; omit with --stop
 
 options:
-  --port PORT   host port to publish on 127.0.0.1 (default: a free one,
-                printed on start)
-  --stop        remove this session's previews instead of opening one
+  --port PORT     host port to publish on 127.0.0.1 (default: a free one,
+                  printed on start)
+  --stop          remove this session's previews instead of opening one
 
 examples:
   ab session preview web web:8000
@@ -677,33 +669,26 @@ examples:
 tmux workspaces, one per project: agent panes (each an `ab session start`) and host shells in a layout from ~/.config/agentbox/screen.toml. The verbs mirror `ab session`.
 
 ```text
-usage: ab screen [-h] <verb> ...
+usage: ab screen <verb> ...
 
 tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. Detach with Ctrl-b d; the agents keep running. End: `ab screen kill <p>`.
 
 positional arguments:
   <verb>
-    start     open a project's workspace: agent panes (each an `ab session
-              start`) and host shells in a layout, then attach to it
-    attach    join a project's open workspace (from inside tmux: switch to it)
-    ls        list open workspaces with their project and its live session
-    kill      close a project's workspace; the sessions in it end
-
-options:
-  -h, --help  show this help message and exit
+    start         open a project's workspace: agent panes (each an `ab session
+                  start`) and host shells in a layout, then attach to it
+    attach        join a project's open workspace (from inside tmux: switch to
+                  it)
+    ls            list open workspaces with their project and its live session
+    kill          close a project's workspace; the sessions in it end
 
 layout config (`--help` on each):
   layouts                    list the layouts available, and which one auto would pick here
   config                     print a commented starter config
 
 examples:
-  ab screen start web
-  ab screen start web web-review --layout wide
-  ab screen ls
+  ab screen start web web-review     a builder and its reviewer
   ab screen attach web
-  ab screen kill web
-  ab screen layouts
-  ab screen config > ~/.config/agentbox/screen.toml
 ```
 
 ### `ab screen start`
@@ -748,10 +733,10 @@ usage: ab screen attach [--dry-run] project
 join a project's open workspace (from inside tmux: switch to it)
 
 positional arguments:
-  project    the project whose workspace to join
+  project         the project whose workspace to join
 
 options:
-  --dry-run  print the tmux command, run nothing
+  --dry-run       print the tmux command, run nothing
 ```
 
 ### `ab screen ls`
@@ -774,10 +759,10 @@ usage: ab screen kill [--dry-run] project
 close a project's workspace; the sessions in it end
 
 positional arguments:
-  project    the project whose workspace to end
+  project         the project whose workspace to end
 
 options:
-  --dry-run  print the tmux command, run nothing
+  --dry-run       print the tmux command, run nothing
 ```
 
 ### `ab screen layouts`
@@ -790,7 +775,7 @@ usage: ab screen layouts [--config FILE]
 list the layouts available, and which one auto would pick here
 
 options:
-  --config FILE  layout config (default: <config dir>/screen.toml)
+  --config FILE   layout config (default: <config dir>/screen.toml)
 ```
 
 ### `ab screen config`
@@ -857,28 +842,23 @@ examples:
 ### `ab profile`
 
 ```text
-usage: ab profile [-h] <verb> ...
+usage: ab profile <verb> ...
 
 Optional. A profile (~/.config/agentbox/<agent>/profile/, a clone of your profile repo) holds the skills, sub-agents, commands and instructions every session loads read-only. Sessions put what they want to keep in the project's inbox, which nothing loads; these commands review it. See docs/PERSONALIZATION.md.
 
 positional arguments:
   <verb>
-    harvest   list what sessions put in their inboxes, unreviewed first
-    promote   copy an inbox item into the profile and commit it (a profile
-              cloned from a remote gets the steps to add it to that repo
-              instead)
-    install   install the plugins the profile's plugins.toml names (after
-              changing it)
-    dismiss   mark an inbox item reviewed (deletes nothing)
-
-options:
-  -h, --help  show this help message and exit
+    harvest       list what sessions put in their inboxes, unreviewed first
+    promote       copy an inbox item into the profile and commit it (a profile
+                  cloned from a remote gets the steps to add it to that repo
+                  instead)
+    install       install the plugins the profile's plugins.toml names (after
+                  changing it)
+    dismiss       mark an inbox item reviewed (deletes nothing)
 
 examples:
   ab profile harvest
-  ab profile harvest --agent claude --all
   ab profile promote web/skills-deploy --as skills/deploy
-  ab profile dismiss web/notes.md
 ```
 
 ### `ab profile harvest`
@@ -968,7 +948,7 @@ examples:
 ### `ab image`
 
 ```text
-usage: ab image [-h] <verb> ...
+usage: ab image <verb> ...
 
 Optional: your own layer (a toolchain, a linter, a CLI) on top of an agent's image, built from
 ~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.
@@ -976,11 +956,8 @@ A build that breaks the agent is discarded. After an agent image update, build i
 
 positional arguments:
   <verb>
-    build     build your profile's Containerfile on top of the agent's harness
-              image
-
-options:
-  -h, --help  show this help message and exit
+    build         build your profile's Containerfile on top of the agent's
+                  harness image
 
 examples:
   ab image build claude
@@ -1013,31 +990,26 @@ examples:
 Manage model tokens and provider API keys; they live outside every grant and reach a session read-only as AB_KEY_<PROVIDER>.
 
 ```text
-usage: ab keys [-h] <verb> ...
+usage: ab keys <verb> ...
 
 model credentials, kept under ~/.config/agentbox/ (never in a grant).
 Claude Code uses a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a
-session gets the keys named in ~/.config/agentbox/omp/models.yml (both agents' model config),
-as the environment variable AB_KEY_<PROVIDER> (upper case, `-` as `_`). New sessions pick up
-a change.
+session gets the keys its providers in ~/.config/agentbox/omp/models.yml need (Pi reads that
+file too; its format: docs/PERSONALIZATION.md), as the environment variable AB_KEY_<PROVIDER>
+(upper case, `-` as `_`). New sessions pick up a change.
 
 positional arguments:
   <verb>
-    rotate    set or replace the Claude token: run `claude setup-token` on
-              this host, then paste it at the prompt
-    set       set or replace a provider's API key (prompts; use a dedicated,
-              spend-capped key)
-    ls        list providers that have a key (names only, never values)
-    rm        remove a provider's key (revoke it at the provider too)
-
-options:
-  -h, --help  show this help message and exit
+    rotate        set or replace the Claude token: run `claude setup-token` on
+                  this host, then paste it at the prompt
+    set           set or replace a provider's API key (prompts; use a
+                  dedicated, spend-capped key)
+    ls            list providers that have a key (names only, never values)
+    rm            remove a provider's key (revoke it at the provider too)
 
 examples:
   ab keys rotate claude
   ab keys set openai
-  ab keys ls
-  ab keys rm openai
 ```
 
 ### `ab keys rotate`
@@ -1050,7 +1022,7 @@ usage: ab keys rotate {claude}
 set or replace the Claude token: run `claude setup-token` on this host, then paste it at the prompt
 
 positional arguments:
-  {claude}  the agent whose token to set (only claude takes one)
+  {claude}        the agent whose token to set (only claude takes one)
 ```
 
 ### `ab keys set`
@@ -1063,8 +1035,8 @@ usage: ab keys set provider
 set or replace a provider's API key (prompts; use a dedicated, spend-capped key)
 
 positional arguments:
-  provider  provider name, e.g. openai (the key is prompted for, never an
-            argument)
+  provider        provider name, e.g. openai (the key is prompted for, never
+                  an argument)
 ```
 
 ### `ab keys ls`
@@ -1087,5 +1059,5 @@ usage: ab keys rm provider
 remove a provider's key (revoke it at the provider too)
 
 positional arguments:
-  provider  the provider whose key file to remove
+  provider        the provider whose key file to remove
 ```

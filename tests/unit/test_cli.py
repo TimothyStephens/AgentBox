@@ -490,8 +490,8 @@ class HelpIsOrderedForPeople(SettingsCase):
     order, so the order is the parser's; the advanced ones are taken out of the listed block and still parse."""
 
     def block(self, out):
-        """The listed-commands block of a help text: between the positional header and `options:`."""
-        return out.split("options:")[0]
+        """The listed-commands block of a help text: the positional section, up to its blank line."""
+        return out.split("positional arguments:")[1].split("\n\n")[0]
 
     def test_top_level_everyday_then_advanced(self):
         code, out = self.ab("--help")

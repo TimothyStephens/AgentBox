@@ -35,7 +35,12 @@ def cmd_screen(s, a):
 def parser(settings=None):
     """The `ab` argparse parser. `settings` supplies the presets dir for `--preset` choices (built-ins without it).
     Raises AgentboxError for a broken preset file."""
-    raw = argparse.RawDescriptionHelpFormatter
+    class raw(argparse.RawDescriptionHelpFormatter):
+        """Keeps description and epilog line breaks; a minimum help column, which `-h` (hidden on every
+        subcommand) used to set, so short verb names do not wrap onto lines of their own."""
+        def __init__(self, prog, **kw):
+            super().__init__(prog, **kw)
+            self._action_max_length = 16
     # `--preset`'s choices and help come from the presets that actually exist, so an unknown name is
     # refused at parse time with the full list, user presets included.
     presets_map = presets.load_presets(settings.presets_dir) if settings else dict(presets.BUILTIN)
@@ -103,9 +108,8 @@ def parser(settings=None):
     proj_noun = sub.add_parser(
         "project", help="register and configure projects", formatter_class=raw,
         description="register and configure projects (a code folder and a preset; `ab --help` defines the terms)",
-        epilog="refused at start? `ab project check <p>` says why.\n\n" + ex("ab project add web ~/repos/web --preset build",
-                  "ab project set web --egress open", "ab project show web", "ab project ls",
-                  "ab project rm web"))
+        epilog=ex("ab project add web ~/repos/web --preset build", "ab project set web --egress open"))
+    quiet_help(proj_noun)
     proj = proj_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_project.add_verbs(proj, add, ex, preset_choices, presets_map)
     finish(proj_noun, demote(proj, ['check', 'selftest', 'accept-grant-exposure', 'accept-history-secrets',
@@ -114,9 +118,9 @@ def parser(settings=None):
 
     sess_noun = sub.add_parser(
         "session", help="start, list and end agent runs", formatter_class=raw,
-        description="agent runs, one per project. Verbs take a project or a session id.",
-        epilog=ex("ab session start claude web", "ab session attach web", "ab session ls",
-                  "ab session kill web"))
+        description="agent runs, one per project. `start` takes a project; the others a project or a session id.",
+        epilog=ex("ab session start claude web", "ab session kill web"))
+    quiet_help(sess_noun)
     sess = sess_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_session.add_verbs(sess, add, ex)
     finish(sess_noun, demote(sess, ['preview', 'gc']), "verbs", "less common (`--help` on each):")
@@ -127,9 +131,8 @@ def parser(settings=None):
         description="tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and "
                     "optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. "
                     "Detach with Ctrl-b d; the agents keep running. End: `ab screen kill <p>`.",
-        epilog=ex("ab screen start web", "ab screen start web web-review --layout wide", "ab screen ls",
-                  "ab screen attach web", "ab screen kill web", "ab screen layouts",
-                  "ab screen config > ~/.config/agentbox/screen.toml"))
+        epilog=ex("ab screen start web web-review     a builder and its reviewer", "ab screen attach web"))
+    quiet_help(scr_noun)
     scr = scr_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     from . import screen as _screen
     _screen.add_verbs(scr, add, ex)
@@ -144,9 +147,8 @@ def parser(settings=None):
                     "the skills, sub-agents, commands and instructions every session loads read-only. Sessions "
                     "put what they want to keep in the project's inbox, which nothing loads; these commands "
                     "review it. See docs/PERSONALIZATION.md.",
-        epilog=ex("ab profile harvest", "ab profile harvest --agent claude --all",
-                  "ab profile promote web/skills-deploy --as skills/deploy",
-                  "ab profile dismiss web/notes.md"))
+        epilog=ex("ab profile harvest", "ab profile promote web/skills-deploy --as skills/deploy"))
+    quiet_help(prof_p_noun)
     prof_p = prof_p_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_profile.add_verbs(prof_p, add, ex)
 
@@ -156,6 +158,7 @@ def parser(settings=None):
                     "~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.\n"
                     "A build that breaks the agent is discarded. After an agent image update, build it again.",
         epilog=ex("ab image build claude", "ab image build omp --force"))
+    quiet_help(img_p_noun)
     img_p = img_p_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_profile.add_image_verbs(img_p, add, ex)
 
@@ -163,10 +166,11 @@ def parser(settings=None):
         "keys", help="the Claude token and provider API keys", formatter_class=raw,
         description="model credentials, kept under ~/.config/agentbox/ (never in a grant).\n"
                     "Claude Code uses a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a\n"
-                    "session gets the keys named in ~/.config/agentbox/omp/models.yml (both agents' model config),\n"
-                    "as the environment variable AB_KEY_<PROVIDER> (upper case, `-` as `_`). New sessions pick up\n"
-                    "a change.",
-        epilog=ex("ab keys rotate claude", "ab keys set openai", "ab keys ls", "ab keys rm openai"))
+                    "session gets the keys its providers in ~/.config/agentbox/omp/models.yml need (Pi reads that\n"
+                    "file too; its format: docs/PERSONALIZATION.md), as the environment variable AB_KEY_<PROVIDER>\n"
+                    "(upper case, `-` as `_`). New sessions pick up a change.",
+        epilog=ex("ab keys rotate claude", "ab keys set openai"))
+    quiet_help(ks_noun)
     ks = ks_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_keys.add_verbs(ks, add, ex)
 

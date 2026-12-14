@@ -206,8 +206,9 @@ def add_verbs(sess, add, ex):
             "  `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,\n"
             "  ~/.local/share/agentbox/projects/<p>/clones/<session>/, made from the root's current commit:\n"
             "  git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.\n"
-            "before: the grants are scanned (a refusal: `ab project check <p>`) and the root is copied to\n"
-            "  ~/.local/share/agentbox/projects/<p>/backups/ (copy it back by hand to undo a session).\n"
+            "before: the grants are scanned (a refusal: `ab project check <p>`) and copied, masked paths left\n"
+            "  out, to ~/.local/share/agentbox/projects/<p>/backups/<date>-<session>/<full path>/. To undo a\n"
+            "  session: rsync -a <that folder>/ <your folder>/\n"
             "after: the sandbox is removed and what changed is scanned (anything notable is printed; the\n"
             "  report is in ~/.local/share/agentbox/logs/).\n\n"
             + ex("ab session start claude web",

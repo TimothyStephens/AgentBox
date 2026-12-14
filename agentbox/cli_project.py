@@ -843,7 +843,7 @@ _TRUST_DATA_HELP = "only for an agent you trust: it can change or delete that da
 
 
 def _add_project_setting_args(x, *, preset_required, preset_default=None, preset_choices=None,
-                              preset_note="", presets_map=None, show_reviews=True, brief=False):
+                              preset_note="", presets_map=None, show_reviews=True, brief=False, list_below=False):
     """The override flags shared by `ab project init`, `ab project add` and `ab project set`: same flag spellings,
     choices and help text everywhere, so they cannot drift (one shared definition instead of three). With
     `brief`, only --preset and the data folders are listed; every flag still parses (`ab project set --help`
@@ -851,7 +851,8 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
     def h(text, keep=False):
         return text if keep or not brief else argparse.SUPPRESS
     x.add_argument("--preset", required=preset_required, default=preset_default, choices=preset_choices,
-                   metavar="PRESET", help="security preset" + preset_note + " (the list is below)")
+                   metavar="PRESET", help="security preset" + preset_note
+                   + (" (the list is below)" if list_below else " (list: `ab project add --help`)"))
     x.add_argument("--data-ro", action="append", default=[], metavar="DIR",
                    help=h("mount this folder read-only (input data outside the root; repeatable)", True))
     x.add_argument("--data-rw", action="append", default=[], metavar="DIR",
@@ -862,7 +863,8 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
     x.add_argument("--code", choices=projectkeys.BY_NAME["code"].values, metavar="ro|rw",
                    help=h("mount the root read-only or read-write"))
     x.add_argument("--extra-domain", action="append", default=[], metavar="DOMAIN",
-                   help=h("allow one more domain through the network filter (repeatable)"))
+                   help=h("allow one more domain with `packages` or `open` egress; `.example.com` covers its "
+                          "subdomains too (repeatable)"))
     x.add_argument("--build-memory", metavar="SIZE",
                    help=h("memory limit for each build in the dev tier (default 2g)"))
     x.add_argument("--base-branch", metavar="BRANCH",
@@ -872,8 +874,8 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
     x.add_argument("--mask-skip", action="append", default=[], metavar="DIR",
                    help=h("a huge folder the secret-mask walk skips for speed; still scanned (repeatable)"))
     x.add_argument("--mask", action="append", default=[], metavar="PATH",
-                   help=h("hide a file or folder from sessions (it reads empty); a bare name (`data`) everywhere, "
-                          "`./data` that one path. Left out of the backup (repeatable)"))
+                   help=h("hide a file or folder from sessions (it reads empty), on top of the built-in secret "
+                          "masks; a bare name (`data`) everywhere, `./data` that one path. Not backed up (repeatable)"))
     x.add_argument("--podman", choices=presets.PODMAN_TIERS, metavar="TIER",
                    help=h("podman access: `none`, `observe` (read the deployed stack) or `dev` (run the agent's "
                           "own <project>-dev stack)"))
@@ -883,7 +885,7 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                    help=h("dev tier: also allow images matching this pattern, e.g. localhost/myapp:* (repeatable)"))
     x.add_argument("--swap", action="append", default=[], metavar="TARGET=STANDIN",
                    help=h("show STANDIN in place of the masked file TARGET, e.g. .env.local=.env.dev (repeatable; "
-                          "the default is .env=.env.dev)"))
+                          "added to the default .env=.env.dev)"))
     x.add_argument("--toulmin", action=argparse.BooleanOptionalAction, default=None,
                    help=h("connect sessions to the Toulmin tool server (needs `tm`; default: off)"))
     x.add_argument("--data-env", choices=projectkeys.BY_NAME["data_env"].values, metavar="on|off",
@@ -981,7 +983,7 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                    help="the code folder (the root): it must not overlap another project's. Not needed with "
                         "--reviews")
     _add_project_setting_args(x, preset_required=True, preset_choices=preset_choices,
-                              presets_map=presets_map, brief=True)
+                              presets_map=presets_map, brief=True, list_below=True)
     _add_identity_args(x)
     x.set_defaults(fn=cmd_project_add)
     add(proj, "ls", "list registered projects (name, preset, root)").set_defaults(fn=cmd_project_ls)
@@ -1003,7 +1005,7 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     _add_project_unset_args(x)
     x.set_defaults(fn=cmd_project_set)
     x = add(proj, "rm", "unregister projects, not while a session runs (files, state, inbox, backups and clones "
-                        "stay: purge and clean work after rm)",
+                        "stay; purge and clean still work after rm)",
             ex("ab project rm web", "ab project rm web old-thing"))
     x.add_argument("name", nargs="+", help="project names (a bad name removes none)")
     x.set_defaults(fn=cmd_project_rm)
@@ -1054,7 +1056,8 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x.add_argument("name", help="project")
     x.add_argument("--yes", action="store_true", help="do not ask for confirmation")
     x.set_defaults(fn=cmd_project_reset_state)
-    x = add(proj, "purge", "delete a project's agent state, inbox and backups for good (lists them; --yes deletes)",
+    x = add(proj, "purge", "delete a project's agent state, inbox and backups for good (lists them; --yes "
+                           "deletes). Everything: clean, rm, purge",
             ex("ab project purge web", "ab project purge web --yes"))
     x.add_argument("name", help="the project whose agent state to delete (registered or not)")
     x.add_argument("--yes", action="store_true", help="go ahead and delete")
