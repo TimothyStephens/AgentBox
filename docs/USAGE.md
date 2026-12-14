@@ -52,7 +52,7 @@ terms:
   session  one live agent run in a project (one per project at a time)
 
 first run (after docs/INSTALL.md):
-  ab keys rotate claude                          store the token from `claude setup-token`
+  ab keys rotate claude                          store the token `claude setup-token` prints
   ab project add web ~/repos/web --preset build  register a code folder
   ab session start claude web                    run the agent; the session ends when you quit
   ab screen start web                            or in tmux: Ctrl-b d leaves it running,
@@ -83,8 +83,8 @@ positional arguments:
     set       change a project's settings (not while its session runs)
     rm        unregister projects (files, agent state and backups stay; see
               purge, clean)
-    sync      reviewer projects: move the reviewer's clone to the builder's
-              last commit and copy its reviews/*.md to the builder's .review/
+    sync      update a reviewer to its builder's last commit and copy its
+              reviews to the builder's .review/
 
 options:
   -h, --help  show this help message and exit
@@ -136,26 +136,17 @@ options:
   --upstream URL   git remote to push the first commit to (code only, not .env
                    or data)
   --preset PRESET  security preset (the list is below)
-  --data-ro DIR    also mount this folder read-only (input data outside the
-                   root; repeatable)
-  --data-rw DIR    also mount this folder read-write (output data outside the
-                   root; repeatable)
+  --data-ro DIR    mount this folder read-only (input data outside the root;
+                   repeatable)
+  --data-rw DIR    mount this folder read-write (output data outside the root;
+                   repeatable)
   --reattach       only when the name has old agent state from another folder:
                    keep it
   --fresh          only when the name has old agent state: archive it to
                    backups and start empty
 
-presets (default: the template's; pod: build, python: script):
-  lockdown          review only: model API only, no podman, approvals on
-  build (pods)      build, run and test the project's own dev stack (package registries)
-  build-open        like build, plus the open web
-  script (python)   scripts and data processing, no podman (package registries)
-  research          review, plan and research on the open web; no podman; root writable
-  planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
-  operate           inspect the deployed stack (observe tier); data read-only
-  analysis-offline  sensitive data: model API only, no podman, data read-only
-
-Any `ab project set` flag works here too (see `ab project set --help`).
+--preset defaults to the template's (pod: build, python: script); the presets are listed in
+`ab project add --help`. Any `ab project set` flag works here too (see `ab project set --help`).
 Then: ab session start claude <name>
 
 examples:
@@ -183,27 +174,27 @@ positional arguments:
 options:
   -h, --help         show this help message and exit
   --preset PRESET    security preset (the list is below)
-  --data-ro DIR      also mount this folder read-only (input data outside the
+  --data-ro DIR      mount this folder read-only (input data outside the root;
+                     repeatable)
+  --data-rw DIR      mount this folder read-write (output data outside the
                      root; repeatable)
-  --data-rw DIR      also mount this folder read-write (output data outside
-                     the root; repeatable)
-  --reviews BUILDER  make this a reviewer of project BUILDER, in a clone of
-                     its repo (made next to it when no root is given); `ab
-                     project sync` updates it
+  --reviews BUILDER  make this a reviewer of BUILDER: a clone of its repo
+                     (made next to it if no root is given) where the agent
+                     writes reviews/*.md, so use a preset with a writable root
   --reattach         only when the name has old agent state from another
                      folder: keep it
   --fresh            only when the name has old agent state: archive it to
                      backups and start empty
 
 presets:
-  lockdown          review only: model API only, no podman, approvals on
+  lockdown          review only: model API only, no podman, the agent asks before acting
   build (pods)      build, run and test the project's own dev stack (package registries)
   build-open        like build, plus the open web
   script (python)   scripts and data processing, no podman (package registries)
   research          review, plan and research on the open web; no podman; root writable
   planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
-  operate           inspect the deployed stack (observe tier); data read-only
-  analysis-offline  sensitive data: model API only, no podman, data read-only
+  operate           inspect the deployed stack (observe tier); data folders read-only
+  analysis-offline  sensitive data: model API only, no podman, data folders read-only
 
 Any `ab project set` flag works here too (see `ab project set --help`).
 Then: ab session start claude <name>. Refused? `ab project check <name>` says why.
@@ -227,9 +218,6 @@ list registered projects (name, preset, root)
 
 options:
   -h, --help  show this help message and exit
-
-examples:
-  ab project ls
 ```
 
 ### `ab project show`
@@ -271,8 +259,9 @@ usage: ab project set [-h] [--preset PRESET] [--data-ro DIR] [--data-rw DIR]
                       [--accept-grant-exposure] [--unset KEY]
                       name
 
-change a project's settings (not while its session runs). A flag you give overrides the preset;
-a list flag replaces the stored list. `ab project show` prints the result. To move the root: rm, then add.
+change a project's settings (not while its session runs). A flag overrides the preset.
+A repeatable flag replaces its stored list: give every value again. `ab project show` prints
+the result. To move the root: rm, then add.
 
 positional arguments:
   name                  the project to change
@@ -280,10 +269,10 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --preset PRESET       security preset (the list is below)
-  --data-ro DIR         also mount this folder read-only (input data outside
-                        the root; repeatable)
-  --data-rw DIR         also mount this folder read-write (output data outside
-                        the root; repeatable)
+  --data-ro DIR         mount this folder read-only (input data outside the
+                        root; repeatable)
+  --data-rw DIR         mount this folder read-write (output data outside the
+                        root; repeatable)
   --egress MODE         network: `locked` (model API only), `packages` (+
                         package registries) or `open` (+ any public host); the
                         LAN is always refused
@@ -332,9 +321,10 @@ options:
   --mount MODE          `checkout` (default): sessions edit your folder;
                         `clone`: each session works in its own clone, on
                         branch agentbox/<session>
-  --reviews BUILDER     make this a reviewer of project BUILDER, in a clone of
-                        its repo (made next to it when no root is given); `ab
-                        project sync` updates it
+  --reviews BUILDER     make this a reviewer of BUILDER: a clone of its repo
+                        (made next to it if no root is given) where the agent
+                        writes reviews/*.md, so use a preset with a writable
+                        root
   --observe-logs, --no-observe-logs
                         let observe read the deployed stack's logs (default:
                         off; logs can hold secrets)
@@ -356,25 +346,19 @@ options:
   --accept-grant-exposure
                         go ahead although a grant holds secrets or live data
                         (better: move them out or --mask them)
-  --unset KEY           drop a setting so the preset's value applies again; a
-                        list is emptied (repeatable). One of: compose, egress,
-                        podman, caps, secrets, approvals, data, code, data_ro,
-                        data_rw, extra_domains, compose_project, observe_logs,
-                        dev_images, mask_skip, swap, mask, toulmin, data_env,
-                        data_bind, mount, reviews, base_branch, build_memory,
-                        profile, lan_addr, deploy_ports, deploy_binds,
-                        deploy_files, deploy_compose, deploy_external,
-                        deploy_adopted
+  --unset KEY           drop a setting (a key `ab project show` prints) so the
+                        preset's value applies again; a list is emptied
+                        (repeatable)
 
 presets:
-  lockdown          review only: model API only, no podman, approvals on
+  lockdown          review only: model API only, no podman, the agent asks before acting
   build (pods)      build, run and test the project's own dev stack (package registries)
   build-open        like build, plus the open web
   script (python)   scripts and data processing, no podman (package registries)
   research          review, plan and research on the open web; no podman; root writable
   planner           read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman
-  operate           inspect the deployed stack (observe tier); data read-only
-  analysis-offline  sensitive data: model API only, no podman, data read-only
+  operate           inspect the deployed stack (observe tier); data folders read-only
+  analysis-offline  sensitive data: model API only, no podman, data folders read-only
 
 examples:
   ab project set web --egress open
@@ -409,7 +393,7 @@ Bring a reviewer project's clone up to date with its builder (allowed while eith
 ```text
 usage: ab project sync [-h] [--branch BRANCH] name
 
-reviewer projects: move the reviewer's clone to the builder's last commit and copy its reviews/*.md to the builder's .review/
+update a reviewer to its builder's last commit and copy its reviews to the builder's .review/
 
 positional arguments:
   name             a reviewer project (`--reviews`), or a builder to sync all
@@ -420,8 +404,10 @@ options:
   --branch BRANCH  the builder's branch to check out (default: the branch the
                    builder is on)
 
+The reviewer sees committed work only. Run it before the reviewer's session (`ab screen` does not).
+
 examples:
-  ab project sync web-review                 fetch, check out web's branch detached, copy reviews
+  ab project sync web-review
   ab project sync web                        every reviewer of web
   ab project sync web-review --branch feature-x
 ```
@@ -578,7 +564,7 @@ The live runs — start one, attach to it, list, preview, kill and garbage-colle
 ```text
 usage: ab session [-h] <verb> ...
 
-agent runs, one per project. A session ends when its agent exits or its terminal closes; to leave one running, start it in `ab screen`. Verbs take a project or a session id.
+agent runs, one per project. Verbs take a project or a session id.
 
 positional arguments:
   <verb>
@@ -602,9 +588,7 @@ examples:
   ab session start claude web
   ab session attach web
   ab session ls
-  ab session preview web web:8000
   ab session kill web
-  ab session gc
 ```
 
 ### `ab session start`
@@ -635,13 +619,15 @@ options:
 
 the work: by default the agent edits your folder itself (review it with git). With
   `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,
-  ~/.local/share/agentbox/projects/<p>/clones/<session>/; fetch that branch from there.
+  ~/.local/share/agentbox/projects/<p>/clones/<session>/, made from the root's current commit:
+  git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.
 before: the grants are scanned (a refusal: `ab project check <p>`) and the root is backed up.
-after: the sandbox is removed and what changed is scanned (anything notable is printed).
+after: the sandbox is removed and what changed is scanned (anything notable is printed; the
+  report is in ~/.local/share/agentbox/logs/).
 
 examples:
   ab session start claude web
-  ab session start claude web --shell         a bash shell in the sandbox instead of the agent
+  ab session start claude web --shell
   ab session start claude web -- --resume     pass everything after -- to the agent
 ```
 
@@ -677,9 +663,6 @@ list sessions with their project, start time, age and idle time
 
 options:
   -h, --help  show this help message and exit
-
-examples:
-  ab session ls
 ```
 
 ### `ab session kill`
@@ -755,7 +738,7 @@ tmux workspaces, one per project: agent panes (each an `ab session start`) and h
 ```text
 usage: ab screen [-h] <verb> ...
 
-tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. Detach with Ctrl-b d; the agents keep running.
+tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. Detach with Ctrl-b d; the agents keep running. End: `ab screen kill <p>`.
 
 positional arguments:
   <verb>
@@ -763,8 +746,7 @@ positional arguments:
               start`) and host shells in a layout, then attach to it
     attach    join a project's open workspace (from inside tmux: switch to it)
     ls        list open workspaces with their project and its live session
-    kill      end a project's workspace; a session running in it is torn down
-              (SIGHUP)
+    kill      close a project's workspace; the sessions in it end
 
 options:
   -h, --help  show this help message and exit
@@ -847,9 +829,6 @@ list open workspaces with their project and its live session
 
 options:
   -h, --help  show this help message and exit
-
-examples:
-  ab screen ls
 ```
 
 ### `ab screen kill`
@@ -859,7 +838,7 @@ End a workspace; a session running in it is torn down.
 ```text
 usage: ab screen kill [-h] [--dry-run] project
 
-end a project's workspace; a session running in it is torn down (SIGHUP)
+close a project's workspace; the sessions in it end
 
 positional arguments:
   project     the project whose workspace to end
@@ -923,8 +902,8 @@ positional arguments:
 
 options:
   -h, --help       show this help message and exit
-  --lan ADDR:PORT  this host's LAN address to publish on, and a port; stored,
-                   so later deploys omit it
+  --lan ADDR:PORT  this host's LAN address and a host port the compose file
+                   publishes; stored, so later deploys omit it
   --commit REF     deploy this commit instead of HEAD (a redeploy or a
                    rollback)
   --yes            from a script only: skip the prompt to redeploy the last
@@ -936,11 +915,11 @@ options:
                    volumes stay unless --volumes
   --volumes        with --down: also delete the stack's own volumes and their
                    data (asks first)
-  --check          show the review and run every check, then stop (starts
-                   nothing)
+  --check          pre-deploy review and checks only; starts nothing
 
 Deploys the project's compose file at HEAD (commit your changes first) or --commit: it shows
-what changed since the last deploy and asks first. The first deploy needs --lan. Running: podman ps --filter
+what changed since the last deploy and asks first. The stack gets the root's real .env. The
+first deploy needs --lan. Running: podman ps --filter
 label=agentbox.deploy=<project>. Settings (extra ports, binds, files): `ab project set --help`.
 
 examples:
@@ -1078,8 +1057,7 @@ usage: ab image [-h] <verb> ...
 
 Optional: your own layer (a toolchain, a linter, a CLI) on top of an agent's image, built from
 ~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.
-A build that breaks the agent is discarded. When the agent image is rebuilt, sessions run
-without your layer (and say so) until you build it again.
+A build that breaks the agent is discarded. After an agent image update, build it again.
 
 positional arguments:
   <verb>
@@ -1123,12 +1101,12 @@ Manage model tokens and provider API keys; they live outside every grant and rea
 ```text
 usage: ab keys [-h] <verb> ...
 
-model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses a subscription token (`rotate`); other providers an API key (`set`), which sessions get as the environment variable AB_KEY_<PROVIDER>. New sessions pick up a change.
+model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a session gets the keys its model config names, as the environment variable AB_KEY_<PROVIDER> (upper case, `-` as `_`). New sessions pick up a change.
 
 positional arguments:
   <verb>
-    rotate    set or replace the Claude token: run `claude setup-token`, then
-              paste it at the prompt
+    rotate    set or replace the Claude token: run `claude setup-token` on
+              this host, then paste it at the prompt
     set       set or replace a provider's API key (prompts; use a dedicated,
               spend-capped key)
     ls        list providers that have a key (names only, never values)
@@ -1151,7 +1129,7 @@ Replace the Claude subscription token.
 ```text
 usage: ab keys rotate [-h] {claude}
 
-set or replace the Claude token: run `claude setup-token`, then paste it at the prompt
+set or replace the Claude token: run `claude setup-token` on this host, then paste it at the prompt
 
 positional arguments:
   {claude}    the agent whose token to set (only claude takes one)

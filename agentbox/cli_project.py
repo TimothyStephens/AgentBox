@@ -852,9 +852,9 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
     x.add_argument("--preset", required=preset_required, default=preset_default, choices=preset_choices,
                    metavar="PRESET", help="security preset" + preset_note + " (the list is below)")
     x.add_argument("--data-ro", action="append", default=[], metavar="DIR",
-                   help=h("also mount this folder read-only (input data outside the root; repeatable)", True))
+                   help=h("mount this folder read-only (input data outside the root; repeatable)", True))
     x.add_argument("--data-rw", action="append", default=[], metavar="DIR",
-                   help=h("also mount this folder read-write (output data outside the root; repeatable)", True))
+                   help=h("mount this folder read-write (output data outside the root; repeatable)", True))
     x.add_argument("--egress", choices=presets.EGRESS, metavar="MODE",
                    help=h("network: `locked` (model API only), `packages` (+ package registries) or `open` (+ any "
                           "public host); the LAN is always refused"))
@@ -897,8 +897,9 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
                           "own clone, on branch agentbox/<session>"))
     # `ab project init` still parses it, so its refusal can say to use `ab project add`, but does not offer it.
     x.add_argument("--reviews", metavar="BUILDER",
-                   help=("make this a reviewer of project BUILDER, in a clone of its repo (made next to it when no "
-                         "root is given); `ab project sync` updates it" if show_reviews else argparse.SUPPRESS))
+                   help=("make this a reviewer of BUILDER: a clone of its repo (made next to it if no root is "
+                         "given) where the agent writes reviews/*.md, so use a preset with a writable root" if show_reviews
+                         else argparse.SUPPRESS))
     x.add_argument("--observe-logs", action=argparse.BooleanOptionalAction, default=None,
                    help=h("let observe read the deployed stack's logs (default: off; logs can hold secrets)"))
     x.add_argument("--lan-addr", metavar="ADDR",
@@ -936,8 +937,8 @@ def _add_project_unset_args(x):
     """`ab project set`'s own flags for taking a setting away again (the add/init side has nothing to
     unset)."""
     x.add_argument("--unset", action="append", default=[], choices=UNSETTABLE, metavar="KEY",
-                   help="drop a setting so the preset's value applies again; a list is emptied (repeatable). "
-                        "One of: " + ", ".join(UNSETTABLE))
+                   help="drop a setting (a key `ab project show` prints) so the preset's value applies again; a "
+                        "list is emptied (repeatable)")
     for dest in CLEAR_FLAGS:            # older spellings of --unset <list>: still parsed, not listed
         x.add_argument("--" + dest.replace("_", "-"), action="store_true", help=argparse.SUPPRESS)
 
@@ -947,8 +948,8 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     `--preset` takes its choices and help from the presets that exist (parser() loads them)."""
     from . import initproj
     x = add(proj, "init", "create a new git repo from a template and register it",
-            "presets (default: the template's; pod: build, python: script):\n" + presets.table(presets_map)
-            + "\n\nAny `ab project set` flag works here too (see `ab project set --help`).\n"
+            "--preset defaults to the template's (pod: build, python: script); the presets are listed in\n"
+            "`ab project add --help`. Any `ab project set` flag works here too (see `ab project set --help`).\n"
             "Then: ab session start claude <name>\n\n"
             + ex("ab project init pod filelab",
                  "ab project init python dataproc --upstream git@github.com:me/dataproc.git"))
@@ -982,8 +983,7 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                               presets_map=presets_map, brief=True)
     _add_identity_args(x)
     x.set_defaults(fn=cmd_project_add)
-    add(proj, "ls", "list registered projects (name, preset, root)",
-        ex("ab project ls")).set_defaults(fn=cmd_project_ls)
+    add(proj, "ls", "list registered projects (name, preset, root)").set_defaults(fn=cmd_project_ls)
     x = add(proj, "show", "print every effective setting and whether it came from the preset or an override",
             ex("ab project show web"))
     x.add_argument("name", help="the registered project to inspect")
@@ -993,9 +993,9 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
             + ex("ab project set web --egress open",
                  "ab project set web --preset analysis-offline",
                  "ab project set web --unset egress --unset extra_domains"))
-    x.description = ("change a project's settings (not while its session runs). A flag you give overrides the "
-                     "preset;\na list flag replaces the stored list. `ab project show` prints the result. To "
-                     "move the root: rm, then add.")
+    x.description = ("change a project's settings (not while its session runs). A flag overrides the preset.\n"
+                     "A repeatable flag replaces its stored list: give every value again. `ab project show` prints\n"
+                     "the result. To move the root: rm, then add.")
     x.add_argument("name", help="the project to change")
     _add_project_setting_args(x, preset_required=False, preset_choices=preset_choices,
                               presets_map=presets_map)
@@ -1006,9 +1006,10 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x.add_argument("name", nargs="+", help="project names (a bad name removes none)")
     x.set_defaults(fn=cmd_project_rm)
 
-    x = add(proj, "sync", "reviewer projects: move the reviewer's clone to the builder's last commit and copy "
-                          "its reviews/*.md to the builder's .review/",
-            ex("ab project sync web-review                 fetch, check out web's branch detached, copy reviews",
+    x = add(proj, "sync", "update a reviewer to its builder's last commit and copy its reviews to the builder's "
+                          ".review/",
+            "The reviewer sees committed work only. Run it before the reviewer's session (`ab screen` does not).\n\n"
+            + ex("ab project sync web-review",
                "ab project sync web                        every reviewer of web",
                "ab project sync web-review --branch feature-x"))
     x.add_argument("name", help="a reviewer project (`--reviews`), or a builder to sync all its reviewers")

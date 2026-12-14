@@ -83,7 +83,7 @@ def parser(settings=None):
                "  grant    a host folder a session mounts: the root, and any --data-ro/--data-rw folders\n"
                "  session  one live agent run in a project (one per project at a time)\n\n"
                "first run (after docs/INSTALL.md):\n"
-               "  ab keys rotate claude                          store the token from `claude setup-token`\n"
+               "  ab keys rotate claude                          store the token `claude setup-token` prints\n"
                "  ab project add web ~/repos/web --preset build  register a code folder\n"
                "  ab session start claude web                    run the agent; the session ends when you quit\n"
                "  ab screen start web                            or in tmux: Ctrl-b d leaves it running,\n"
@@ -106,10 +106,9 @@ def parser(settings=None):
 
     sess_noun = sub.add_parser(
         "session", help="start, list and end agent runs", formatter_class=raw,
-        description="agent runs, one per project. A session ends when its agent exits or its terminal closes; "
-                    "to leave one running, start it in `ab screen`. Verbs take a project or a session id.",
+        description="agent runs, one per project. Verbs take a project or a session id.",
         epilog=ex("ab session start claude web", "ab session attach web", "ab session ls",
-                  "ab session preview web web:8000", "ab session kill web", "ab session gc"))
+                  "ab session kill web"))
     sess = sess_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_session.add_verbs(sess, add, ex)
     finish(sess_noun, demote(sess, ['preview', 'gc']), "verbs", "less common (`--help` on each):")
@@ -119,7 +118,7 @@ def parser(settings=None):
         formatter_class=raw,
         description="tmux workspaces, one per project (`ab-<project>`): an agent pane per project (a builder and "
                     "optionally its reviewer) and host shells, laid out from ~/.config/agentbox/screen.toml. "
-                    "Detach with Ctrl-b d; the agents keep running.",
+                    "Detach with Ctrl-b d; the agents keep running. End: `ab screen kill <p>`.",
         epilog=ex("ab screen start web", "ab screen start web web-review --layout wide", "ab screen ls",
                   "ab screen attach web", "ab screen kill web", "ab screen layouts",
                   "ab screen config > ~/.config/agentbox/screen.toml"))
@@ -147,8 +146,7 @@ def parser(settings=None):
         "image", help="your own image layer on top of an agent's image", formatter_class=raw,
         description="Optional: your own layer (a toolchain, a linter, a CLI) on top of an agent's image, built from\n"
                     "~/.config/agentbox/<agent>/profile/Containerfile, which must start `ARG BASE` then `FROM ${BASE}`.\n"
-                    "A build that breaks the agent is discarded. When the agent image is rebuilt, sessions run\n"
-                    "without your layer (and say so) until you build it again.",
+                    "A build that breaks the agent is discarded. After an agent image update, build it again.",
         epilog=ex("ab image build claude", "ab image build omp --force"))
     img_p = img_p_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_profile.add_image_verbs(img_p, add, ex)
@@ -156,8 +154,9 @@ def parser(settings=None):
     ks_noun = sub.add_parser(
         "keys", help="the Claude token and provider API keys", formatter_class=raw,
         description="model credentials, kept 0600 under ~/.config/agentbox/, outside every grant. Claude Code uses "
-                    "a subscription token (`rotate`); other providers an API key (`set`), which sessions get as "
-                    "the environment variable AB_KEY_<PROVIDER>. New sessions pick up a change.",
+                    "a subscription token (`rotate`). OMP and Pi use provider API keys (`set`): a session gets the "
+                    "keys its model config names, as the environment variable AB_KEY_<PROVIDER> (upper case, "
+                    "`-` as `_`). New sessions pick up a change.",
         epilog=ex("ab keys rotate claude", "ab keys set openai", "ab keys ls", "ab keys rm openai"))
     ks = ks_noun.add_subparsers(dest="sub", required=True, metavar="<verb>")
     cli_keys.add_verbs(ks, add, ex)

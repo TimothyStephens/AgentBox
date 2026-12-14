@@ -206,7 +206,8 @@ def add_command(sub, add, ex):
     """The `ab deploy` subparser, built with the CLI's own `add` and `ex` helpers."""
     x = add(sub, "deploy", "run a project's live stack from a git commit (on the host, not in a session)",
             "Deploys the project's compose file at HEAD (commit your changes first) or --commit: it shows\n"
-            "what changed since the last deploy and asks first. The first deploy needs --lan. Running: podman ps --filter\n"
+            "what changed since the last deploy and asks first. The stack gets the root's real .env. The\n"
+            "first deploy needs --lan. Running: podman ps --filter\n"
             "label=agentbox.deploy=<project>. Settings (extra ports, binds, files): `ab project set --help`.\n\n"
             + ex("ab deploy filelab --lan 192.0.2.10:8095     first deploy",
                  "ab deploy filelab                           redeploy after new commits",
@@ -215,7 +216,8 @@ def add_command(sub, add, ex):
                  "ab deploy filelab --down                    stop it (data volumes stay)"))
     x.add_argument("project", help="the registered project to deploy")
     x.add_argument("--lan", metavar="ADDR:PORT",
-                   help="this host's LAN address to publish on, and a port; stored, so later deploys omit it")
+                   help="this host's LAN address and a host port the compose file publishes; stored, so later "
+                        "deploys omit it")
     x.add_argument("--commit", metavar="REF",
                    help="deploy this commit instead of HEAD (a redeploy or a rollback)")
     x.add_argument("--yes", action="store_true",
@@ -228,5 +230,5 @@ def add_command(sub, add, ex):
     x.add_argument("--volumes", action="store_true",
                    help="with --down: also delete the stack's own volumes and their data (asks first)")
     x.add_argument("--check", action="store_true",
-                   help="show the review and run every check, then stop (starts nothing)")
+                   help="pre-deploy review and checks only; starts nothing")
     x.set_defaults(fn=cmd_deploy)

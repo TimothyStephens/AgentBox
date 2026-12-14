@@ -583,8 +583,8 @@ def add_verbs(scr, add, ex):
             ex("ab screen attach web"))
     x.add_argument("project", help="the project whose workspace to join")
     x.add_argument("--dry-run", action="store_true", help="print the tmux command, run nothing")
-    add(scr, "ls", "list open workspaces with their project and its live session", ex("ab screen ls"))
-    x = add(scr, "kill", "end a project's workspace; a session running in it is torn down (SIGHUP)",
+    add(scr, "ls", "list open workspaces with their project and its live session")
+    x = add(scr, "kill", "close a project's workspace; the sessions in it end",
             ex("ab screen kill web"))
     x.add_argument("project", help="the project whose workspace to end")
     x.add_argument("--dry-run", action="store_true", help="print the tmux command, run nothing")

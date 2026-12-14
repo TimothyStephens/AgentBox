@@ -57,7 +57,7 @@ BUILTIN = {
 
 # One line each, for `--preset`'s --help and the unknown-preset error. Aliases say so.
 DESCRIPTIONS = {
-    "lockdown": "review only: model API only, no podman, approvals on",
+    "lockdown": "review only: model API only, no podman, the agent asks before acting",
     "build": "build, run and test the project's own dev stack (package registries)",
     "pods": "alias of build",
     "build-open": "like build, plus the open web",
@@ -65,8 +65,8 @@ DESCRIPTIONS = {
     "python": "alias of script",
     "research": "review, plan and research on the open web; no podman; root writable",
     "planner": "read and plan, never edit: root read-only, plans go to a --data-rw folder; no podman",
-    "operate": "inspect the deployed stack (observe tier); data read-only",
-    "analysis-offline": "sensitive data: model API only, no podman, data read-only",
+    "operate": "inspect the deployed stack (observe tier); data folders read-only",
+    "analysis-offline": "sensitive data: model API only, no podman, data folders read-only",
 }
 
 

@@ -37,7 +37,7 @@ def cmd_keys_rotate(s, a):
 
 def add_verbs(ks, add, ex):
     """The `ab keys` subparsers, built with the CLI's own `add` and `ex` helpers (as screen.add_verbs is)."""
-    x = add(ks, "rotate", "set or replace the Claude token: run `claude setup-token`, then paste it at the prompt",
+    x = add(ks, "rotate", "set or replace the Claude token: run `claude setup-token` on this host, then paste it at the prompt",
             ex("ab keys rotate claude"))
     # Only the agents that take a subscription token.
     x.add_argument("agent", choices=[n for n in adapters.NAMES if adapters.get(n).token_env],

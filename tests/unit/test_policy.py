@@ -622,7 +622,9 @@ class PresetHelpAndOutputTest(SettingsCase):
         return code, flat(out.getvalue()), flat(err.getvalue())
 
     def test_every_preset_and_its_description_is_in_the_help(self):
-        for argv in (("project", "add"), ("project", "set"), ("project", "init")):
+        _code, out, _err = self._run("project", "init", "--help")
+        self.assertIn("`ab project add --help`", out, "init points to the one preset list")
+        for argv in (("project", "add"), ("project", "set")):
             _code, out, _err = self._run(*argv, "--help")
             for name, desc in presets.DESCRIPTIONS.items():
                 if name in presets.ALIASES:       # folded onto its target's line: `build (pods)`

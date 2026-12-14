@@ -204,11 +204,13 @@ def add_verbs(sess, add, ex):
     x = add(sess, "start", "run an agent on a project in this terminal",
             "the work: by default the agent edits your folder itself (review it with git). With\n"
             "  `ab project set <p> --mount clone` it works on branch agentbox/<session> in its own clone,\n"
-            "  ~/.local/share/agentbox/projects/<p>/clones/<session>/; fetch that branch from there.\n"
+            "  ~/.local/share/agentbox/projects/<p>/clones/<session>/, made from the root's current commit:\n"
+            "  git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.\n"
             "before: the grants are scanned (a refusal: `ab project check <p>`) and the root is backed up.\n"
-            "after: the sandbox is removed and what changed is scanned (anything notable is printed).\n\n"
+            "after: the sandbox is removed and what changed is scanned (anything notable is printed; the\n"
+            "  report is in ~/.local/share/agentbox/logs/).\n\n"
             + ex("ab session start claude web",
-                 "ab session start claude web --shell         a bash shell in the sandbox instead of the agent",
+                 "ab session start claude web --shell",
                  "ab session start claude web -- --resume     pass everything after -- to the agent"))
     x.description = ("run an agent on a project in this terminal. The session ends when you quit the agent or\n"
                      "close the terminal; to leave it running and come back later, use `ab screen start`.")
@@ -230,8 +232,7 @@ def add_verbs(sess, add, ex):
     x.add_argument("project", help="the project whose running session to attach to (one per project), or the "
                                    "session id itself")
     x.set_defaults(fn=cmd_attach)
-    add(sess, "ls", "list sessions with their project, start time, age and idle time",
-        ex("ab session ls")).set_defaults(fn=cmd_ls)
+    add(sess, "ls", "list sessions with their project, start time, age and idle time").set_defaults(fn=cmd_ls)
     x = add(sess, "kill", "end a session you cannot quit normally (your files stay; logs and the scan are kept)",
             ex("ab session kill web", "ab session kill ab-claude-web-1   by session id"))
     x.add_argument("session", help="the project whose session to tear down, or the session id itself "
