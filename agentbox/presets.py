@@ -57,7 +57,7 @@ BUILTIN = {
 
 # One line each, for `--preset`'s --help and the unknown-preset error. Aliases say so.
 DESCRIPTIONS = {
-    "lockdown": "review only: model API only, no podman, the agent asks before acting",
+    "lockdown": "reviewing: model API only, no podman, the agent asks before acting",
     "build": "build, run and test the project's own dev stack (package registries)",
     "pods": "alias of build",
     "build-open": "like build, plus the open web",

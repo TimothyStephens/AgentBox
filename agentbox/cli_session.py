@@ -208,7 +208,7 @@ def add_verbs(sess, add, ex):
             "  git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.\n"
             "before: the grants are scanned (a refusal: `ab project check <p>`) and copied, masked paths left\n"
             "  out, to ~/.local/share/agentbox/projects/<p>/backups/<date>-<session>/<full path>/. To undo a\n"
-            "  session: rsync -a <that folder>/ <your folder>/\n"
+            "  session: rsync -a <that folder>/ <your folder>/ (files the session added stay).\n"
             "after: the sandbox is removed and what changed is scanned (anything notable is printed; the\n"
             "  report is in ~/.local/share/agentbox/logs/).\n\n"
             + ex("ab session start claude web",

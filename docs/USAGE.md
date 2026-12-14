@@ -178,7 +178,7 @@ options:
                      backups and start empty
 
 presets (the root is writable unless noted):
-  lockdown          review only: model API only, no podman, the agent asks before acting
+  lockdown          reviewing: model API only, no podman, the agent asks before acting
   build (pods)      build, run and test the project's own dev stack (package registries)
   build-open        like build, plus the open web
   script (python)   scripts and data processing, no podman (package registries)
@@ -242,8 +242,9 @@ usage: ab project set [--preset PRESET] [--data-ro DIR] [--data-rw DIR]
                       name
 
 change a project's settings (not while its session runs). A flag overrides the preset.
-A repeatable flag replaces its stored list: give every value again. `ab project show` prints
-the result. To move the root: rm, then add.
+A repeatable flag replaces its stored list: give every value again. A new --preset drops the
+access overrides (network, podman, data folders, ...) you do not give again, and lists them.
+`ab project show` prints the result. To move the root: rm, then add.
 
 positional arguments:
   name                  the project to change
@@ -326,8 +327,9 @@ options:
                         go ahead although secret file names (.env, *.key, ...)
                         are in git history
   --accept-grant-exposure
-                        go ahead although a grant holds secrets or live data
-                        (better: move them out or --mask them)
+                        go ahead although a grant holds secrets or live data,
+                        as `ab project accept-grant-exposure` does (better:
+                        move them out or --mask them)
   --unset KEY           drop a setting (a key `ab project show` prints) so the
                         preset's value applies again; a list is emptied
                         (repeatable)
@@ -374,7 +376,8 @@ options:
   --branch BRANCH  the builder's branch to check out (default: the branch the
                    builder is on)
 
-The reviewer sees committed work only. Run it before the reviewer's session (`ab screen` does not).
+The reviewer sees committed work only. Run it whenever you want fresh code there or reviews
+back (sessions may be running; `ab screen` does not run it).
 
 examples:
   ab project sync web-review
@@ -396,7 +399,9 @@ positional arguments:
 
 To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:
 `ab project accept-grant-exposure <p>`.
-live data: a *.db, *.sqlite, *.duckdb, *.sql or *.dump over 1 MB, or data a compose file binds.
+secrets: a secret-named file (.env, *.key, ...) the masks do not cover, or a git remote URL with
+  credentials. live data: a *.db, *.sqlite, *.duckdb, *.sql or *.dump over 1 MB, or data a
+  compose file binds.
 ```
 
 ### `ab project clean`
@@ -567,7 +572,7 @@ the work: by default the agent edits your folder itself (review it with git). Wi
   git fetch <that folder> agentbox/<session>. `ab project clean <p>` lists the clones.
 before: the grants are scanned (a refusal: `ab project check <p>`) and copied, masked paths left
   out, to ~/.local/share/agentbox/projects/<p>/backups/<date>-<session>/<full path>/. To undo a
-  session: rsync -a <that folder>/ <your folder>/
+  session: rsync -a <that folder>/ <your folder>/ (files the session added stay).
 after: the sandbox is removed and what changed is scanned (anything notable is printed; the
   report is in ~/.local/share/agentbox/logs/).
 

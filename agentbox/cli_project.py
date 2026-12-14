@@ -920,8 +920,8 @@ def _add_project_setting_args(x, *, preset_required, preset_default=None, preset
     x.add_argument("--accept-history-secrets", action="store_true",
                    help=h("go ahead although secret file names (.env, *.key, ...) are in git history"))
     x.add_argument("--accept-grant-exposure", dest="i_understand_grant_exposure", action="store_true",
-                   help=h("go ahead although a grant holds secrets or live data (better: move them out or "
-                          "--mask them)"))
+                   help=h("go ahead although a grant holds secrets or live data, as `ab project "
+                          "accept-grant-exposure` does (better: move them out or --mask them)"))
     x.add_argument("--i-understand-grant-exposure", dest="i_understand_grant_exposure", action="store_true",
                    help=argparse.SUPPRESS)
 
@@ -997,8 +997,9 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
                  "ab project set web --preset analysis-offline",
                  "ab project set web --unset egress --unset extra_domains"))
     x.description = ("change a project's settings (not while its session runs). A flag overrides the preset.\n"
-                     "A repeatable flag replaces its stored list: give every value again. `ab project show` prints\n"
-                     "the result. To move the root: rm, then add.")
+                     "A repeatable flag replaces its stored list: give every value again. A new --preset drops the\n"
+                     "access overrides (network, podman, data folders, ...) you do not give again, and lists them.\n"
+                     "`ab project show` prints the result. To move the root: rm, then add.")
     x.add_argument("name", help="the project to change")
     _add_project_setting_args(x, preset_required=False, preset_choices=preset_choices,
                               presets_map=presets_map)
@@ -1012,7 +1013,8 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
 
     x = add(proj, "sync", "update a reviewer to its builder's last commit and copy its reviews to the builder's "
                           ".review/",
-            "The reviewer sees committed work only. Run it before the reviewer's session (`ab screen` does not).\n\n"
+            "The reviewer sees committed work only. Run it whenever you want fresh code there or reviews\n"
+            "back (sessions may be running; `ab screen` does not run it).\n\n"
             + ex("ab project sync web-review",
                "ab project sync web                        every reviewer of web",
                "ab project sync web-review --branch feature-x"))
@@ -1024,7 +1026,9 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
     x = add(proj, "check", "show why a start is refused: secrets or live data the grant scan finds",
             "To fix a finding: move it out of the folder, or `ab project set <p> --mask PATH`. Last resort:\n"
             "`ab project accept-grant-exposure <p>`.\n"
-            "live data: a *.db, *.sqlite, *.duckdb, *.sql or *.dump over 1 MB, or data a compose file binds.")
+            "secrets: a secret-named file (.env, *.key, ...) the masks do not cover, or a git remote URL with\n"
+            "  credentials. live data: a *.db, *.sqlite, *.duckdb, *.sql or *.dump over 1 MB, or data a\n"
+            "  compose file binds.")
     x.add_argument("name", help="project")
     x.set_defaults(fn=cmd_project_check)
     x = add(proj, "clean", "delete the clones that clone-mode sessions left (fetch what you want from them first)",
