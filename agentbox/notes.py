@@ -112,8 +112,8 @@ def deploy_notes(project):
         "default. If the project needs something these rules refuse, say so to the user instead of working "
         "around it;",
         "  - `/run/agentbox/bin/deploy-check` checks the live compose file against these rules and this project's "
-        "values, one line per rule with the fix (it reads the working tree; commit what it relies on). Run it "
-        "after changing the live compose file.",
+        "values, one line per rule with the fix (it reads the working tree, so it needs no commit; `ab deploy` "
+        "uses only what is committed). Run it after changing the live compose file.",
     ]
 
 
@@ -193,9 +193,10 @@ def sandbox_notes(project, egress, podman_live=None, podman_dev=False, profile=N
         "read-only in your containers.",
         ("- Secret files (`.env`, `.env.*`, `*.env`, `.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, "
          "`*.jks`, and everything under `secrets/`) are masked and read as empty; `.env.example`, `.env.sample`, "
-         "`.env.template` and `.env.dev` are not. Where a directory has `.env.dev`, that file appears at `.env`, in every folder; "
-         "the real `.env` is never visible. Add dev variables to `.env.dev`. This is set up when the session "
-         "starts: a `.env.dev` (or any file) you create now takes effect only from the next session." if not data_env else
+         "`.env.template` and `.env.dev` are not. In each folder that has a `.env.dev`, that file appears as "
+         "`.env`; the real `.env` is never visible. Add dev variables to `.env.dev`. This is set up when the "
+         "session starts: a `.env.dev` (or any file) you create now takes effect only from the next session."
+         if not data_env else
          "- Other secret files (`.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, everything "
          "under `secrets/`, and the env files of any data directory listed above) are still masked and read as "
          "empty."),

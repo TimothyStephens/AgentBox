@@ -31,7 +31,8 @@ class ContainerNotes(unittest.TestCase):
         for dev in (False, True):
             with self.subTest(podman_dev=dev):
                 notes = session.sandbox_notes(project(), "packages", podman_dev=dev)
-                self.assertIn("in every folder", notes)
+                self.assertIn("In each folder that has a `.env.dev`, that file appears as `.env`", notes)
+                self.assertNotIn("in every folder", notes)
                 self.assertIn("the real `.env` is never visible", notes)
                 self.assertIn("only from the next session", notes)
 
@@ -62,3 +63,10 @@ class DeployNotesSayWhatTheCodeDoes(unittest.TestCase):
 
     def test_restart_is_dropped_in_a_session_not_refused(self):
         self.assertIn("restart policies are dropped (not refused)", self.notes())
+
+
+class DeployCheckNeedsNoCommit(unittest.TestCase):
+    def test_the_notes_say_deploy_check_reads_the_working_tree_and_needs_no_commit(self):
+        n = session.sandbox_notes(project(), "packages", podman_dev=True)
+        self.assertIn("it reads the working tree, so it needs no commit; `ab deploy` uses only what is committed", n)
+        self.assertNotIn("commit what it relies on", n)

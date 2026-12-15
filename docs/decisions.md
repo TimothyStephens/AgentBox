@@ -4584,3 +4584,12 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
 - **No compose.dev.yaml:** with no ports the one file runs in a session as it is.
 - **Not done:** `ab deploy` does not refuse a job project; it would start the job with `restart: always`. The
   template and the skill say not to; a refusal would need the deploy to know a service from a job.
+
+## 15 Dec 2026: two session-note phrases a reviewer misread (Tim)
+
+- **What:** "Where a directory has `.env.dev`, that file appears at `.env`, in every folder" now reads "In each
+  folder that has a `.env.dev`, that file appears as `.env`" (it is per folder, not copied everywhere).
+  `deploy-check` "reads the working tree; commit what it relies on" now says it needs no commit, and that
+  `ab deploy` uses only what is committed.
+- **Why:** the second naive-review round read the first as ambiguous and asked whether to commit before running
+  the check.
