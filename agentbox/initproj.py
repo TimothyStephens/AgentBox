@@ -42,7 +42,7 @@ This project runs in an agentbox sandbox. These are enforced outside your contro
 - .env is masked; you see .env.dev as .env. Do not try to read real secrets — you can't, and the
   values you see are fake. Real runs against live credentials happen outside this sandbox.
 - {data_line}
-{stack_lines}- Network egress is restricted to the project's allowlist.
+{stack_lines}- Network egress is limited; the "agentbox sandbox" section names the mode and what it reaches.
 Workflow: develop against dev/fixtures/; the human captures real samples and verifies live on the host.
 agentbox injects your real egress mode, data layout and limits at the start of each session — read the
 "agentbox sandbox" section it adds for the authoritative, live description of this environment.
@@ -54,13 +54,19 @@ _AGENTS_STACK = {
            "- compose.yaml is the LIVE stack: the user deploys it with `ab deploy` from a reviewed commit. Keep it\n"
            "  to the rules in the session notes (\"Deploying this project with `ab deploy`\");\n"
            "  `/run/agentbox/bin/deploy-check` checks it.\n"
-           "- Kinds (building-a-pod skill): service, HTTP API, browser pages.\n",
+           "- Kinds as made (building-a-pod skill): service, HTTP API, browser pages; add any your change brings\n"
+           "  (e.g. stores state).\n",
     "python": "",
-    "job": "- This is a job (building-a-pod skill, kind: job): it runs once and exits. Its scheduler starts it on\n"
-           "  the host (`podman-compose -f compose.yaml run --rm job`), never `ab deploy`, which would keep\n"
-           "  restarting it.\n"
-           "- Run it freely here, on the sample input:\n"
+    "job": "- This is a job: it runs once and exits. Kinds as made (building-a-pod skill): job;\n"
+           "  add any your change brings (e.g. calls a model). On the owner's machine its scheduler starts it,\n"
+           "  never `ab deploy` (which would keep restarting it), with host folders over /data/in and /data/out\n"
+           "  from compose.host.yaml:\n"
+           "  `podman-compose -p {name} -f compose.yaml -f compose.host.yaml run --rm job`\n"
+           "- Here, run compose.yaml alone on the sample input (compose.host.yaml's host paths are refused here):\n"
+           "  `podman pull docker.io/library/python:3.15.3-slim`\n"
+           "  `podman-compose -p {name}-dev -f compose.yaml build`\n"
            "  `podman-compose -p {name}-dev -f compose.yaml run --rm -v \"$PWD/dev/fixtures/in:/data/in:ro\" job`\n"
+           "  then the outputs: `podman-compose -p {name}-dev -f compose.yaml run --rm job sh -c 'ls -l /data/out'`\n"
            "- Tests: python3 -m unittest discover -s tests (from the project root, in the session).\n",
 }
 
@@ -74,8 +80,8 @@ _AGENTS_DATA = {
            "- Tests: python3 -m unittest discover -s tests (from the project root, in the session).",
     "python": "live data and live credentials are unreachable to you. Develop against dev/fixtures/,\n"
               "  never live data.",
-    "job": "the {name}_data volume holds the live inputs and outputs and is unreachable to you. Develop\n"
-           "  against dev/fixtures/in/, never live data or live credentials.",
+    "job": "the live inputs and outputs (host folders from compose.host.yaml) are unreachable to you.\n"
+           "  Develop against dev/fixtures/in/, never live data or live credentials.",
 }
 
 _GITIGNORE = ".env\ndev/fixtures/private/\n"
@@ -208,6 +214,9 @@ check and /healthz.
   APP_PASSWORD    the password the login form checks (for people; never the API key)
   APP_API_KEY     the X-API-Key every /api/ request must send (for programs)
   APP_SECRET_KEY  signs the session cookie
+
+Settings: PORT (8000), SESSION_HOURS (12), STATE_DIR (/state), DATA_DIR (/data); tests point the folders at a
+temporary one.
 """
 import hashlib
 import hmac
@@ -221,6 +230,8 @@ import urllib.parse
 
 PORT = int(os.environ.get("PORT", "8000"))
 SESSION_HOURS = int(os.environ.get("SESSION_HOURS", "12"))
+STATE_DIR = os.environ.get("STATE_DIR", "/state")     # databases (SQLite) and app config
+DATA_DIR = os.environ.get("DATA_DIR", "/data")        # bulk files
 COOKIE = "session"
 MAX_FORM = 64 * 1024
 
@@ -515,7 +526,7 @@ if __name__ == "__main__":
 
 _COMPOSE_JOB = """\
 # A job: runs once and exits (building-a-pod, kind: job). Its scheduler starts it, e.g. a systemd timer on the
-# host running:  podman-compose -f compose.yaml run --rm job
+# host running:  podman-compose -p {name} -f compose.yaml -f compose.host.yaml run --rm job
 # No restart policy, health check or published ports: none of them mean anything for a run that ends. Never
 # deployed with `ab deploy`, which keeps every service running and would start it again and again.
 services:
@@ -531,6 +542,20 @@ services:
     mem_limit: 256m
 volumes:
   data:
+"""
+
+_COMPOSE_JOB_HOST = """\
+# Host-only override, for the owner's machine: host folders over the job's inputs and outputs, so files can be
+# dropped in and results picked up. The scheduler adds it with a second -f:
+#   podman-compose -p {name} -f compose.yaml -f compose.host.yaml run --rm job
+# Change the two paths to your folders. The job runs as UID 1000 in the container; under rootless podman, let it
+# write the output folder once with:  podman unshare chown 1000:1000 <output folder>
+# Never used in an agentbox session: host paths are refused there.
+services:
+  job:
+    volumes:
+      - /srv/{name}/in:/data/in:ro
+      - /srv/{name}/out:/data/out
 """
 
 _CONTAINERFILE_JOB = """\
@@ -554,7 +579,8 @@ Settings (environment variables, with working defaults):
   IN_DIR   where the inputs are (default /data/in)
   OUT_DIR  where the outputs go (default /data/out)
 Secrets come from NAME, or from the file named by NAME_FILE; the job exits naming any that is missing:
-  JOB_API_TOKEN  an example: the token for a service the job would call
+  JOB_API_TOKEN  an example: the token for a service the job would call. If the job calls none, delete it here,
+                 in .env, .env.dev and the README.
 """
 import os
 import sys
@@ -748,6 +774,9 @@ tests against `dev/fixtures/`, and commits. It sees `.env.dev` as `.env`; the re
 
 **Verify** — you run against live credentials and live data on the host, outside the sandbox.{deploy}
 
+## Kinds, ports, settings and secrets
+
+{facts}
 ## What the agent cannot see
 
 - The real `.env` (masked; the agent sees the fake `.env.dev`).
@@ -759,6 +788,26 @@ tests against `dev/fixtures/`, and commits. It sees `.env.dev` as `.env`; the re
 - `.env` is gitignored and never leaves the host.
 - {data_backup}
 """
+
+
+# The README's "Kinds, ports, settings and secrets" section (building-a-pod, "Before you finish"). Keep it current
+# when the app changes.
+_README_FACTS = {
+    "pod": "- Kinds: service, HTTP API, browser pages.\n"
+           "- Port: 8000 in the container, published as 8000 in compose.yaml.\n"
+           "- Settings: PORT (8000), SESSION_HOURS (12), STATE_DIR (/state), DATA_DIR (/data).\n"
+           "- Secrets (in .env; dummies in .env.dev): APP_PASSWORD (the login), APP_API_KEY (X-API-Key for /api/),\n"
+           "  APP_SECRET_KEY (signs the session cookie).\n",
+    "job": "- Kind: job (runs once and exits).\n"
+           "- Ports: none.\n"
+           "- Settings: IN_DIR (/data/in), OUT_DIR (/data/out).\n"
+           "- Secrets (in .env; dummies in .env.dev): JOB_API_TOKEN (an example; delete it if the job calls no\n"
+           "  service).\n",
+    "python": "- Kinds: not a container (a script or library).\n"
+              "- Ports: none.\n"
+              "- Settings: DATA_DIR (./dev/data by default; the real path in .env).\n"
+              "- Secrets (in .env; dummies in .env.dev): APP_SECRET_KEY, API_TOKEN.\n",
+}
 
 
 def _env_block(template, use_dev):
@@ -800,12 +849,14 @@ def _files(template, name):
                 data_doc=f"Live data in the `{name}_data` and `{name}_state` podman volumes (outside the repo "
                          "tree).",
                 upstream_doc=" (and the upstream, if set)",
+                facts=_README_FACTS[template],
                 data_backup=f"Live data lives in the `{name}_data` and `{name}_state` volumes. agentbox does not "
                             "back them up; snapshot the volumes yourself."), None),
         })
     elif template == "job":
         files.update({
-            "compose.yaml": (_COMPOSE_JOB, None),
+            "compose.yaml": (_COMPOSE_JOB.format(name=name), None),
+            "compose.host.yaml": (_COMPOSE_JOB_HOST.format(name=name), None),
             "Containerfile": (_CONTAINERFILE_JOB, None),
             "app/__init__.py": ("", None),
             "app/main.py": (_APP_JOB, None),
@@ -815,12 +866,15 @@ def _files(template, name):
                 name=name, template=template,
                 dev_stack=" runs the job on `dev/fixtures/in/` (`podman-compose -f compose.yaml run --rm ...`, see"
                           " AGENTS.md),",
-                deploy=" Schedule the job on the host (e.g. a systemd timer running `podman-compose -f compose.yaml"
-                       " run --rm job`); it is never deployed with `ab deploy`.",
-                data_doc=f"Live inputs and outputs in the `{name}_data` podman volume (outside the repo tree).",
+                deploy=" Schedule the job on the host (e.g. a systemd timer running `podman-compose -p"
+                       f" {name} -f compose.yaml -f compose.host.yaml run --rm job`, after setting your folders in"
+                       " compose.host.yaml); it is never deployed with `ab deploy`.",
+                data_doc="Live inputs and outputs, in the host folders compose.host.yaml binds (outside the repo"
+                         " tree).",
                 upstream_doc=" (and the upstream, if set)",
-                data_backup=f"Live inputs and outputs live in the `{name}_data` volume. agentbox does not back it"
-                            " up; snapshot the volume yourself."), None),
+                facts=_README_FACTS[template],
+                data_backup="Live inputs and outputs live in the host folders compose.host.yaml binds. agentbox"
+                            " does not back them up."), None),
         })
     else:
         files.update({
@@ -833,6 +887,7 @@ def _files(template, name):
                 deploy="", data_doc="The real data directory (`DATA_DIR` in the masked `.env`); in a session "
                                     "`DATA_DIR` is `./dev/data`.",
                 upstream_doc=" (and the upstream, if set)",
+                facts=_README_FACTS[template],
                 data_backup="Live data lives at the real `DATA_DIR` (outside this repo); agentbox does not "
                             "back it up."), None),
         })

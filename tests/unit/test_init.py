@@ -9,7 +9,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from agentbox import cli, config, grantcheck, registry
+from agentbox import cli, config, grantcheck, initproj, registry
 
 from .helpers import SettingsCase
 
@@ -377,6 +377,65 @@ class JobTemplateTest(InitCase):
         self.init("python", "nostack")
         with open(os.path.join(self.repos, "nostack", "AGENTS.md")) as f:
             self.assertNotIn("compose", f.read())
+
+
+class SecondReviewTest(InitCase):
+    """What the second naive review of a fresh pod and job project asked (docs/decisions.md, 15 Dec 2026)."""
+
+    def read(self, name, rel):
+        with open(os.path.join(self.repos, name, rel)) as f:
+            return f.read()
+
+    def test_agents_md_gives_the_kinds_as_made_and_defers_to_the_notes_on_egress(self):
+        for template in ("pod", "job"):
+            with self.subTest(template=template):
+                self.init(template, f"kinds{template}")
+                agents = self.read(f"kinds{template}", "AGENTS.md")
+                self.assertIn("add any your change brings", agents)
+        for template in initproj.TEMPLATES:
+            with self.subTest(template=template):
+                name = f"egress{template}"
+                self.init(template, name)
+                agents = self.read(name, "AGENTS.md")
+                self.assertNotIn("allowlist", agents)
+                self.assertIn('the "agentbox sandbox" section names the mode', agents)
+
+    def test_every_readme_lists_kinds_ports_settings_and_secrets(self):
+        expect = {"pod": ("service, HTTP API, browser pages", "8000", "STATE_DIR", "APP_PASSWORD"),
+                  "job": ("job", "none", "IN_DIR", "JOB_API_TOKEN"),
+                  "python": ("not a container", "none", "DATA_DIR", "API_TOKEN")}
+        for template, needles in expect.items():
+            with self.subTest(template=template):
+                name = f"readme{template}"
+                self.init(template, name)
+                readme = self.read(name, "README.md")
+                facts = readme[readme.index("## Kinds, ports, settings and secrets"):]
+                for needle in needles:
+                    self.assertIn(needle, facts)
+
+    def test_the_pod_app_takes_its_folders_from_settings(self):
+        self.init("pod", "folders")
+        app = self.read("folders", "app/main.py")
+        self.assertIn('STATE_DIR = os.environ.get("STATE_DIR", "/state")', app)
+        self.assertIn('DATA_DIR = os.environ.get("DATA_DIR", "/data")', app)
+
+    def test_the_job_binds_host_folders_in_an_override_and_names_its_project_everywhere(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed here")
+        self.init("job", "nightly")
+        host = yaml.safe_load(self.read("nightly", "compose.host.yaml"))
+        targets = [v.split(":")[1] for v in host["services"]["job"]["volumes"]]
+        self.assertEqual(targets, ["/data/in", "/data/out"])
+        command = "podman-compose -p nightly -f compose.yaml -f compose.host.yaml run --rm job"
+        for rel in ("compose.yaml", "compose.host.yaml", "AGENTS.md", "README.md"):
+            with self.subTest(file=rel):
+                self.assertIn(command, self.read("nightly", rel))
+        agents = self.read("nightly", "AGENTS.md")
+        self.assertIn("podman pull docker.io/library/python:3.15.3-slim", agents)
+        self.assertIn("/data/out", agents)
+        self.assertIn("delete it", self.read("nightly", "app/main.py"), "the example secret says what to do")
 
 
 class PodAppStopsOnSigtermTest(InitCase):

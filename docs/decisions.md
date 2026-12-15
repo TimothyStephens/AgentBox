@@ -4593,3 +4593,16 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   `ab deploy` uses only what is committed.
 - **Why:** the second naive-review round read the first as ambiguous and asked whether to commit before running
   the check.
+
+## 15 Dec 2026: the templates answer what the second naive review asked (Tim)
+
+- **What:** AGENTS.md gives the kinds "as made" and says to add any a change brings, and defers to the session
+  notes on egress instead of naming an allowlist. Every README has a "Kinds, ports, settings and secrets"
+  section. The pod app reads `STATE_DIR` (/state) and `DATA_DIR` (/data) as settings, so tests can use a
+  temporary folder. The job template has a host-only `compose.host.yaml` binding host folders over `/data/in`
+  and `/data/out` (Tim: agreed), and every place names the same scheduler command with a fixed project name,
+  `podman-compose -p <name> -f compose.yaml -f compose.host.yaml run --rm job`; its AGENTS.md lists the pull,
+  build, run and output-reading steps for a session; its example secret says to delete it when unused.
+- **Why:** each was a question or a wrong guess in the second review round (a job's inputs could not be
+  dropped into a named volume; `-p <name>-dev` and the README's volume name disagreed).
+- **Unverified:** the host override on a real host (`make itest` does not run a scheduled job).
