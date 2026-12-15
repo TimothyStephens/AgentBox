@@ -135,6 +135,49 @@ class DeployContractTest(InitCase):
                                         text=True).stdout, "", "and it is all committed")
 
 
+class PodTemplateFollowsTheComposeRules(InitCase):
+    """The pod template is built to the building-a-pod compose rules (agentbox-skills): pinned FROM tag,
+    restart always, a health check, the hardening block on the image it builds, and dummy dev secrets."""
+
+    HARDENING = {"read_only": True, "tmpfs": ["/tmp"], "security_opt": ["no-new-privileges:true"],
+                 "cap_drop": ["ALL"]}
+
+    def test_both_stacks_harden_the_service_they_build(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed here (the agent images and the base image have it)")
+        self.init("pod", "hard")
+        root = os.path.join(self.repos, "hard")
+        for fn in ("compose.yaml", "compose.dev.yaml"):
+            with open(os.path.join(root, fn)) as f:
+                web = yaml.safe_load(f)["services"]["web"]
+            with self.subTest(file=fn):
+                for key, value in self.HARDENING.items():
+                    self.assertEqual(web.get(key), value, key)
+                self.assertTrue(web.get("mem_limit"))
+                self.assertIn("/healthz", " ".join(web["healthcheck"]["test"]))
+                self.assertNotIn("container_name", web)
+        with open(os.path.join(root, "compose.yaml")) as f:
+            self.assertEqual(yaml.safe_load(f)["services"]["web"]["restart"], "always")
+
+    def test_the_base_image_tag_is_pinned(self):
+        self.init("pod", "pinned")
+        with open(os.path.join(self.repos, "pinned", "Containerfile")) as f:
+            image = next(l.split()[1] for l in f if l.startswith("FROM "))
+        tag = image.rsplit(":", 1)[1] if ":" in image.rsplit("/", 1)[-1] else ""
+        self.assertRegex(tag, r"^\d+\.\d+\.\d+", f"{image}: a full version, never latest or a bare name")
+
+    def test_every_dev_secret_is_a_dev_dummy_value(self):
+        self.init("pod", "dummies")
+        with open(os.path.join(self.repos, "dummies", ".env.dev")) as f:
+            pairs = [l.strip().split("=", 1) for l in f if l.strip() and not l.startswith("#")]
+        self.assertTrue(pairs)
+        for key, value in pairs:
+            with self.subTest(key=key):
+                self.assertTrue(value.startswith("dev-dummy-"), value)
+
+
 class PodAppStopsOnSigtermTest(InitCase):
     """The pod app runs as the container's PID 1, which gets no default SIGTERM action: without its own handler
     `podman stop` / a redeploy waits 10 s and SIGKILLs it. The scaffolded app must exit 0 on SIGTERM. Run here as
@@ -165,6 +208,8 @@ class PodAppStopsOnSigtermTest(InitCase):
                 if time.monotonic() > deadline or proc.poll() is not None:
                     self.fail("the scaffolded app never answered")
                 time.sleep(0.05)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as r:
+            self.assertEqual(r.status, 200, "the compose health check's endpoint answers")
         proc.send_signal(signal.SIGTERM)
         try:
             rc = proc.wait(timeout=3)

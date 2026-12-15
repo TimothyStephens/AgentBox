@@ -4451,3 +4451,19 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   the dev podman socket. A session without one already says "No podman or docker socket is available", and
   telling it to use podman-compose would send it looking for a socket it does not have. The `.env.dev` lines
   are in every session.
+
+## 15 Dec 2026: the `pod` template follows the building-a-pod compose rules (Tim)
+
+- **What:** `ab project init pod` now writes, in both `compose.yaml` and `compose.dev.yaml`, `read_only: true`,
+  `tmpfs: [/tmp]`, `security_opt: [no-new-privileges:true]`, `cap_drop: [ALL]`, `mem_limit: 256m` and a
+  health check on `/healthz` (in Python, since the slim image has no curl); the Containerfile pins
+  `python:3.12.8-slim` and sets `PYTHONDONTWRITEBYTECODE`; `.env.dev` holds `dev-dummy-` values, and the unused
+  `DATABASE_URL` (no database service in the template) became `APP_API_KEY`.
+- **Why:** a new project should start from the rules its agent is told to follow (agentbox-skills,
+  `building-a-pod`). The dev stack carries the same hardening so a read-only or capability failure shows in a
+  session, not first at deploy.
+- **Kept:** published ports stay in `compose.yaml`, not in a host-only override, because `ab deploy` reads one
+  compose file; the session runs `compose.dev.yaml`, which has none. `restart` is not in the dev file: the dev
+  tier drops it. No `USER 1000` yet: the `data` named volume is root-owned on first use, so the app could not
+  write `/data` without a chown step that only a real podman run can verify.
+- **Unverified:** a real `ab project init pod` + dev-stack run and `ab deploy` (`make itest`, on the host).

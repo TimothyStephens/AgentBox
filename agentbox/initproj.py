@@ -71,8 +71,8 @@ _ENV_DEV = """\
 {body}"""
 
 _ENV_KEYS = {
-    "pod": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-not-a-secret"),
-            ("DATABASE_URL", "postgres://app:CHANGE_ME@db:5432/app", "postgres://app:devpass@db:5432/app")],
+    "pod": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
+            ("APP_API_KEY", "change-me-to-a-real-key", "dev-dummy-api-key")],
     "python": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-not-a-secret"),
                ("API_TOKEN", "change-me", "dev-token"),
                # Data path comes from config, never hardcoded: dev points at ./dev/data (in the repo,
@@ -93,6 +93,16 @@ services:
     volumes:
       - data:/data      # podman-compose names it {name}_data (the compose project's prefix)
     restart: always   # rootless podman-restart.service starts only `always` containers at boot
+    read_only: true                       # the image's own files cannot change; write to /data or /tmp
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 volumes:
   data:
 """
@@ -108,10 +118,21 @@ services:
     env_file: .env.dev
     volumes:
       - ./dev/data:/data
+    read_only: true                       # the image's own files cannot change; write to /data or /tmp
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 """
 
 _CONTAINERFILE = """\
-FROM docker.io/library/python:3.12-slim
+FROM docker.io/library/python:3.12.8-slim
+ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY app/ ./app/
 ENV PORT=8000
