@@ -170,6 +170,13 @@ class PodTemplateFollowsTheComposeRules(InitCase):
         tag = image.rsplit(":", 1)[1] if ":" in image.rsplit("/", 1)[-1] else ""
         self.assertRegex(tag, r"^\d+\.\d+\.\d+", f"{image}: a full version, never latest or a bare name")
 
+    def test_the_base_image_is_the_newest_supported_python_line_checked_on_15_dec_2026(self):
+        """docker-library/official-images library/python at 17fc1082de44 (11 Dec 2026): 3.15.3 is the newest
+        patch of the newest line. Move this with the pin, from the same source."""
+        self.init("pod", "newest")
+        with open(os.path.join(self.repos, "newest", "Containerfile")) as f:
+            self.assertIn("FROM docker.io/library/python:3.15.3-slim\n", f.read())
+
     def test_every_dev_secret_of_every_template_is_a_dev_dummy_value(self):
         from agentbox import initproj
         for template in initproj.TEMPLATES:

@@ -4490,3 +4490,12 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   longer have the same keys: `.env.dev` ⊆ `.env` is what the deploy checks.
 - **Rejected:** a `dev-dummy-` path (`DATA_DIR=dev-dummy-...` is not a folder), and exempting settings from
   the rule (then the check needs a list of which names are settings, per template).
+
+## 15 Dec 2026: the pod template's base image is `python:3.15.3-slim` (Tim)
+
+- **What:** `FROM docker.io/library/python:3.15.3-slim` (was `3.12.8-slim`, a December 2024 patch).
+- **Source:** `docker-library/official-images`, file `library/python`, commit `17fc1082de44` (11 Dec 2026):
+  3.15 is the newest line and 3.15.3 its newest patch; `3.15.3-slim` is Debian trixie. Docker Hub itself is
+  not reachable from a session (egress), and that file is what the official image is built from.
+- **How to move it:** the same file, the newest line's newest `-slim` tag; the unit test names the version, so
+  a bump changes both.

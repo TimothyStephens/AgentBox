@@ -132,7 +132,7 @@ services:
 """
 
 _CONTAINERFILE = """\
-FROM docker.io/library/python:3.12.8-slim
+FROM docker.io/library/python:3.15.3-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY app/ ./app/
