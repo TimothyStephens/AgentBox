@@ -4550,3 +4550,21 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
 - **Why:** each was a question or a wrong plan in the review.
 - **Rejected:** hiding the deploy item for projects that never deployed: agentbox cannot tell a project that
   will use `ab deploy` from one that never will.
+
+## 15 Dec 2026: the pod template's app has a login for pages and a key for the API (Tim)
+
+- **What:** `app/main.py` in `ab project init pod` now serves browser pages only after a login: a form checks
+  `APP_PASSWORD` (a secret of its own, never the API key) and sets a session cookie that is `HttpOnly`,
+  `SameSite=Strict`, and `Secure` when a proxy in front says the request came over HTTPS
+  (`X-Forwarded-Proto: https`). The cookie is a signed expiry time (HMAC-SHA256 under `APP_SECRET_KEY`), so the
+  read-only container keeps no session store. Logging in and out, and every change, is a POST. `/api/`
+  endpoints need `X-API-Key` (`APP_API_KEY`), compared in constant time; `/healthz` is open. Each secret is read
+  from `NAME` or the file in `NAME_FILE`; the app exits naming a missing one. The scaffold's tests are stdlib
+  `unittest` (`python3 -m unittest discover -s tests`), because the agent images have no pytest, and
+  `tests/test_compose_dev.py` became a test case so the same command runs it.
+- **Why:** pages a person opens cannot send an API-key header, and leaving them open would expose every page to
+  any device on the network. Written once in the template so apps inherit it instead of each writing its own.
+- **Rejected:** keys on the API only with open pages (Tim: not acceptable); a server-side session table (needs
+  a writable store and a cleanup; a signed expiry needs neither, at the cost of no per-session logout: changing
+  `APP_SECRET_KEY` logs everyone out).
+- **Not built:** login rate limiting or lockout.

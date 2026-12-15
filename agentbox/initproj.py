@@ -55,7 +55,10 @@ _AGENTS_DATA = {
     "pod": "the {name}_data and {name}_state volumes hold live data and are unreachable to you. Develop against\n"
            "  dev/fixtures/, never live data or live credentials.\n"
            "- compose.dev.yaml is compose.yaml without `ports:`; change both together "
-           "(tests/test_compose_dev.py checks it).",
+           "(tests/test_compose_dev.py checks it).\n"
+           "- app/main.py already has the login (pages, APP_PASSWORD, session cookie), the API key check\n"
+           "  (/api/, X-API-Key, APP_API_KEY) and /healthz: build on them, do not rewrite them.\n"
+           "- Tests: python3 -m unittest discover -s tests (from the project root, in the session).",
     "python": "live data and live credentials are unreachable to you. Develop against dev/fixtures/,\n"
               "  never live data.",
 }
@@ -74,8 +77,9 @@ _ENV_DEV = """\
 {body}"""
 
 _ENV_KEYS = {
-    "pod": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
-            ("APP_API_KEY", "change-me-to-a-real-key", "dev-dummy-api-key")],
+    "pod": [("APP_PASSWORD", "change-me-to-the-login-password", "dev-dummy-login-password"),
+            ("APP_API_KEY", "change-me-to-a-real-key", "dev-dummy-api-key"),
+            ("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key")],
     "python": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
                ("API_TOKEN", "change-me", "dev-dummy-api-token"),
                # A setting, not a secret, so not in .env.dev (every value there is a dev-dummy- secret): the
@@ -131,14 +135,13 @@ def _compose(name, live):
     return head + _COMPOSE_BODY.format(ports='    ports:\n      - "8000:8000"\n' if live else "")
 
 
-_COMPOSE_DEV_CHECK = '''\
-"""compose.dev.yaml (what an agentbox session runs) must be compose.yaml (what deploys) without `ports:`.
+_COMPOSE_DEV_CHECK = r'''"""compose.dev.yaml (what an agentbox session runs) must be compose.yaml (what deploys) without `ports:`.
 
-Run: python3 tests/test_compose_dev.py (or pytest). Needs PyYAML. On a failure, make the same change in both
-files; only `ports:` may differ.
+Run from the project root: python3 -m unittest discover -s tests. Needs PyYAML (the agentbox images have it).
+On a failure, make the same change in both files; only `ports:` may differ.
 """
 import os
-import sys
+import unittest
 
 import yaml
 
@@ -156,18 +159,15 @@ def _without_ports(doc):
     return doc
 
 
-def test_the_dev_stack_is_the_live_stack_without_ports():
-    live, dev = _without_ports(_load("compose.yaml")), _load("compose.dev.yaml")
-    assert dev == live, ("compose.dev.yaml differs from compose.yaml in more than `ports:`; make the same "
-                         f"change in both.\\n  compose.yaml (no ports): {live}\\n  compose.dev.yaml: {dev}")
+class DevStack(unittest.TestCase):
+    def test_the_dev_stack_is_the_live_stack_without_ports(self):
+        live, dev = _without_ports(_load("compose.yaml")), _load("compose.dev.yaml")
+        self.assertEqual(dev, live, "compose.dev.yaml differs from compose.yaml in more than `ports:`; make the "
+                                    "same change in both")
 
 
 if __name__ == "__main__":
-    try:
-        test_the_dev_stack_is_the_live_stack_without_ports()
-    except AssertionError as e:
-        sys.exit(str(e))
-    print("compose.dev.yaml is compose.yaml without ports: OK")
+    unittest.main()
 '''
 
 _CONTAINERFILE = """\
@@ -182,21 +182,151 @@ ENV PORT=8000
 CMD ["python", "-m", "app.main"]
 """
 
-_APP_POD = '''\
-"""Minimal web app skeleton. Replace with the real app; config comes from the environment (.env.dev)."""
+_APP_POD = r'''"""Web app skeleton: browser pages behind a login, a JSON API behind X-API-Key, and an open /healthz.
+
+Settings come from environment variables with working defaults. Each secret comes from NAME, or from the
+file named by NAME_FILE; the app exits naming any that is missing. In an agentbox session `.env` shows
+`.env.dev`, whose values are dummies. Replace the pages and the API with the real app; keep the login, the key
+check and /healthz.
+
+  APP_PASSWORD    the password the login form checks (for people; never the API key)
+  APP_API_KEY     the X-API-Key every /api/ request must send (for programs)
+  APP_SECRET_KEY  signs the session cookie
+"""
+import hashlib
+import hmac
 import http.server
+import json
 import os
 import signal
+import sys
+import time
+import urllib.parse
 
 PORT = int(os.environ.get("PORT", "8000"))
+SESSION_HOURS = int(os.environ.get("SESSION_HOURS", "12"))
+COOKIE = "session"
+MAX_FORM = 64 * 1024
+
+LOGIN_PAGE = """<!doctype html>
+<title>Log in</title>
+<form method="post" action="/login">
+  <label>Password <input type="password" name="password" autofocus required></label>
+  <button>Log in</button>
+</form>
+{error}"""
+
+HOME_PAGE = """<!doctype html>
+<title>app</title>
+<p>Logged in. Replace this page with the real one.</p>
+<form method="post" action="/logout"><button>Log out</button></form>"""
+
+
+def secret(name):
+    """The secret NAME, or the contents of the file named by NAME_FILE. Exits naming it when neither is set."""
+    path = os.environ.get(f"{name}_FILE")
+    if path:
+        with open(path) as f:
+            value = f.read().strip()
+    else:
+        value = os.environ.get(name, "")
+    if not value:
+        sys.exit(f"missing secret {name}: set {name} or {name}_FILE")
+    return value
+
+
+def session_token(key, expires):
+    """A cookie value that proves a login until `expires` (Unix time): the time and its HMAC under `key`."""
+    sig = hmac.new(key.encode(), str(expires).encode(), hashlib.sha256).hexdigest()
+    return f"{expires}.{sig}"
+
+
+def session_valid(key, token, now=None):
+    """Is `token` one session_token made under `key` that has not expired?"""
+    expires, _, sig = token.partition(".")
+    if not expires.isdigit():
+        return False
+    good = session_token(key, int(expires)).partition(".")[2]
+    return hmac.compare_digest(sig.encode(), good.encode()) and int(expires) > (now or time.time())
+
+
+def same(given, expected):
+    """Constant-time comparison of two strings (any characters)."""
+    return hmac.compare_digest(given.encode(), expected.encode())
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header("Content-Type", "text/plain")
+    keys = {}       # filled at start: password, api, session
+
+    def reply(self, code, body="", ctype="text/html; charset=utf-8", headers=()):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(b"ok\\n")
+        self.wfile.write(data)
+
+    def json(self, code, obj):
+        self.reply(code, json.dumps(obj), "application/json")
+
+    def path_only(self):
+        return urllib.parse.urlsplit(self.path).path
+
+    def logged_in(self):
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE and session_valid(self.keys["session"], value):
+                return True
+        return False
+
+    def cookie(self, value, max_age):
+        attrs = [f"{COOKIE}={value}", "Path=/", f"Max-Age={max_age}", "HttpOnly", "SameSite=Strict"]
+        # The app speaks plain HTTP; HTTPS ends at a proxy in front of it, which says so in this header.
+        if self.headers.get("X-Forwarded-Proto", "").lower() == "https":
+            attrs.append("Secure")
+        return "; ".join(attrs)
+
+    def api(self, method, path):
+        if not same(self.headers.get("X-API-Key", ""), self.keys["api"]):
+            return self.json(401, {"error": "send the API key in X-API-Key"})
+        if method == "GET" and path == "/api/status":
+            return self.json(200, {"ok": True})
+        return self.json(404, {"error": "not found"})
+
+    def do_GET(self):
+        path = self.path_only()
+        if path == "/healthz":
+            return self.reply(200, "ok\n", "text/plain")
+        if path.startswith("/api/"):
+            return self.api("GET", path)
+        if path == "/login":
+            return self.reply(200, LOGIN_PAGE.format(error=""))
+        if not self.logged_in():
+            return self.reply(303, headers=[("Location", "/login")])
+        if path == "/":
+            return self.reply(200, HOME_PAGE)
+        return self.reply(404, "not found\n", "text/plain")
+
+    def do_POST(self):
+        # Every change is a POST: with the SameSite=Strict cookie, another site cannot make one for the user.
+        path = self.path_only()
+        if path.startswith("/api/"):
+            return self.api("POST", path)
+        length = min(int(self.headers.get("Content-Length") or 0), MAX_FORM)
+        form = urllib.parse.parse_qs(self.rfile.read(length).decode(errors="replace"))
+        if path == "/login":
+            if not same((form.get("password") or [""])[0], self.keys["password"]):
+                return self.reply(401, LOGIN_PAGE.format(error="<p>Wrong password.</p>"))
+            expires = int(time.time()) + SESSION_HOURS * 3600
+            return self.reply(303, headers=[("Location", "/"), ("Set-Cookie", self.cookie(
+                session_token(self.keys["session"], expires), SESSION_HOURS * 3600))])
+        if path == "/logout":
+            return self.reply(303, headers=[("Location", "/login"), ("Set-Cookie", self.cookie("", 0))])
+        if not self.logged_in():
+            return self.reply(303, headers=[("Location", "/login")])
+        return self.reply(404, "not found\n", "text/plain")
 
 
 def _stop(signum, frame):
@@ -204,21 +334,167 @@ def _stop(signum, frame):
     raise SystemExit(0)
 
 
-if __name__ == "__main__":
+def main():
+    Handler.keys = {"password": secret("APP_PASSWORD"), "api": secret("APP_API_KEY"),
+                    "session": secret("APP_SECRET_KEY")}
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
-    with http.server.HTTPServer(("0.0.0.0", PORT), Handler) as server:
+    with http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler) as server:
         server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
 '''
 
-_TEST_POD = '''\
-"""A placeholder test. Replace with real ones as the app grows; run them in the dev stack."""
+_TEST_POD = r'''"""The app's login, API key and health check. Run from the project root: python3 -m unittest discover -s tests
+
+Starts app/main.py as a process on a free port with test secrets, the way the container runs it.
+"""
 import os
+import socket
+import subprocess
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SECRETS = {"APP_PASSWORD": "test-password", "APP_API_KEY": "test-api-key", "APP_SECRET_KEY": "test-secret"}
 
 
-def test_fixtures_present():
-    here = os.path.dirname(os.path.dirname(__file__))
-    assert os.path.isdir(os.path.join(here, "dev", "fixtures"))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def start(env):
+    port = free_port()
+    proc = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=ROOT, env={**env, "PORT": str(port)},
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return proc, f"http://127.0.0.1:{port}"
+
+
+def request(url, data=None, headers=None):
+    """(status, headers, body) without following redirects or raising on 4xx."""
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data is not None else None,
+                                 headers=headers or {})
+    try:
+        with OPENER.open(req, timeout=5) as r:
+            return r.status, r.headers, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode()
+
+
+class App(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("APP_")}
+        cls.proc, cls.base = start({**env, **SECRETS})
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                if request(cls.base + "/healthz")[0] == 200:
+                    break
+            except OSError:
+                pass
+            if time.monotonic() > deadline or cls.proc.poll() is not None:
+                raise RuntimeError("the app did not start: " + (cls.proc.stderr.read() if cls.proc.poll() else ""))
+            time.sleep(0.05)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=5)
+        cls.proc.stdout.close()
+        cls.proc.stderr.close()
+
+    def login(self, headers=None):
+        return request(self.base + "/login", {"password": SECRETS["APP_PASSWORD"]}, headers)
+
+    def test_healthz_needs_nothing(self):
+        self.assertEqual(request(self.base + "/healthz")[0], 200)
+
+    def test_pages_send_a_stranger_to_the_login(self):
+        status, headers, _ = request(self.base + "/")
+        self.assertEqual((status, headers["Location"]), (303, "/login"))
+
+    def test_a_wrong_password_and_the_api_key_do_not_log_in(self):
+        for password in ("wrong", SECRETS["APP_API_KEY"]):
+            with self.subTest(password=password):
+                status, headers, _ = request(self.base + "/login", {"password": password})
+                self.assertEqual(status, 401)
+                self.assertIsNone(headers["Set-Cookie"])
+
+    def test_the_session_cookie_is_httponly_and_samesite_strict_and_opens_the_pages(self):
+        status, headers, _ = self.login()
+        self.assertEqual(status, 303)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertNotIn("Secure", cookie, "plain HTTP: a Secure cookie would never be sent back")
+        status, _, body = request(self.base + "/", headers={"Cookie": cookie.split(";")[0]})
+        self.assertEqual(status, 200)
+        self.assertIn("Logged in", body)
+
+    def test_behind_an_https_proxy_the_cookie_is_secure(self):
+        self.assertIn("Secure", self.login({"X-Forwarded-Proto": "https"})[1]["Set-Cookie"])
+
+    def test_a_forged_or_expired_cookie_does_not_open_the_pages(self):
+        for value in ("1.abc", "9999999999.abc", "nonsense"):
+            with self.subTest(value=value):
+                self.assertEqual(request(self.base + "/", headers={"Cookie": f"session={value}"})[0], 303)
+
+    def test_the_api_needs_the_key_not_the_login(self):
+        self.assertEqual(request(self.base + "/api/status")[0], 401)
+        cookie = self.login()[1]["Set-Cookie"].split(";")[0]
+        self.assertEqual(request(self.base + "/api/status", headers={"Cookie": cookie})[0], 401)
+        self.assertEqual(request(self.base + "/api/status", headers={"X-API-Key": "wrong"})[0], 401)
+        self.assertEqual(request(self.base + "/api/status", headers={"X-API-Key": SECRETS["APP_API_KEY"]})[0], 200)
+
+
+class Secrets(unittest.TestCase):
+    def test_a_missing_secret_stops_the_app_with_its_name(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("APP_")}
+        proc, _ = start({**env, "APP_API_KEY": "k", "APP_SECRET_KEY": "s"})
+        _out, err = proc.communicate(timeout=10)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("APP_PASSWORD", err)
+
+    def test_a_secret_can_come_from_a_file(self):
+        import tempfile
+        env = {k: v for k, v in os.environ.items() if not k.startswith("APP_")}
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write("from-a-file\n")
+        self.addCleanup(os.unlink, f.name)
+        proc, base = start({**env, "APP_PASSWORD_FILE": f.name, "APP_API_KEY": "k", "APP_SECRET_KEY": "s"})
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                try:
+                    status, headers, _ = request(base + "/login", {"password": "from-a-file"})
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            self.assertEqual(status, 303)
+        finally:
+            proc.terminate()
+            proc.communicate(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
 '''
 
 _APP_PY = '''\

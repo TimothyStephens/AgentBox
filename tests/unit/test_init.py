@@ -4,6 +4,7 @@ project starts a session with ZERO warnings and ZERO overrides, for both templat
 import io
 import os
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -225,7 +226,7 @@ class PodDevStackCannotDriftTest(InitCase):
 
     def run_check(self, root):
         import sys
-        return subprocess.run([sys.executable, os.path.join("tests", "test_compose_dev.py")], cwd=root,
+        return subprocess.run([sys.executable, "-m", "unittest", "tests.test_compose_dev"], cwd=root,
                               capture_output=True, text=True)
 
     def test_the_check_passes_fresh_allows_a_port_change_and_fails_on_anything_else(self):
@@ -254,6 +255,75 @@ class PodDevStackCannotDriftTest(InitCase):
             self.assertNotIn("ports", yaml.safe_load(f)["services"]["web"])
 
 
+class PodLoginTest(InitCase):
+    """The pod template's app: pages behind a login on APP_PASSWORD with an HttpOnly, SameSite=Strict session
+    cookie (Secure behind HTTPS), changes only by POST, the JSON API behind X-API-Key, /healthz open. The
+    scaffold's own tests (stdlib unittest; the agent images have no pytest) pass as made."""
+
+    def test_the_scaffolds_own_tests_pass_with_python3_alone(self):
+        self.init("pod", "logintests")
+        root = os.path.join(self.repos, "logintests")
+        p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertRegex(p.stderr, r"Ran (1[0-9]|[2-9][0-9]) tests")
+
+    def test_the_login_and_the_api_key_are_separate_secrets_with_dummy_dev_values(self):
+        self.init("pod", "loginenv")
+        with open(os.path.join(self.repos, "loginenv", ".env.dev")) as f:
+            dev = dict(l.strip().split("=", 1) for l in f if "=" in l and not l.startswith("#"))
+        self.assertEqual(set(dev), {"APP_PASSWORD", "APP_API_KEY", "APP_SECRET_KEY"})
+        self.assertEqual(len(set(dev.values())), 3, "three different values")
+
+    def test_the_cookie_flags_and_the_api_key(self):
+        import socket
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        self.init("pod", "loginrun")
+        root = os.path.join(self.repos, "loginrun")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        env = {**os.environ, "APP_PASSWORD": "pw", "APP_API_KEY": "key", "APP_SECRET_KEY": "sk", "PORT": str(port)}
+        proc = subprocess.Popen([sys.executable, "-m", "app.main"], cwd=root, env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (proc.terminate(), proc.wait()))
+
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
+
+        def call(path, form=None, headers=None):
+            data = urllib.parse.urlencode(form).encode() if form is not None else None
+            try:
+                with opener.open(urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data,
+                                                        headers=headers or {}), timeout=2) as r:
+                    return r.status, r.headers
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers
+        import time
+        for _ in range(200):
+            try:
+                if call("/healthz")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.05)
+        self.assertEqual(call("/")[0], 303)
+        self.assertEqual(call("/login", {"password": "key"})[0], 401, "the API key is not the password")
+        status, headers = call("/login", {"password": "pw"})
+        self.assertEqual(status, 303)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertNotIn("Secure", cookie)
+        self.assertIn("Secure", call("/login", {"password": "pw"}, {"X-Forwarded-Proto": "https"})[1]["Set-Cookie"])
+        self.assertEqual(call("/", headers={"Cookie": cookie.split(";")[0]})[0], 200)
+        self.assertEqual(call("/api/status", headers={"Cookie": cookie.split(";")[0]})[0], 401)
+        self.assertEqual(call("/api/status", headers={"X-API-Key": "key"})[0], 200)
+
+
 class PodAppStopsOnSigtermTest(InitCase):
     """The pod app runs as the container's PID 1, which gets no default SIGTERM action: without its own handler
     `podman stop` / a redeploy waits 10 s and SIGKILLs it. The scaffolded app must exit 0 on SIGTERM. Run here as
@@ -271,13 +341,14 @@ class PodAppStopsOnSigtermTest(InitCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        proc = subprocess.Popen([sys.executable, app], env={**os.environ, "PORT": str(port)},
+        secrets = {"APP_PASSWORD": "p", "APP_API_KEY": "k", "APP_SECRET_KEY": "s"}
+        proc = subprocess.Popen([sys.executable, app], env={**os.environ, **secrets, "PORT": str(port)},
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
         deadline = time.monotonic() + 10
         while True:
             try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as r:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as r:
                     self.assertEqual(r.read(), b"ok\n")
                 break
             except OSError:
