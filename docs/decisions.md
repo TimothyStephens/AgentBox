@@ -4478,3 +4478,15 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
 - **Rejected:** a FAIL (the deploy would refuse): many images, the project's own included, break under
   `read_only` or with every capability dropped, and the gate's job is containment, not style. Checking
   third-party images: they are the ones most likely to break, and the project cannot change them.
+
+## 15 Dec 2026: every template's `.env.dev` holds only `dev-dummy-` secrets; `DATA_DIR` left it (Tim)
+
+- **What:** the python template's dummy secrets are now `dev-dummy-app-secret-key` and `dev-dummy-api-token`,
+  like the pod template's. Its `DATA_DIR` (a path setting, not a secret) is no longer in `.env.dev`: the
+  code's default `./dev/data` applies in a session, and the real `.env` keeps the live path. One unit test
+  checks every template: each `.env.dev` value starts `dev-dummy-`, and every `.env.dev` name is in `.env`.
+- **Changes:** "6 Oct: the python template takes its data path from config" above. The path still comes from
+  `DATA_DIR`; only the session's value moved from `.env.dev` to the code's default. `.env` and `.env.dev` no
+  longer have the same keys: `.env.dev` ⊆ `.env` is what the deploy checks.
+- **Rejected:** a `dev-dummy-` path (`DATA_DIR=dev-dummy-...` is not a folder), and exempting settings from
+  the rule (then the check needs a list of which names are settings, per template).

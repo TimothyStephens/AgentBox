@@ -70,15 +70,16 @@ class FreshProjectTest(InitCase):
                 self.assertNotIn(".env", tracked, ".env is never committed")
                 self.assertEqual(subprocess.run(["git", "-C", root, "check-ignore", "-q", ".env"]).returncode, 0)
                 self.assertTrue(os.path.isfile(os.path.join(root, "AGENTS.md")))
-                # .env and .env.dev carry the same keys (deploy checks this; keep them in step).
+                # Every name in .env.dev is in .env (the deploy refuses otherwise); .env may hold more (settings
+                # such as the python template's real DATA_DIR, which has a dev default in the code instead).
                 def keys(fn):
                     with open(os.path.join(root, fn)) as f:
                         return {ln.split("=", 1)[0] for ln in f if "=" in ln and not ln.startswith("#")}
-                self.assertEqual(keys(".env"), keys(".env.dev"))
+                self.assertLessEqual(keys(".env.dev"), keys(".env"))
 
     def test_python_data_path_comes_from_config(self):
-        """The python template takes its data path from .env/.env.dev (dev -> ./dev/data, prod -> a real
-        path), with no ./data in the repo tree and no overlay."""
+        """The python template takes its data path from DATA_DIR: the real .env sets the live path; .env.dev
+        holds only dummy secrets, so in a session the code's own default, ./dev/data, applies."""
         self.init("python", "pydata")
         root = os.path.join(self.repos, "pydata")
         self.assertFalse(os.path.isdir(os.path.join(root, "data")), "no ./data in the repo tree")
@@ -90,13 +91,14 @@ class FreshProjectTest(InitCase):
                     if ln.startswith(key + "="):
                         return ln.split("=", 1)[1].strip()
             return None
-        self.assertEqual(val(".env.dev", "DATA_DIR"), "./dev/data", "dev points at the repo's dev data")
+        self.assertIsNone(val(".env.dev", "DATA_DIR"), ".env.dev holds dummy secrets only")
         self.assertNotIn(val(".env", "DATA_DIR"), ("./dev/data", None), "prod is a real path, not ./dev/data")
         # The app reads the path from the environment; it does not hardcode it.
         with open(os.path.join(root, "app", "main.py")) as f:
             app = f.read()
         self.assertIn("DATA_DIR", app)
         self.assertIn("os.environ", app)
+        self.assertIn('"./dev/data"', app, "the dev default is in the code")
 
     def test_pod_data_is_a_named_volume_not_a_bind(self):
         self.init("pod", "voldemo")
@@ -168,14 +170,17 @@ class PodTemplateFollowsTheComposeRules(InitCase):
         tag = image.rsplit(":", 1)[1] if ":" in image.rsplit("/", 1)[-1] else ""
         self.assertRegex(tag, r"^\d+\.\d+\.\d+", f"{image}: a full version, never latest or a bare name")
 
-    def test_every_dev_secret_is_a_dev_dummy_value(self):
-        self.init("pod", "dummies")
-        with open(os.path.join(self.repos, "dummies", ".env.dev")) as f:
-            pairs = [l.strip().split("=", 1) for l in f if l.strip() and not l.startswith("#")]
-        self.assertTrue(pairs)
-        for key, value in pairs:
-            with self.subTest(key=key):
-                self.assertTrue(value.startswith("dev-dummy-"), value)
+    def test_every_dev_secret_of_every_template_is_a_dev_dummy_value(self):
+        from agentbox import initproj
+        for template in initproj.TEMPLATES:
+            name = f"dummies{template}"
+            self.init(template, name)
+            with open(os.path.join(self.repos, name, ".env.dev")) as f:
+                pairs = [l.strip().split("=", 1) for l in f if l.strip() and not l.startswith("#")]
+            self.assertTrue(pairs, template)
+            for key, value in pairs:
+                with self.subTest(template=template, key=key):
+                    self.assertTrue(value.startswith("dev-dummy-"), value)
 
 
 class PodAppStopsOnSigtermTest(InitCase):

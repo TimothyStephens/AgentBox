@@ -67,17 +67,18 @@ _ENV_REAL = """\
 
 _ENV_DEV = """\
 # Fake dev twin of .env, committed. In agentbox sessions this is what the agent sees AS .env.
-# Low-value throwaway values only — never a real secret. Keep the SAME keys as .env.
+# Dummy secrets only, each value starting dev-dummy- -- never a real secret. Every name here must also be in
+# the real .env; settings with a working default stay out.
 {body}"""
 
 _ENV_KEYS = {
     "pod": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
             ("APP_API_KEY", "change-me-to-a-real-key", "dev-dummy-api-key")],
-    "python": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-not-a-secret"),
-               ("API_TOKEN", "change-me", "dev-token"),
-               # Data path comes from config, never hardcoded: dev points at ./dev/data (in the repo,
-               # fake data); the real path lives only in the masked .env and is used outside the sandbox.
-               ("DATA_DIR", "/var/lib/change-me/data", "./dev/data")],
+    "python": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
+               ("API_TOKEN", "change-me", "dev-dummy-api-token"),
+               # A setting, not a secret, so not in .env.dev (every value there is a dev-dummy- secret): the
+               # code defaults to ./dev/data, and the real path lives only in the masked .env.
+               ("DATA_DIR", "/var/lib/change-me/data", None)],
 }
 
 _COMPOSE = """\
@@ -181,9 +182,9 @@ def test_fixtures_present():
 _APP_PY = '''\
 """Minimal library/CLI skeleton. Replace with the real code.
 
-The data path comes from the environment (DATA_DIR in .env/.env.dev), never hardcoded: in a session you
-see .env.dev (DATA_DIR=./dev/data, fake data in the repo); the real path lives only in the masked .env and
-is used outside the sandbox. There is no ./data in the repo tree.
+The data path comes from the environment (DATA_DIR), never hardcoded: in a session it is unset and the
+default, ./dev/data (fake data in the repo), applies; the real path lives only in the masked .env and is used
+outside the sandbox. There is no ./data in the repo tree.
 """
 import os
 
@@ -250,9 +251,12 @@ tests against `dev/fixtures/`, and commits. It sees `.env.dev` as `.env`; the re
 
 
 def _env_block(template, use_dev):
-    """The KEY=value lines of a template's .env (real placeholders) or .env.dev (fake values)."""
+    """The KEY=value lines of a template's .env (real placeholders) or .env.dev (dev-dummy- values; a key
+    whose dev value is None is a setting with a default in the code, so it is left out)."""
     lines = []
     for key, real, dev in _ENV_KEYS[template]:
+        if use_dev and dev is None:
+            continue
         lines.append(f"{key}={dev if use_dev else real}")
     return "\n".join(lines) + "\n"
 

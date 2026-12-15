@@ -73,7 +73,7 @@ ls -la "$PROJ"
 `ab project init` scaffolded a safe-by-construction project at `$PROJ` and registered it. Notice the two env files:
 
 - **`.env`** — real secrets, `0600`, git-ignored. **Masked** in every session: the agent cannot read it.
-- **`.env.dev`** — a committed fake twin with the same keys. In a session the agent sees *this* file *as*
+- **`.env.dev`** — a committed fake twin: the same secret names, each value starting `dev-dummy-`. In a session the agent sees *this* file *as*
   `.env`, so code that reads `.env` works with throwaway values.
 
 There is also `app/`, `compose.dev.yaml` (the agent's own `tickerlab-dev` stack, no published ports), and a
