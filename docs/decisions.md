@@ -4499,3 +4499,12 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   not reachable from a session (egress), and that file is what the official image is built from.
 - **How to move it:** the same file, the newest line's newest `-slim` tag; the unit test names the version, so
   a bump changes both.
+
+## 15 Dec 2026: an itest for `userns_mode: keep-id` through podman-compose in a session (Tim)
+
+- **What:** `tests/integration/test_keepid.py` runs one compose service with `userns_mode: keep-id` in a
+  dev-tier session and asserts it starts as a non-root user, reports `keep-id`, and is removed by `down`.
+- **Why:** the claim that only host-type user namespace modes are refused (`gate.NS_REFUSED`: host, path,
+  container, ns) came from reading the gate, not from a run; the building-a-pod skill relies on it.
+- **Status:** written in a session with no podman socket, so not run yet. If it fails, the skill's section 5
+  says keep-id is refused and this entry records what the gate log showed.
