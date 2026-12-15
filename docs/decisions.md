@@ -4437,3 +4437,17 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   (`read_only`, `cap_drop: [ALL]`, `no-new-privileges`). The check told agents to delete a hardening the gate
   would have taken.
 - **Rejected:** accepting every `security_opt` (seccomp/label/apparmor changes loosen the container).
+
+## 15 Dec 2026: a short "containers in this session" block leads the dev-tier notes (Tim)
+
+- **What:** sessions with the dev podman socket now open the podman notes with five lines: no `docker`
+  (podman and podman-compose), published ports, host networking and `external:` networks refused, services at
+  `http://<service>.dns.podman:<port>`, and "if a stack cannot start here, say so instead of changing the
+  stack". Every session's secret-file line now says `.env.dev` shows as `.env` in every folder, the real `.env`
+  is never visible, and a file created during the session takes effect only from the next one.
+- **Why:** the container guidance moved to an on-demand skill (`building-a-pod`, agentbox-skills); the
+  always-on notes keep only what the sandbox enforces, short enough to be read.
+- **Deviation from the request ("every session"):** the container lines appear only in sessions that have
+  the dev podman socket. A session without one already says "No podman or docker socket is available", and
+  telling it to use podman-compose would send it looking for a socket it does not have. The `.env.dev` lines
+  are in every session.

@@ -6,6 +6,13 @@ from .mounts import data_dir
 def dev_notes(podman_live, dev_images=()):
     """The note lines on the dev-tier podman socket's rules, plus the live-stack socket when `podman_live`."""
     lines = [
+        "- **Containers in this session** (enforced outside the sandbox; details below):",
+        "  - there is no `docker`: use `podman` and `podman-compose`;",
+        "  - Published ports, host networking and `external:` networks are refused, so a compose file that has "
+        "them cannot start here (keep them in a host-only override file);",
+        "  - reach a service at `http://<service>.dns.podman:<port>`;",
+        "  - if a stack cannot start here, say so in your summary instead of changing the stack to get around "
+        "these rules.",
         "- **Podman (dev tier):** `/run/agentbox/podman.sock` (`CONTAINER_HOST`, `DOCKER_HOST`) runs your own dev "
         "stack: `podman`, `podman build` and `podman-compose` work, with these rules, enforced outside the "
         "sandbox:",
@@ -183,8 +190,9 @@ def sandbox_notes(project, egress, podman_live=None, podman_dev=False, profile=N
         "read-only in your containers.",
         ("- Secret files (`.env`, `.env.*`, `*.env`, `.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, "
          "`*.jks`, and everything under `secrets/`) are masked and read as empty; `.env.example`, `.env.sample`, "
-         "`.env.template` and `.env.dev` are not. Where a directory has `.env.dev`, that file appears at `.env`: "
-         "add dev variables there." if not data_env else
+         "`.env.template` and `.env.dev` are not. Where a directory has `.env.dev`, that file appears at `.env`, in every folder; "
+         "the real `.env` is never visible. Add dev variables to `.env.dev`. This is set up when the session "
+         "starts: a `.env.dev` (or any file) you create now takes effect only from the next session." if not data_env else
          "- Other secret files (`.netrc`, `.pgpass`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, everything "
          "under `secrets/`, and the env files of any data directory listed above) are still masked and read as "
          "empty."),
