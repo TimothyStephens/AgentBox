@@ -364,7 +364,10 @@ is deployable when it meets these rules (decided 18 Nov 2026, decisions.md). The
 time. Sessions that can build containers (the dev tier) are told them in their instructions, with the project's
 own compose path, address, ports, binds and external networks (`notes.deploy_notes`, 18 Nov), and can run
 `/run/agentbox/bin/deploy-check` on the working tree. `ab deploy` (and `--check`) runs the same check
-(`deploycheck.py`) on the compose file at the commit and refuses on a FAIL before anything starts.
+(`deploycheck.py`) on the compose file at the commit and refuses on a FAIL before anything starts. A WARN never
+refuses: among them, a service built from the repo without `read_only: true`, `cap_drop: [ALL]`,
+`no-new-privileges` or a memory limit is named (15 Dec 2026; third-party images are not, since many break under
+these settings).
 
 1. **A commit.** The tracked tree is clean, and everything the stack builds from or binds by a relative path is
    committed. Untracked files are not in the copy, except the root `.env` and the `deploy_files`.

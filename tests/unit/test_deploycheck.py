@@ -75,6 +75,30 @@ class Rules(unittest.TestCase):
             with self.subTest(opts=opts):
                 self.assertTrue(self.one({"image": "busybox", "security_opt": opts}).failed)
 
+    def test_a_service_built_from_the_repo_is_warned_about_missing_hardening_never_failed(self):
+        bare = self.one({"build": "."}, tracked=("compose.yaml", "Containerfile"))
+        self.assertFalse(bare.failed, bare.text())
+        for missing in ("read_only: true", "cap_drop: [ALL]", "no-new-privileges", "mem_limit"):
+            with self.subTest(missing=missing):
+                self.assertIn(missing, bare.text())
+        self.assertIn("WARN  hardening", bare.text())
+        hard = {"build": ".", "read_only": True, "tmpfs": ["/tmp"], "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"], "mem_limit": "256m"}
+        r = self.one(hard, tracked=("compose.yaml", "Containerfile"))
+        self.assertNotIn("hardening", r.text())
+        partial = self.one(dict(hard, cap_drop=["NET_RAW"], mem_limit=None),
+                           tracked=("compose.yaml", "Containerfile"))
+        self.assertIn("cap_drop: [ALL]", partial.text())
+        self.assertIn("mem_limit", partial.text())
+        self.assertNotIn("read_only: true", partial.text())
+        limits = {"deploy": {"resources": {"limits": {"memory": "256m"}}}}
+        self.assertNotIn("mem_limit", self.one(dict(hard, mem_limit=None, **limits),
+                                               tracked=("compose.yaml", "Containerfile")).text())
+
+    def test_a_third_party_image_is_not_warned_about_hardening(self):
+        r = self.one({"image": "docker.io/library/busybox:1.37"})
+        self.assertNotIn("hardening", r.text())
+
     def test_ports(self):
         cases = {"8090:80": False, f"{LAN}:8090:80": False, "127.0.0.1:8090:80": False,
                  "80": True, "8090-8091:80-81": True, "10.0.0.5:8090:80": True, "8091:80": True,

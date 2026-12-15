@@ -113,6 +113,19 @@ def _volume(spec):
     return kind, src, dst, ro
 
 
+def _missing_hardening(service):
+    """The hardening settings (the building-a-pod skill's list) a service lacks, as compose text."""
+    limits = ((service.get("deploy") or {}).get("resources") or {}).get("limits") or {}
+    opts = service.get("security_opt")
+    return [text for text, ok in (
+        ("read_only: true", service.get("read_only") is True),
+        ("cap_drop: [ALL]", "ALL" in [str(c).upper() for c in _items(service.get("cap_drop"))]),
+        ("security_opt: [no-new-privileges:true]",
+         isinstance(opts, list) and any(NO_NEW_PRIVILEGES.match(str(o)) for o in opts)),
+        ("mem_limit", bool(service.get("mem_limit") or limits.get("memory"))),
+    ) if not ok]
+
+
 def check(doc, ctx, tracked):
     """The contract on one parsed compose file. `ctx`: compose (root-relative path), lan_addr, ports, binds,
     external, adopted, compose_project. `tracked`: the repo's tracked paths, root-relative. Returns a Report."""
@@ -186,6 +199,12 @@ def check(doc, ctx, tracked):
             r.add("FAIL", "privilege", f"{where}: `security_opt` may hold only `no-new-privileges:true`; the deploy "
                   "gate refuses every other option (if the service truly needs one, it cannot run under "
                   "`ab deploy`: tell the user)")
+        if s.get("build"):
+            missing = _missing_hardening(s)
+            if missing:
+                r.add("WARN", "hardening", f"{where}: built from the repo but has no {', '.join(missing)}. Add "
+                      "them, or say in your summary why this service cannot run with them (a warning: the "
+                      "deploy does not refuse it)")
         for key in HOST_NS_KEYS:
             if str(s.get(key) or "") == "host":
                 r.add("FAIL", "privilege", f"{where}: `{key}: host` is refused")

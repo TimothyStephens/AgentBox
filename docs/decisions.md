@@ -4467,3 +4467,14 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   tier drops it. No `USER 1000` yet: the `data` named volume is root-owned on first use, so the app could not
   write `/data` without a chown step that only a real podman run can verify.
 - **Unverified:** a real `ab project init pod` + dev-stack run and `ab deploy` (`make itest`, on the host).
+
+## 15 Dec 2026: `deploy-check` warns when a service built from the repo is not hardened (Tim)
+
+- **What:** a service with `build:` that lacks `read_only: true`, `cap_drop: [ALL]`,
+  `security_opt: [no-new-privileges:true]` or a memory limit (`mem_limit`, or `deploy.resources.limits.memory`)
+  gets one WARN line naming what is missing. Services that only pull an image are not checked.
+- **Why:** the building-a-pod skill asks for these on images the project builds; the check is where an agent
+  learns it missed one.
+- **Rejected:** a FAIL (the deploy would refuse): many images, the project's own included, break under
+  `read_only` or with every capability dropped, and the gate's job is containment, not style. Checking
+  third-party images: they are the ones most likely to break, and the project cannot change them.
