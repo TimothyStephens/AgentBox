@@ -52,7 +52,7 @@ agentbox injects your real egress mode, data layout and limits at the start of e
 """
 
 _AGENTS_DATA = {
-    "pod": "the {name}_data volume holds live data and is unreachable to you. Develop against\n"
+    "pod": "the {name}_data and {name}_state volumes hold live data and are unreachable to you. Develop against\n"
            "  dev/fixtures/, never live data or live credentials.\n"
            "- compose.dev.yaml is compose.yaml without `ports:`; change both together "
            "(tests/test_compose_dev.py checks it).",
@@ -94,6 +94,7 @@ services:
     env_file: .env      # in a session, .env shows .env.dev
 {ports}    volumes:
       - data:/data      # podman-compose names it <project>_data (the compose project's prefix)
+      - state:/state    # databases (SQLite) and app config; /data is for bulk data
     restart: always   # rootless podman-restart.service starts only `always` containers at boot
     read_only: true                       # the image's own files cannot change; write to /data or /tmp
     tmpfs: [/tmp]
@@ -107,6 +108,7 @@ services:
       retries: 3
 volumes:
   data:
+  state:
 """
 
 _COMPOSE_LIVE_HEAD = """\
@@ -173,6 +175,9 @@ FROM docker.io/library/python:3.15.3-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY app/ ./app/
+# Made here, owned by the app's user: a new named volume mounted over a folder takes that folder's owner.
+RUN mkdir -p /data /state && chown 1000:1000 /data /state
+USER 1000
 ENV PORT=8000
 CMD ["python", "-m", "app.main"]
 """
@@ -320,12 +325,13 @@ def _files(template, name):
             "README.md": (_README.format(
                 name=name, template=template,
                 dev_stack=f" brings up the dev stack (`compose.dev.yaml`, its own `{name}-dev` project),",
-                deploy=f" Deploy the live stack with the real `.env`; uploads land in the `{name}_data`"
-                       " volume, which no session is granted.",
-                data_doc=f"Live data in the `{name}_data` podman volume (outside the repo tree).",
+                deploy=f" Deploy the live stack with the real `.env`; data lands in the `{name}_data` and"
+                       f" `{name}_state` volumes, which no session is granted.",
+                data_doc=f"Live data in the `{name}_data` and `{name}_state` podman volumes (outside the repo "
+                         "tree).",
                 upstream_doc=" (and the upstream, if set)",
-                data_backup=f"Live data lives in the `{name}_data` volume. agentbox does not back it up; "
-                            "snapshot the volume yourself."), None),
+                data_backup=f"Live data lives in the `{name}_data` and `{name}_state` volumes. agentbox does not "
+                            "back them up; snapshot the volumes yourself."), None),
         })
     else:
         files.update({

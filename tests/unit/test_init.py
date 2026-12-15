@@ -190,6 +190,34 @@ class PodTemplateFollowsTheComposeRules(InitCase):
                     self.assertTrue(value.startswith("dev-dummy-"), value)
 
 
+class PodRunsAsUid1000Test(InitCase):
+    """The pod image runs as UID 1000 with /data and /state made 1000-owned in the image, so new named volumes
+    mounted there take that owner (verified on real podman by tests/integration/test_pod_uid.py)."""
+
+    def test_the_containerfile_makes_both_folders_before_switching_user(self):
+        self.init("pod", "uid")
+        with open(os.path.join(self.repos, "uid", "Containerfile")) as f:
+            lines = [l.strip() for l in f if l.strip()]
+        chown = next(i for i, l in enumerate(lines) if "chown 1000:1000 /data /state" in l)
+        user = lines.index("USER 1000")
+        self.assertLess(chown, user, "the folders are made as root, before USER 1000")
+        self.assertTrue(lines[chown].startswith("RUN mkdir -p /data /state"))
+        self.assertGreater(lines.index(next(l for l in lines if l.startswith("CMD"))), user)
+
+    def test_both_stacks_mount_data_and_state_as_named_volumes(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed here")
+        self.init("pod", "vols")
+        for fn in ("compose.yaml", "compose.dev.yaml"):
+            with open(os.path.join(self.repos, "vols", fn)) as f:
+                doc = yaml.safe_load(f)
+            with self.subTest(file=fn):
+                self.assertEqual(doc["services"]["web"]["volumes"], ["data:/data", "state:/state"])
+                self.assertEqual(set(doc["volumes"]), {"data", "state"})
+
+
 class PodDevStackCannotDriftTest(InitCase):
     """compose.dev.yaml (what a session runs) is compose.yaml (what deploys) without `ports:`; the scaffold's
     own tests/test_compose_dev.py fails on any other difference. See docs/decisions.md, "15 Dec 2026: the pod

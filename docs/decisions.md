@@ -4525,3 +4525,15 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   checks and tests pass"), and needs nothing from agentbox.
 - **Rejected:** putting the check in `deploy-check`: other projects' dev files legitimately differ from their
   live ones, so the rule belongs to this template, not to the deploy contract.
+
+## 15 Dec 2026: the pod template runs as UID 1000, with a `state` volume beside `data` (Tim)
+
+- **What:** the template's Containerfile runs `RUN mkdir -p /data /state && chown 1000:1000 /data /state`
+  as root, then `USER 1000`. Both compose files mount a second named volume, `state:/state`, for databases
+  and app config (building-a-pod: databases on local storage; `/data` may be a network share elsewhere).
+- **Why:** the building-a-pod app rules say run as UID 1000. A new, empty named volume should take the owner
+  of the folder it is mounted over in the image (podman copies it up), so no chown step is needed at run time.
+- **Unverified:** that copy-up holds on real podman, through the dev gate in a session, and through
+  `ab deploy`. `tests/integration/test_pod_uid.py` checks all three on fresh volumes (`make itest`, on the
+  host; this session has no podman). If a write fails there, the next step is Tim's call; no chown step is
+  added without asking.
