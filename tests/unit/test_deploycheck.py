@@ -65,6 +65,16 @@ class Rules(unittest.TestCase):
             with self.subTest(svc=svc):
                 self.assertTrue(self.one(dict(svc, image="docker.io/library/busybox")).failed)
 
+    def test_no_new_privileges_is_the_one_security_option_it_accepts(self):
+        for opt in ("no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"):
+            with self.subTest(opt=opt):
+                r = self.one({"image": "busybox", "security_opt": [opt]})
+                self.assertFalse(r.failed, r.text())
+        for opts in (["seccomp=unconfined"], ["no-new-privileges:true", "label=disable"],
+                     ["no-new-privileges:false"], "no-new-privileges"):
+            with self.subTest(opts=opts):
+                self.assertTrue(self.one({"image": "busybox", "security_opt": opts}).failed)
+
     def test_ports(self):
         cases = {"8090:80": False, f"{LAN}:8090:80": False, "127.0.0.1:8090:80": False,
                  "80": True, "8090-8091:80-81": True, "10.0.0.5:8090:80": True, "8091:80": True,

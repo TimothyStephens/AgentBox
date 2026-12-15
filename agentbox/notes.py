@@ -94,7 +94,8 @@ def deploy_notes(project):
         f"  - ports are published on {addr} or `127.0.0.1` only, on listed host ports "
         f"({listed(project.deploy_ports)}); external networks only if listed ({listed(project.deploy_external)}); "
         "no host networking;",
-        "  - no privileged mode, added capabilities, devices, host namespaces or security options; no `U` or "
+        "  - no privileged mode, added capabilities, devices, host namespaces or security options other "
+        "than `no-new-privileges:true` (which hardens); no `U` or "
         "`chown` bind options (the user owns a data directory once with `podman unshare chown`); images built "
         "from the repo or pulled from docker.io, ghcr.io, lscr.io or quay.io;",
         "  - the deploy sets restart `always`, the cgroup and the limits itself; a setting you write there is "

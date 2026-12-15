@@ -4426,3 +4426,14 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   `init`/`add`/`set` each printed the same ~140 lines.
 - **Rejected:** a separate `ab project presets` command (the table is eight lines); dropping the old flag
   spelling (scripts and older notes use it).
+
+## 15 Dec 2026: `deploy-check` accepts `security_opt: [no-new-privileges:true]`
+
+- **What:** `deploy-check` refused any `security_opt`, but the deploy gate (and the dev tier) accept
+  `no-new-privileges` and refuse every other option. The check now matches the gate: `no-new-privileges`,
+  `no-new-privileges:true` or `=true` pass; anything else, or a mix, fails. The session notes and design.md say
+  the same.
+- **Why:** `no-new-privileges` only removes privilege, and hardened compose files carry it as standard
+  (`read_only`, `cap_drop: [ALL]`, `no-new-privileges`). The check told agents to delete a hardening the gate
+  would have taken.
+- **Rejected:** accepting every `security_opt` (seccomp/label/apparmor changes loosen the container).

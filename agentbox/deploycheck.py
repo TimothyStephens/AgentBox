@@ -16,6 +16,7 @@ Self-contained on purpose: the sandbox copy cannot import the agentbox package. 
 import json
 import os
 import posixpath
+import re
 import subprocess
 import sys
 
@@ -23,8 +24,9 @@ TIMEZONE = ("/etc/localtime", "/etc/timezone", "/usr/share/zoneinfo")
 REGISTRIES = ("docker.io", "ghcr.io", "lscr.io", "quay.io")
 LOOPBACK = "127.0.0.1"
 # Service keys the deploy gate refuses whatever their value (privilege, devices, host namespaces).
-REFUSED_KEYS = ("privileged", "cap_add", "devices", "device_cgroup_rules", "security_opt", "sysctls",
-                "cgroup_parent", "cgroup")
+REFUSED_KEYS = ("privileged", "cap_add", "devices", "device_cgroup_rules", "sysctls", "cgroup_parent", "cgroup")
+# The one security option the deploy gate accepts (gate.py, the same pattern).
+NO_NEW_PRIVILEGES = re.compile(r"^no-new-privileges([:=]true)?$")
 HOST_NS_KEYS = ("pid", "ipc", "uts", "userns_mode")
 REPLACED_KEYS = {"restart": "always", "oom_score_adj": 0, "mem_swappiness": None, "memswap_limit": None}
 CONTRACT_PATH = "/run/agentbox/deploy-contract.json"
@@ -179,6 +181,11 @@ def check(doc, ctx, tracked):
             if s.get(key):
                 r.add("FAIL", "privilege", f"{where}: `{key}` is refused by the deploy gate; remove it (if the "
                       "service truly needs it, it cannot run under `ab deploy`: tell the user)")
+        opts = s.get("security_opt")
+        if opts and (not isinstance(opts, list) or not all(NO_NEW_PRIVILEGES.match(str(o)) for o in opts)):
+            r.add("FAIL", "privilege", f"{where}: `security_opt` may hold only `no-new-privileges:true`; the deploy "
+                  "gate refuses every other option (if the service truly needs one, it cannot run under "
+                  "`ab deploy`: tell the user)")
         for key in HOST_NS_KEYS:
             if str(s.get(key) or "") == "host":
                 r.add("FAIL", "privilege", f"{where}: `{key}: host` is refused")
