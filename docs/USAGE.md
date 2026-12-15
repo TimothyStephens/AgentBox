@@ -114,28 +114,29 @@ Scaffold a new project with a safe-by-construction layout (secrets masked, live 
 ```text
 usage: ab project init [--upstream URL] [--preset PRESET] [--data-ro DIR]
                        [--data-rw DIR] [--reattach | --fresh]
-                       {pod,python} name
+                       {pod,python,job} name
 
 create ~/repos/<name> (AB_REPOS_DIR) from a template, as a git repo that keeps secrets and live data out of the code, and register it
 
 positional arguments:
-  {pod,python}     `pod`: a compose service, its data in a named volume;
-                   `python`: a script or library that reads its data folder
-                   from DATA_DIR
-  name             project name (also the folder name)
+  {pod,python,job}  `pod`: a web service (login, API key, health check), its
+                    data in named volumes; `job`: a container that runs once
+                    and exits, started by a scheduler; `python`: a script or
+                    library that reads its data folder from DATA_DIR
+  name              project name (also the folder name)
 
 options:
-  --upstream URL   git remote to push the first commit to (code only, not .env
-                   or data)
-  --preset PRESET  security preset (list: `ab project add --help`)
-  --data-ro DIR    mount this folder read-only (input data outside the root;
-                   repeatable)
-  --data-rw DIR    mount this folder read-write (output data outside the root;
-                   repeatable)
-  --reattach       only when the name has old agent state from another folder:
-                   keep it
-  --fresh          only when the name has old agent state: archive it to
-                   backups and start empty
+  --upstream URL    git remote to push the first commit to (code only, not
+                    .env or data)
+  --preset PRESET   security preset (list: `ab project add --help`)
+  --data-ro DIR     mount this folder read-only (input data outside the root;
+                    repeatable)
+  --data-rw DIR     mount this folder read-write (output data outside the
+                    root; repeatable)
+  --reattach        only when the name has old agent state from another
+                    folder: keep it
+  --fresh           only when the name has old agent state: archive it to
+                    backups and start empty
 
 --preset defaults to the template's (pod: build, python: script); the presets are listed in
 `ab project add --help`. Any `ab project set` flag works here too (see `ab project set --help`).
@@ -143,6 +144,7 @@ Then: ab session start claude <name>
 
 examples:
   ab project init pod filelab
+  ab project init job nightly-report
   ab project init python dataproc --upstream git@github.com:me/dataproc.git
 ```
 

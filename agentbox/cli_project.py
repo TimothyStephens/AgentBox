@@ -954,13 +954,14 @@ def add_verbs(proj, add, ex, preset_choices, presets_map):
             "--preset defaults to the template's (pod: build, python: script); the presets are listed in\n"
             "`ab project add --help`. Any `ab project set` flag works here too (see `ab project set --help`).\n"
             "Then: ab session start claude <name>\n\n"
-            + ex("ab project init pod filelab",
+            + ex("ab project init pod filelab", "ab project init job nightly-report",
                  "ab project init python dataproc --upstream git@github.com:me/dataproc.git"))
     x.description = ("create ~/repos/<name> (AB_REPOS_DIR) from a template, as a git repo that keeps secrets and "
                      "live data out of the code, and register it")
     x.add_argument("template", choices=initproj.TEMPLATES,
-                   help="`pod`: a compose service, its data in a named volume; `python`: a script or library "
-                        "that reads its data folder from DATA_DIR")
+                   help="`pod`: a web service (login, API key, health check), its data in named volumes; "
+                        "`job`: a container that runs once and exits, started by a scheduler; `python`: a script "
+                        "or library that reads its data folder from DATA_DIR")
     x.add_argument("name", help="project name (also the folder name)")
     x.add_argument("--upstream", metavar="URL",
                    help="git remote to push the first commit to (code only, not .env or data)")

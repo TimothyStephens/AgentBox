@@ -4568,3 +4568,19 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   a writable store and a cleanup; a signed expiry needs neither, at the cost of no per-session logout: changing
   `APP_SECRET_KEY` logs everyone out).
 - **Not built:** login rate limiting or lockout.
+
+## 15 Dec 2026: an `ab project init job` template beside `pod` (Tim)
+
+- **What:** a third template for a container that runs once and exits (building-a-pod, kind "job"): one
+  `compose.yaml` service `job` with the all-containers hardening and UID 1000, and no restart policy, health
+  check, published ports or `/healthz`; inputs in `/data/in` and outputs in `/data/out` of the `<n>_data` named
+  volume; a skeleton that is safe to run twice (skips outputs that are already right, writes atomically),
+  reports what it did on stdout and exits non-zero on failure; stdlib tests of exactly that. Registered with the
+  `build` preset (the session needs podman). AGENTS.md says the scheduler starts it with `run --rm`, never
+  `ab deploy`. AGENTS.md's container lines are now per template, so the python template is no longer told about
+  a dev stack it does not have.
+- **Why:** agentbox builds any kind of container; the pod template is a service, and a job built from it would
+  carry a restart policy, a health check and ports it must not have.
+- **No compose.dev.yaml:** with no ports the one file runs in a session as it is.
+- **Not done:** `ab deploy` does not refuse a job project; it would start the job with `restart: always`. The
+  template and the skill say not to; a refusal would need the deploy to know a service from a job.

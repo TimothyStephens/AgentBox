@@ -28,8 +28,8 @@ from . import registry
 from .errors import AgentboxError
 from .session import git_user
 
-TEMPLATES = ("pod", "python")
-PRESET = {"pod": "build", "python": "script"}
+TEMPLATES = ("pod", "python", "job")
+PRESET = {"pod": "build", "python": "script", "job": "build"}
 # The ONLY scaffold files a user template dir may replace: documentation, never .env/.env.dev, the masks,
 # the compose/data-volume structure or anything else that keeps a fresh project grantcheck-clean. Any other
 # file in the template dir is ignored, so the safe layout always comes from the built-in constants.
@@ -42,14 +42,27 @@ This project runs in an agentbox sandbox. These are enforced outside your contro
 - .env is masked; you see .env.dev as .env. Do not try to read real secrets — you can't, and the
   values you see are fake. Real runs against live credentials happen outside this sandbox.
 - {data_line}
-- You may build, run and test the dev stack (compose.dev.yaml) freely; it only affects this project.
-- compose.yaml is the LIVE stack: the user deploys it with `ab deploy` from a reviewed commit. Keep it to the
-  rules in the session notes ("Deploying this project"); `/run/agentbox/bin/deploy-check` checks it.
-- Network egress is restricted to the project's allowlist.
+{stack_lines}- Network egress is restricted to the project's allowlist.
 Workflow: develop against dev/fixtures/; the human captures real samples and verifies live on the host.
 agentbox injects your real egress mode, data layout and limits at the start of each session — read the
 "agentbox sandbox" section it adds for the authoritative, live description of this environment.
 """
+
+# What AGENTS.md says about the containers of each template (none for python), after the data line.
+_AGENTS_STACK = {
+    "pod": "- You may build, run and test the dev stack (compose.dev.yaml) freely; it only affects this project.\n"
+           "- compose.yaml is the LIVE stack: the user deploys it with `ab deploy` from a reviewed commit. Keep it\n"
+           "  to the rules in the session notes (\"Deploying this project with `ab deploy`\");\n"
+           "  `/run/agentbox/bin/deploy-check` checks it.\n"
+           "- Kinds (building-a-pod skill): service, HTTP API, browser pages.\n",
+    "python": "",
+    "job": "- This is a job (building-a-pod skill, kind: job): it runs once and exits. Its scheduler starts it on\n"
+           "  the host (`podman-compose -f compose.yaml run --rm job`), never `ab deploy`, which would keep\n"
+           "  restarting it.\n"
+           "- Run it freely here, on the sample input:\n"
+           "  `podman-compose -p {name}-dev -f compose.yaml run --rm -v \"$PWD/dev/fixtures/in:/data/in:ro\" job`\n"
+           "- Tests: python3 -m unittest discover -s tests (from the project root, in the session).\n",
+}
 
 _AGENTS_DATA = {
     "pod": "the {name}_data and {name}_state volumes hold live data and are unreachable to you. Develop against\n"
@@ -61,6 +74,8 @@ _AGENTS_DATA = {
            "- Tests: python3 -m unittest discover -s tests (from the project root, in the session).",
     "python": "live data and live credentials are unreachable to you. Develop against dev/fixtures/,\n"
               "  never live data.",
+    "job": "the {name}_data volume holds the live inputs and outputs and is unreachable to you. Develop\n"
+           "  against dev/fixtures/in/, never live data or live credentials.",
 }
 
 _GITIGNORE = ".env\ndev/fixtures/private/\n"
@@ -80,6 +95,7 @@ _ENV_KEYS = {
     "pod": [("APP_PASSWORD", "change-me-to-the-login-password", "dev-dummy-login-password"),
             ("APP_API_KEY", "change-me-to-a-real-key", "dev-dummy-api-key"),
             ("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key")],
+    "job": [("JOB_API_TOKEN", "change-me-to-a-real-token", "dev-dummy-api-token")],
     "python": [("APP_SECRET_KEY", "change-me-to-a-real-secret", "dev-dummy-app-secret-key"),
                ("API_TOKEN", "change-me", "dev-dummy-api-token"),
                # A setting, not a secret, so not in .env.dev (every value there is a dev-dummy- secret): the
@@ -497,6 +513,183 @@ if __name__ == "__main__":
     unittest.main()
 '''
 
+_COMPOSE_JOB = """\
+# A job: runs once and exits (building-a-pod, kind: job). Its scheduler starts it, e.g. a systemd timer on the
+# host running:  podman-compose -f compose.yaml run --rm job
+# No restart policy, health check or published ports: none of them mean anything for a run that ends. Never
+# deployed with `ab deploy`, which keeps every service running and would start it again and again.
+services:
+  job:
+    build: .
+    env_file: .env      # in a session, .env shows .env.dev
+    volumes:
+      - data:/data      # inputs in /data/in, outputs in /data/out; podman-compose names it <project>_data
+    read_only: true                       # the image's own files cannot change; write to /data or /tmp
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 256m
+volumes:
+  data:
+"""
+
+_CONTAINERFILE_JOB = """\
+FROM docker.io/library/python:3.15.3-slim
+ENV PYTHONDONTWRITEBYTECODE=1
+WORKDIR /app
+COPY app/ ./app/
+# Made here, owned by the job's user: a new named volume mounted over a folder takes that folder's owner.
+RUN mkdir -p /data && chown 1000:1000 /data
+USER 1000
+CMD ["python", "-m", "app.main"]
+"""
+
+_APP_JOB = r'''"""Job skeleton: runs once, then exits. Replace the work in `process` with the real job.
+
+Reads every *.txt in IN_DIR and writes OUT_DIR/<name>.count holding its line count. Safe to run twice: an
+output that already has the right content is left alone. Reports what it did on stdout, one line per input and
+a total; exits 1 if any input failed, 2 if IN_DIR is missing.
+
+Settings (environment variables, with working defaults):
+  IN_DIR   where the inputs are (default /data/in)
+  OUT_DIR  where the outputs go (default /data/out)
+Secrets come from NAME, or from the file named by NAME_FILE; the job exits naming any that is missing:
+  JOB_API_TOKEN  an example: the token for a service the job would call
+"""
+import os
+import sys
+
+IN_DIR = os.environ.get("IN_DIR", "/data/in")
+OUT_DIR = os.environ.get("OUT_DIR", "/data/out")
+
+
+def secret(name):
+    """The secret NAME, or the contents of the file named by NAME_FILE. Exits naming it when neither is set."""
+    path = os.environ.get(f"{name}_FILE")
+    if path:
+        with open(path) as f:
+            value = f.read().strip()
+    else:
+        value = os.environ.get(name, "")
+    if not value:
+        sys.exit(f"missing secret {name}: set {name} or {name}_FILE")
+    return value
+
+
+def process(text):
+    """The job's work on one input: its line count."""
+    return f"{len(text.splitlines())}\n"
+
+
+def write_if_changed(path, content):
+    """Write `content` to `path` atomically unless it already holds it. Returns True if it wrote."""
+    try:
+        with open(path) as f:
+            if f.read() == content:
+                return False
+    except FileNotFoundError:
+        pass
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(content)
+    os.replace(tmp, path)
+    return True
+
+
+def main():
+    secret("JOB_API_TOKEN")
+    if not os.path.isdir(IN_DIR):
+        print(f"no input folder {IN_DIR}", file=sys.stderr)
+        return 2
+    os.makedirs(OUT_DIR, exist_ok=True)
+    counts = {"wrote": 0, "unchanged": 0, "failed": 0}
+    for name in sorted(os.listdir(IN_DIR)):
+        if not name.endswith(".txt"):
+            continue
+        try:
+            with open(os.path.join(IN_DIR, name)) as f:
+                result = process(f.read())
+            what = "wrote" if write_if_changed(os.path.join(OUT_DIR, name + ".count"), result) else "unchanged"
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"{name}: failed: {e}", file=sys.stderr)
+            what = "failed"
+        counts[what] += 1
+        print(f"{name}: {what}")
+    print(f"done: {counts['wrote']} written, {counts['unchanged']} unchanged, {counts['failed']} failed")
+    return 1 if counts["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+_TEST_JOB = r'''"""The job's contract. Run from the project root: python3 -m unittest discover -s tests
+
+Runs app/main.py as a process, the way the container runs it, on copies of dev/fixtures/in.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def run(in_dir, out_dir, **extra):
+    env = {k: v for k, v in os.environ.items() if k not in ("JOB_API_TOKEN", "JOB_API_TOKEN_FILE")}
+    env.update({"IN_DIR": in_dir, "OUT_DIR": out_dir, "JOB_API_TOKEN": "test-token", **extra})
+    return subprocess.run([sys.executable, "-m", "app.main"], cwd=ROOT, env=env, capture_output=True, text=True)
+
+
+def snapshot(folder):
+    out = {}
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name)) as f:
+            out[name] = (f.read(), os.stat(os.path.join(folder, name)).st_mtime_ns)
+    return out
+
+
+class Job(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.inp = os.path.join(self.tmp, "in")
+        self.out = os.path.join(self.tmp, "out")
+        shutil.copytree(os.path.join(ROOT, "dev", "fixtures", "in"), self.inp)
+
+    def test_a_run_reports_what_it_did_and_exits_0(self):
+        p = run(self.inp, self.out)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("done: 1 written, 0 unchanged, 0 failed", p.stdout)
+
+    def test_a_second_run_on_the_same_input_changes_nothing(self):
+        run(self.inp, self.out)
+        before = snapshot(self.out)
+        p = run(self.inp, self.out)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("done: 0 written, 1 unchanged, 0 failed", p.stdout)
+        self.assertEqual(snapshot(self.out), before, "same files, same contents, not rewritten")
+
+    def test_a_failed_input_makes_the_exit_code_non_zero(self):
+        with open(os.path.join(self.inp, "broken.txt"), "wb") as f:
+            f.write(b"\xff\xfe not text")
+        p = run(self.inp, self.out)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("broken.txt: failed", p.stderr)
+
+    def test_a_missing_input_folder_or_secret_stops_it(self):
+        self.assertEqual(run(os.path.join(self.tmp, "nope"), self.out).returncode, 2)
+        p = run(self.inp, self.out, JOB_API_TOKEN="")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("JOB_API_TOKEN", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+
 _APP_PY = '''\
 """Minimal library/CLI skeleton. Replace with the real code.
 
@@ -543,7 +736,7 @@ _README = """\
 # {name}
 
 Scaffolded by `ab project init {template}`. It runs as an agentbox session (the agent) and, for the `pod`
-template, as a live stack on the host (you, via deploy).
+and `job` templates, as containers on the host (you: a stack via `ab deploy`, or a job via its scheduler).
 
 ## The cycle
 
@@ -586,7 +779,8 @@ def _files(template, name):
         ".gitignore": (_GITIGNORE, None),
         ".env": (_ENV_REAL.format(body=_env_block(template, use_dev=False)), 0o600),
         ".env.dev": (_ENV_DEV.format(body=_env_block(template, use_dev=True)), None),
-        "AGENTS.md": (_AGENTS.format(name=name, data_line=data_line), None),
+        "AGENTS.md": (_AGENTS.format(name=name, data_line=data_line,
+                                     stack_lines=_AGENTS_STACK[template].format(name=name)), None),
         "dev/fixtures/sample.txt": ("one sample row per line; replace with a real captured sample\n", None),
     }
     if template == "pod":
@@ -608,6 +802,25 @@ def _files(template, name):
                 upstream_doc=" (and the upstream, if set)",
                 data_backup=f"Live data lives in the `{name}_data` and `{name}_state` volumes. agentbox does not "
                             "back them up; snapshot the volumes yourself."), None),
+        })
+    elif template == "job":
+        files.update({
+            "compose.yaml": (_COMPOSE_JOB, None),
+            "Containerfile": (_CONTAINERFILE_JOB, None),
+            "app/__init__.py": ("", None),
+            "app/main.py": (_APP_JOB, None),
+            "tests/test_job.py": (_TEST_JOB, None),
+            "dev/fixtures/in/sample.txt": ("one\ntwo\nthree\n", None),
+            "README.md": (_README.format(
+                name=name, template=template,
+                dev_stack=" runs the job on `dev/fixtures/in/` (`podman-compose -f compose.yaml run --rm ...`, see"
+                          " AGENTS.md),",
+                deploy=" Schedule the job on the host (e.g. a systemd timer running `podman-compose -f compose.yaml"
+                       " run --rm job`); it is never deployed with `ab deploy`.",
+                data_doc=f"Live inputs and outputs in the `{name}_data` podman volume (outside the repo tree).",
+                upstream_doc=" (and the upstream, if set)",
+                data_backup=f"Live inputs and outputs live in the `{name}_data` volume. agentbox does not back it"
+                            " up; snapshot the volume yourself."), None),
         })
     else:
         files.update({

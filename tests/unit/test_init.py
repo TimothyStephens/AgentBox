@@ -43,7 +43,7 @@ class FreshProjectTest(InitCase):
     def test_fresh_project_is_clean_by_construction(self):
         """For both templates: registered with zero overrides, and grantcheck (what session start runs) finds
         nothing and warns about nothing."""
-        for template, preset in (("pod", "build"), ("python", "script")):
+        for template, preset in (("pod", "build"), ("python", "script"), ("job", "build")):
             with self.subTest(template=template):
                 name = f"demo{template}"
                 rc, _ = self.init(template, name)
@@ -322,6 +322,61 @@ class PodLoginTest(InitCase):
         self.assertEqual(call("/", headers={"Cookie": cookie.split(";")[0]})[0], 200)
         self.assertEqual(call("/api/status", headers={"Cookie": cookie.split(";")[0]})[0], 401)
         self.assertEqual(call("/api/status", headers={"X-API-Key": "key"})[0], 200)
+
+
+class JobTemplateTest(InitCase):
+    """`ab project init job`: a container that runs once and exits (building-a-pod, "Job"): no restart policy,
+    health check, published ports or /healthz; the all-containers hardening and UID 1000; safe to run twice;
+    exits non-zero on failure; started by a scheduler, never `ab deploy`."""
+
+    def test_the_compose_service_is_a_hardened_job_with_nothing_a_service_has(self):
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed here")
+        self.init("job", "nightly")
+        root = os.path.join(self.repos, "nightly")
+        with open(os.path.join(root, "compose.yaml")) as f:
+            doc = yaml.safe_load(f)
+        job = doc["services"]["job"]
+        for absent in ("restart", "healthcheck", "ports", "container_name"):
+            self.assertNotIn(absent, job)
+        for key, value in PodTemplateFollowsTheComposeRules.HARDENING.items():
+            self.assertEqual(job.get(key), value, key)
+        self.assertTrue(job.get("mem_limit"))
+        self.assertEqual(job["volumes"], ["data:/data"])
+        self.assertFalse(os.path.exists(os.path.join(root, "compose.dev.yaml")), "no ports, so one file runs anywhere")
+        with open(os.path.join(root, "Containerfile")) as f:
+            lines = [l.strip() for l in f if l.strip()]
+        self.assertIn("FROM docker.io/library/python:3.15.3-slim", lines)
+        self.assertLess(lines.index("RUN mkdir -p /data && chown 1000:1000 /data"), lines.index("USER 1000"))
+        with open(os.path.join(root, "AGENTS.md")) as f:
+            agents = f.read()
+        self.assertIn("never `ab deploy`", agents)
+        self.assertIn("run --rm", agents)
+        self.assertNotIn("compose.dev.yaml", agents)
+
+    def test_the_scaffolds_own_tests_pass_and_a_second_run_changes_nothing(self):
+        import tempfile
+        self.init("job", "twice")
+        root = os.path.join(self.repos, "twice")
+        p = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=root,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        out = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, out)
+        env = {**os.environ, "IN_DIR": os.path.join(root, "dev", "fixtures", "in"), "OUT_DIR": out,
+               "JOB_API_TOKEN": "t"}
+        first = subprocess.run([sys.executable, "-m", "app.main"], cwd=root, env=env, capture_output=True, text=True)
+        second = subprocess.run([sys.executable, "-m", "app.main"], cwd=root, env=env, capture_output=True, text=True)
+        self.assertEqual((first.returncode, second.returncode), (0, 0), first.stderr + second.stderr)
+        self.assertIn("0 unchanged", first.stdout)
+        self.assertIn("0 written", second.stdout)
+
+    def test_the_python_template_is_not_told_about_a_dev_stack_it_does_not_have(self):
+        self.init("python", "nostack")
+        with open(os.path.join(self.repos, "nostack", "AGENTS.md")) as f:
+            self.assertNotIn("compose", f.read())
 
 
 class PodAppStopsOnSigtermTest(InitCase):
