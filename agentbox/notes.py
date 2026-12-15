@@ -22,8 +22,8 @@ def dev_notes(podman_live, dev_images=()):
         "Python (requests, urllib) and most tools. A bare name like `web` would go to the proxy, which refuses "
         "it;",
         "  - containers get the proxy variables, a 1 GB / 1024-process limit unless the compose file sets its "
-        "own, and no restart policy; binds only inside the project's own directories; no privileged mode, "
-        "added capabilities, devices or host namespaces;",
+        "own; restart policies are dropped (not refused); binds only inside the project's own directories; no "
+        "privileged mode, added capabilities, devices or host namespaces;",
         "  - `no_proxy` in each container covers localhost, the session subnet and the names of the containers "
         "already running when it starts. If a service-to-service call by name still goes to the proxy (it "
         "answers 403 or 503), add the name to `no_proxy` in that service's `environment:` in the compose "
@@ -87,7 +87,8 @@ def deploy_notes(project):
                     "`deploy_compose`)")
     addr = f"`{project.lan_addr}`" if project.lan_addr else "the LAN address the user deploys to (none set yet)"
     return [
-        "- **Deploying this project.** The user puts it live with `ab deploy` on the host (never from here): it "
+        "- **Deploying this project with `ab deploy`.** If the project's own instructions say it is deployed another "
+        "way, skip this item. Otherwise the user puts it live with `ab deploy` on the host (never from here): it "
         "copies one reviewed commit, adds the real `.env`, and runs podman-compose through a policy gate. Build "
         "the live compose file to these rules; the gate refuses anything else at deploy time:",
         f"  - the live compose file is {compose}; keep the dev stack in its own file;",
@@ -98,15 +99,17 @@ def deploy_notes(project):
         "  - live state goes in a named volume of the stack (preferred) or a host path the user lists in "
         f"`deploy_binds` ({listed(project.deploy_binds)}); never a folder inside the repo, which is empty in "
         "the copy;",
-        f"  - ports are published on {addr} or `127.0.0.1` only, on listed host ports "
-        f"({listed(project.deploy_ports)}); external networks only if listed ({listed(project.deploy_external)}); "
-        "no host networking;",
+        f"  - ports are published on {addr} or `127.0.0.1` only (a port with no address (`\"8000:8000\"`) goes on "
+        f"the LAN address), on listed host ports ({listed(project.deploy_ports)}); until the user sets them "
+        "(`ab deploy <project> --lan ADDR:PORT`), `deploy-check` only warns. External networks only if listed "
+        f"({listed(project.deploy_external)}); no host networking;",
         "  - no privileged mode, added capabilities, devices, host namespaces or security options other "
         "than `no-new-privileges:true` (which hardens); no `U` or "
         "`chown` bind options (the user owns a data directory once with `podman unshare chown`); images built "
         "from the repo or pulled from docker.io, ghcr.io, lscr.io or quay.io;",
-        "  - the deploy sets restart `always`, the cgroup and the limits itself; a setting you write there is "
-        "replaced. If the project needs something these rules refuse, say so to the user instead of working "
+        "  - the deploy sets restart `always`, swap off and the OOM score itself (a value you write for those is "
+        "replaced); a `mem_limit` you write is kept, up to the gate's maximum, and a service without one gets a "
+        "default. If the project needs something these rules refuse, say so to the user instead of working "
         "around it;",
         "  - `/run/agentbox/bin/deploy-check` checks the live compose file against these rules and this project's "
         "values, one line per rule with the fix (it reads the working tree; commit what it relies on). Run it "

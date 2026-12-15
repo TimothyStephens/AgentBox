@@ -38,3 +38,27 @@ class ContainerNotes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeployNotesSayWhatTheCodeDoes(unittest.TestCase):
+    """What a naive reader got wrong from the deploy notes (15 Dec 2026 review), each against the code."""
+
+    def notes(self):
+        return session.sandbox_notes(project(), "packages", podman_dev=True)
+
+    def test_the_deploy_rules_apply_only_to_a_project_deployed_with_ab_deploy(self):
+        self.assertIn("If the project's own instructions say it is deployed another way, skip this item",
+                      self.notes())
+
+    def test_a_mem_limit_is_kept_and_only_restart_swap_and_oom_are_replaced(self):
+        n = self.notes()
+        self.assertNotIn("the cgroup and the limits itself", n)
+        self.assertIn("a `mem_limit` you write is kept", n)
+
+    def test_a_port_without_an_address_and_unset_ports_are_explained(self):
+        n = self.notes()
+        self.assertIn("a port with no address (`\"8000:8000\"`) goes on the LAN address", n)
+        self.assertIn("until the user sets them (`ab deploy <project> --lan ADDR:PORT`), `deploy-check` only warns", n)
+
+    def test_restart_is_dropped_in_a_session_not_refused(self):
+        self.assertIn("restart policies are dropped (not refused)", self.notes())

@@ -4537,3 +4537,16 @@ still show `trustedDependencies: []` (if OMP rewrites the file without it, the s
   `ab deploy`. `tests/integration/test_pod_uid.py` checks all three on fresh volumes (`make itest`, on the
   host; this session has no podman). If a write fails there, the next step is Tim's call; no chown step is
   added without asking.
+
+## 15 Dec 2026: the deploy notes say what the code does, and apply only to `ab deploy` projects (Tim)
+
+- **What:** four corrections from a naive review of what a fresh agent is told. The deploy item now opens "If
+  the project's own instructions say it is deployed another way, skip this item" (it is shown in every dev-tier
+  session, and a project deployed by its own tooling read it as binding). A port with no address goes on the
+  LAN address, and with no ports listed yet `deploy-check` only warns (both true in `deploycheck.py`, both
+  read as failures). "The deploy sets ... the limits itself; a setting you write there is replaced" was wrong
+  for `mem_limit`, which the gate keeps up to its maximum; now only restart, swap and the OOM score are named as
+  replaced. The dev notes say restart policies are dropped, not refused.
+- **Why:** each was a question or a wrong plan in the review.
+- **Rejected:** hiding the deploy item for projects that never deployed: agentbox cannot tell a project that
+  will use `ab deploy` from one that never will.
