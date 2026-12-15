@@ -53,7 +53,9 @@ agentbox injects your real egress mode, data layout and limits at the start of e
 
 _AGENTS_DATA = {
     "pod": "the {name}_data volume holds live data and is unreachable to you. Develop against\n"
-           "  dev/fixtures/ and dev/data, never live data or live credentials.",
+           "  dev/fixtures/, never live data or live credentials.\n"
+           "- compose.dev.yaml is compose.yaml without `ports:`; change both together "
+           "(tests/test_compose_dev.py checks it).",
     "python": "live data and live credentials are unreachable to you. Develop against dev/fixtures/,\n"
               "  never live data.",
 }
@@ -81,18 +83,17 @@ _ENV_KEYS = {
                ("DATA_DIR", "/var/lib/change-me/data", None)],
 }
 
-_COMPOSE = """\
-# Live stack. Runs on the host via deploy, never inside an agentbox session.
-# Live data is a NAMED VOLUME ({name}_data) outside the repo tree, so a repo-level rm or
-# `git clean` cannot take it, and no agent session is ever granted it. Config from the real .env.
+# The stack, written once: compose.yaml (the live stack `ab deploy` runs) adds `ports:`, compose.dev.yaml (what a
+# session runs; the dev gate refuses published ports) is the same file without them. The scaffold's
+# tests/test_compose_dev.py fails on any other difference. See docs/decisions.md, "15 Dec 2026: the pod
+# template's dev stack is the live stack without ports".
+_COMPOSE_BODY = """\
 services:
   web:
     build: .
-    env_file: .env
-    ports:
-      - "8000:8000"
-    volumes:
-      - data:/data      # podman-compose names it {name}_data (the compose project's prefix)
+    env_file: .env      # in a session, .env shows .env.dev
+{ports}    volumes:
+      - data:/data      # podman-compose names it <project>_data (the compose project's prefix)
     restart: always   # rootless podman-restart.service starts only `always` containers at boot
     read_only: true                       # the image's own files cannot change; write to /data or /tmp
     tmpfs: [/tmp]
@@ -108,28 +109,64 @@ volumes:
   data:
 """
 
-_COMPOSE_DEV = """\
-# Dev stack: build and run this freely inside an agentbox session. Its own project name
-# ({name}-dev), no published ports (reach it with `ab session preview`), dev data and dev config.
-# From a session: podman-compose -p {name}-dev -f compose.dev.yaml up -d --build
-name: {name}-dev
-services:
-  web:
-    build: .
-    env_file: .env.dev
-    volumes:
-      - ./dev/data:/data
-    read_only: true                       # the image's own files cannot change; write to /data or /tmp
-    tmpfs: [/tmp]
-    security_opt: [no-new-privileges:true]
-    cap_drop: [ALL]
-    mem_limit: 256m
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+_COMPOSE_LIVE_HEAD = """\
+# Live stack. Runs on the host via `ab deploy`, never inside an agentbox session.
+# Live data is a NAMED VOLUME ({name}_data) outside the repo tree, so a repo-level rm or
+# `git clean` cannot take it, and no agent session is ever granted it. Config from the real .env.
+# compose.dev.yaml must stay this file without `ports:` (tests/test_compose_dev.py): change both.
 """
+
+_COMPOSE_DEV_HEAD = """\
+# Dev stack: compose.yaml without `ports:` (tests/test_compose_dev.py checks it; change both together).
+# Build and run it freely inside an agentbox session, under its own project name; reach it at
+# http://web.dns.podman:8000. From a session: podman-compose -p {name}-dev -f compose.dev.yaml up -d --build
+"""
+
+
+def _compose(name, live):
+    """compose.yaml (`live`) or compose.dev.yaml: one body, the live one with its published port."""
+    head = (_COMPOSE_LIVE_HEAD if live else _COMPOSE_DEV_HEAD).format(name=name)
+    return head + _COMPOSE_BODY.format(ports='    ports:\n      - "8000:8000"\n' if live else "")
+
+
+_COMPOSE_DEV_CHECK = '''\
+"""compose.dev.yaml (what an agentbox session runs) must be compose.yaml (what deploys) without `ports:`.
+
+Run: python3 tests/test_compose_dev.py (or pytest). Needs PyYAML. On a failure, make the same change in both
+files; only `ports:` may differ.
+"""
+import os
+import sys
+
+import yaml
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _load(name):
+    with open(os.path.join(ROOT, name)) as f:
+        return yaml.safe_load(f)
+
+
+def _without_ports(doc):
+    for service in (doc.get("services") or {}).values():
+        (service or {}).pop("ports", None)
+    return doc
+
+
+def test_the_dev_stack_is_the_live_stack_without_ports():
+    live, dev = _without_ports(_load("compose.yaml")), _load("compose.dev.yaml")
+    assert dev == live, ("compose.dev.yaml differs from compose.yaml in more than `ports:`; make the same "
+                         f"change in both.\\n  compose.yaml (no ports): {live}\\n  compose.dev.yaml: {dev}")
+
+
+if __name__ == "__main__":
+    try:
+        test_the_dev_stack_is_the_live_stack_without_ports()
+    except AssertionError as e:
+        sys.exit(str(e))
+    print("compose.dev.yaml is compose.yaml without ports: OK")
+'''
 
 _CONTAINERFILE = """\
 FROM docker.io/library/python:3.15.3-slim
@@ -273,13 +310,13 @@ def _files(template, name):
     }
     if template == "pod":
         files.update({
-            "compose.yaml": (_COMPOSE.format(name=name), None),
-            "compose.dev.yaml": (_COMPOSE_DEV.format(name=name), None),
+            "compose.yaml": (_compose(name, live=True), None),
+            "compose.dev.yaml": (_compose(name, live=False), None),
+            "tests/test_compose_dev.py": (_COMPOSE_DEV_CHECK, None),
             "Containerfile": (_CONTAINERFILE, None),
             "app/__init__.py": ("", None),
             "app/main.py": (_APP_POD, None),
             "tests/test_app.py": (_TEST_POD, None),
-            "dev/data/.gitkeep": ("", None),
             "README.md": (_README.format(
                 name=name, template=template,
                 dev_stack=f" brings up the dev stack (`compose.dev.yaml`, its own `{name}-dev` project),",

@@ -190,6 +190,42 @@ class PodTemplateFollowsTheComposeRules(InitCase):
                     self.assertTrue(value.startswith("dev-dummy-"), value)
 
 
+class PodDevStackCannotDriftTest(InitCase):
+    """compose.dev.yaml (what a session runs) is compose.yaml (what deploys) without `ports:`; the scaffold's
+    own tests/test_compose_dev.py fails on any other difference. See docs/decisions.md, "15 Dec 2026: the pod
+    template's dev stack is the live stack without ports"."""
+
+    def run_check(self, root):
+        import sys
+        return subprocess.run([sys.executable, os.path.join("tests", "test_compose_dev.py")], cwd=root,
+                              capture_output=True, text=True)
+
+    def test_the_check_passes_fresh_allows_a_port_change_and_fails_on_anything_else(self):
+        try:
+            import yaml  # noqa: F401  (the scaffold's check needs it, as the agent images have it)
+        except ImportError:
+            self.skipTest("PyYAML is not installed here")
+        self.init("pod", "drift")
+        root = os.path.join(self.repos, "drift")
+        p = self.run_check(root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        live = os.path.join(root, "compose.yaml")
+        with open(live) as f:
+            text = f.read()
+        self.assertIn('"8000:8000"', text)
+        with open(live, "w") as f:
+            f.write(text.replace('"8000:8000"', '"127.0.0.1:8090:8000"'))
+        p = self.run_check(root)
+        self.assertEqual(p.returncode, 0, "a ports-only change is not drift: " + p.stdout + p.stderr)
+        with open(live, "w") as f:
+            f.write(text.replace("mem_limit: 256m", "mem_limit: 512m", 1))
+        p = self.run_check(root)
+        self.assertNotEqual(p.returncode, 0, "any other difference fails")
+        self.assertIn("compose.dev.yaml", p.stdout + p.stderr)
+        with open(os.path.join(root, "compose.dev.yaml")) as f:
+            self.assertNotIn("ports", yaml.safe_load(f)["services"]["web"])
+
+
 class PodAppStopsOnSigtermTest(InitCase):
     """The pod app runs as the container's PID 1, which gets no default SIGTERM action: without its own handler
     `podman stop` / a redeploy waits 10 s and SIGKILLs it. The scaffolded app must exit 0 on SIGTERM. Run here as
